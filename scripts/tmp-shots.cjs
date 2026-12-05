@@ -1,0 +1,32 @@
+const { chromium, devices } = require('playwright');
+const fs = require('fs');
+(async () => {
+  const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const ctx = await browser.newContext({ ...devices['iPhone 13'], deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => console.log('PAGEERROR ' + e.message));
+  const t0 = Date.now();
+  await page.goto('http://localhost:4173/');
+  await page.waitForSelector('#loading', { state: 'hidden', timeout: 180000 });
+  console.log('load ms', Date.now() - t0);
+  console.log(await page.evaluate(() => { const i = window.__app.renderer.info; return JSON.stringify(i.memory) + ' ' + JSON.stringify(i.render); }));
+  await page.waitForTimeout(1500);
+  const shot = async (name) => { const b = await page.screenshot({ type: 'jpeg', quality: 55 }); console.log(`SHOT ${name} ${b.toString('base64')}`); };
+  await shot('map');
+  // zoom out
+  await page.evaluate(() => { const { camera } = window.__app; camera.position.y *= 5; camera.position.x *= 1; });
+  await page.waitForTimeout(800);
+  await shot('far');
+  await page.evaluate(() => { const { camera } = window.__app; camera.position.y /= 5; });
+  await page.tap('#btn-drive');
+  await page.tap('#btn-place-centre');
+  await page.waitForTimeout(800);
+  console.log('toast', await page.textContent('#toast'));
+  const gas = await (await page.$('[data-ctl=gas]')).boundingBox();
+  await page.mouse.move(gas.x + 20, gas.y + 20); await page.mouse.down(); await page.waitForTimeout(2500); await page.mouse.up();
+  await shot('driver');
+  console.log('street', await page.textContent('#street'), 'speed', await page.textContent('#speed'));
+  await page.tap('#btn-camera'); await page.waitForTimeout(800);
+  await shot('chase');
+  await browser.close();
+})();
