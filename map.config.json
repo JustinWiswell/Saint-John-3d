@@ -1,0 +1,6 @@
+{
+  "name": "Saint John, New Brunswick",
+  "comment": "Area pulled from OpenStreetMap at build time. south,west,north,east in degrees. Bigger areas load slower on phones.",
+  "bbox": { "south": 45.225, "west": -66.135, "north": 45.315, "east": -65.985 },
+  "start": { "lat": 45.2733, "lon": -66.0633 }
+}

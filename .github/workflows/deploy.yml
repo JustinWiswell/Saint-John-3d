@@ -1,0 +1,73 @@
+name: Build and publish
+
+on:
+  push:
+    branches: [main, 'claude/**']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      refresh:
+        description: Download fresh OpenStreetMap data instead of using the cached copy
+        type: boolean
+        default: false
+  schedule:
+    # Refresh the map data on the 1st of each month
+    - cron: '17 9 1 * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm test
+
+      - name: Month stamp for the OSM cache
+        id: stamp
+        run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+      # The raw OpenStreetMap download is cached so the free Overpass servers
+      # are only queried about once a month (or when the area/query changes).
+      - uses: actions/cache@v4
+        with:
+          path: .osm-cache
+          key: osm-${{ hashFiles('map.config.json', 'scripts/osm-query.overpassql') }}-${{ steps.stamp.outputs.month }}
+          restore-keys: |
+            osm-${{ hashFiles('map.config.json', 'scripts/osm-query.overpassql') }}-
+
+      - name: Download and convert OpenStreetMap data
+        run: node scripts/fetch-osm.mjs ${{ inputs.refresh && '--refresh' || '' }}
+
+      - run: npm run build
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

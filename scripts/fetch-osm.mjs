@@ -1,0 +1,82 @@
+// Downloads OpenStreetMap data for the area in map.config.json from the Overpass API
+// and writes public/data/map.json for the app. Runs in GitHub Actions at build time,
+// with the raw download cached so the public Overpass servers are hit about once a month.
+//
+// Usage: node scripts/fetch-osm.mjs [--refresh]
+import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { processOverpass } from './osm-process.mjs';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const config = JSON.parse(await readFile(join(root, 'map.config.json'), 'utf8'));
+const queryTpl = await readFile(join(root, 'scripts/osm-query.overpassql'), 'utf8');
+const { south, west, north, east } = config.bbox;
+const query = queryTpl.replaceAll('{{bbox}}', `${south},${west},${north},${east}`);
+
+const cacheFile = join(root, '.osm-cache/overpass.json');
+const outFile = join(root, 'public/data/map.json');
+const MAX_AGE_DAYS = 35;
+
+const ENDPOINTS = [
+  'https://overpass-api.de/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+];
+
+async function cachedRaw() {
+  try {
+    const s = await stat(cacheFile);
+    const ageDays = (Date.now() - s.mtimeMs) / 86400000;
+    if (process.argv.includes('--refresh') || ageDays > MAX_AGE_DAYS) return null;
+    console.log(`Using cached OSM download (${ageDays.toFixed(1)} days old)`);
+    return JSON.parse(await readFile(cacheFile, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+async function download() {
+  for (const url of ENDPOINTS) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        console.log(`Querying ${url} (attempt ${attempt})…`);
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'User-Agent': 'saint-john-3d-build/0.1 (static site build, cached monthly)',
+          },
+          body: new URLSearchParams({ data: query }),
+          signal: AbortSignal.timeout(360_000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+        const json = await res.json();
+        if (!json.elements?.length) throw new Error('empty response');
+        if (json.remark) console.warn('Overpass remark:', json.remark);
+        return json;
+      } catch (err) {
+        console.warn(`  failed: ${err.message}`);
+        await new Promise((r) => setTimeout(r, 15_000 * attempt));
+      }
+    }
+  }
+  throw new Error('All Overpass endpoints failed');
+}
+
+let raw = await cachedRaw();
+if (!raw) {
+  raw = await download();
+  await mkdir(dirname(cacheFile), { recursive: true });
+  await writeFile(cacheFile, JSON.stringify(raw));
+}
+
+const map = processOverpass(raw, config);
+await mkdir(dirname(outFile), { recursive: true });
+const text = JSON.stringify(map);
+await writeFile(outFile, text);
+console.log(
+  `Wrote ${outFile}: ${(text.length / 1e6).toFixed(1)} MB, ` +
+    `${map.roads.length} road pieces, ${map.buildings.length} buildings, ` +
+    `${map.water.length} water areas, ${map.green.length} green areas`,
+);
