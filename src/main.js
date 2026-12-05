@@ -151,7 +151,8 @@ function groundPoint(ndcX, ndcY) {
 function tryPlace(x, z) {
   // search radius grows with zoom so it stays easy to hit a street with a finger
   const radius = Math.max(25, camera.position.distanceTo(controls.target) * 0.06);
-  const hit = world.nearestRoad(x, z, radius);
+  // prefer proper streets over parking-lot and driveway service roads
+  const hit = world.nearestRoad(x, z, radius, radius * 0.5);
   if (!hit) {
     toast('No street there. Tap closer to a road.');
     return;

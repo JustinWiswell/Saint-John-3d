@@ -359,7 +359,7 @@ export class World {
   }
 
   /** Nearest drivable road segment to (x, z) within maxDist metres, or null. */
-  nearestRoad(x, z, maxDist = 30) {
+  nearestRoad(x, z, maxDist = 30, servicePenalty = 0) {
     const g = this.gridSize;
     let best = null;
     let bestD = maxDist;
@@ -378,11 +378,11 @@ export class World {
           t = Math.max(0, Math.min(1, t));
           const px = s.ax + dx * t;
           const pz = s.az + dz * t;
-          const d = Math.hypot(x - px, z - pz);
+          const d = Math.hypot(x - px, z - pz) + (s.road.k === 'service' ? servicePenalty : 0);
           if (d < bestD) {
             bestD = d;
             const len = Math.sqrt(len2);
-            best = { dist: d, x: px, z: pz, dirX: dx / len, dirZ: dz / len, road: s.road };
+            best = { dist: Math.hypot(x - px, z - pz), x: px, z: pz, dirX: dx / len, dirZ: dz / len, road: s.road };
           }
         }
       }
