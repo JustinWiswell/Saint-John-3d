@@ -118,7 +118,7 @@ async function load() {
     $('loading-label').textContent = label;
   });
   if (data.generated) $('data-date').textContent = `Data from ${data.generated.slice(0, 10)}.`;
-  if (data.name) document.title = `${data.name} 3D`;
+  if (data.name) document.title = `${data.name} Property Finder`;
 
   const [sx, sy] = data.start || [0, 0];
   const start = new THREE.Vector3(sx / 10, 0, -sy / 10);
@@ -127,10 +127,8 @@ async function load() {
   controls.update();
   show('loading', false);
   setMode('map');
-  // Only offer the property layer if the build produced it.
-  fetch(`${import.meta.env.BASE_URL}data/parcels.json`, { method: 'HEAD' })
-    .then((r) => show('btn-property', r.ok))
-    .catch(() => {});
+  // The property finder is the main view: switch it on straight away.
+  startProperty();
 }
 
 load().catch((err) => {
@@ -156,25 +154,22 @@ const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const niceDate = (t) => new Date(`${t}T12:00:00`).toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' });
 const titleCase = (t) => String(t || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
 
-$('btn-property').addEventListener('click', async () => {
-  const btn = $('btn-property');
-  if (!parcels.loaded) {
-    btn.textContent = '🏠 Loading…';
-    try {
-      await parcels.load(`${import.meta.env.BASE_URL}data/parcels.json`);
-    } catch (err) {
-      btn.textContent = '🏠 Property info';
-      toast(`Couldn't load property data: ${err.message}`);
-      return;
-    }
+async function startProperty() {
+  const hint = $('prop-hint');
+  hint.textContent = 'Loading property lines…';
+  show('prop-hint', mode === 'map');
+  try {
+    await parcels.load(`${import.meta.env.BASE_URL}data/parcels.json`);
+  } catch (err) {
+    console.warn('No property data', err);
+    show('prop-hint', false);
+    return;
   }
-  propertyOn = !propertyOn;
-  parcels.setVisible(propertyOn);
-  btn.classList.toggle('on', propertyOn);
-  btn.textContent = propertyOn ? '🏠 Property info: on' : '🏠 Property info';
-  show('prop-hint', propertyOn);
-  if (!propertyOn) closeCard();
-});
+  propertyOn = true;
+  parcels.setVisible(true);
+  hint.textContent = 'Tap a building or lot for its tax info';
+  show('prop-hint', mode === 'map');
+}
 $('prop-close').addEventListener('click', closeCard);
 function closeCard() {
   show('prop-card', false);
