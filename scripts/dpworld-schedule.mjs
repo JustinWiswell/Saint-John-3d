@@ -89,13 +89,15 @@ async function main([out]) {
   const { chromium } = await import('playwright');
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ userAgent: 'Mozilla/5.0 (Saint-John-3d-map; personal, non-commercial; reads every 3 h)' });
+    const page = await browser.newPage(); // Playwright's own HeadlessChrome user agent: an honest automated visit
     await page.goto(SCHEDULE_URL, { waitUntil: 'networkidle', timeout: 60000 });
-    await page.waitForSelector('table tr td', { timeout: 30000 });
-    const rows = await page.evaluate(() => {
-      const t = [...document.querySelectorAll('table')].find((x) => /VESSEL/i.test(x.innerText) && /ETA/i.test(x.innerText));
-      return t ? [...t.rows].map((r) => [...r.cells].map((c) => c.innerText.trim())) : null;
-    });
+    // the table is filled in by the page's script; it may sit in a tab that isn't on screen
+    const isIt = (x) => /VESSEL/i.test(x.textContent) && /ETA/i.test(x.textContent) && x.rows.length > 1;
+    await page.waitForFunction(`[...document.querySelectorAll('table')].some(${isIt.toString()})`, null, { timeout: 45000 });
+    const rows = await page.evaluate(`(() => {
+      const t = [...document.querySelectorAll('table')].find(${isIt.toString()});
+      return t ? [...t.rows].map((r) => [...r.cells].map((c) => (c.innerText || c.textContent).trim())) : null;
+    })()`);
     if (!rows) throw new Error('schedule table not found');
     writeFileSync(out, JSON.stringify({ fetched: new Date().toISOString(), rows }));
     console.log(`DP World schedule: ${rows.length - 1} row(s).`);
