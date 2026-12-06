@@ -1,21 +1,15 @@
-// TEMPORARY probe (removed before merge): prints GeoNB orthophoto crops of the port and rail yards to the log.
-const svc = 'https://geonb.snb.ca/arcgis/rest/services/GeoNB_Basemap_Imagery/MapServer';
-try { const info = await (await fetch(`${svc}?f=json`)).json(); console.log('INFO', JSON.stringify({ desc: info.description, copy: info.copyrightText, layers: info.layers, sr: info.spatialReference, tile: !!info.tileInfo, caps: info.capabilities })); } catch (e) { console.log('info failed', e.message); }
-const areas = {
-  rodney: [45.2590, -66.0730, 45.2700, -66.0580],
-};
-for (const [n, [la, lo]] of Object.entries({ rodney: [45.262, -66.066], island: [45.29, -66.046], dever: [45.2566, -66.116] })) {
-  try { const r = await (await fetch(`${svc}/0/query?geometry=${lo},${la}&geometryType=esriGeometryPoint&inSR=4326&outFields=*&returnGeometry=false&f=json`)).json(); console.log('YEAR', n, JSON.stringify(r.features?.map((f) => f.attributes))); } catch (e) { console.log('year failed', e.message); }
-}
-for (const [name, [s, w, n, e]] of Object.entries(areas)) {
-  const px = 1600;
-  const h = Math.round(px * ((n - s) * 111132) / ((e - w) * 78500));
-  const url = `${svc}/export?bbox=${w},${s},${e},${n}&bboxSR=4326&imageSR=3857&size=${px},${h}&format=jpg&f=image`;
+// TEMPORARY probe (removed before merge): runs the traffic Overpass query and prints the raw result to the log.
+import { readFile } from 'node:fs/promises';
+import { gzipSync } from 'node:zlib';
+const cfg = JSON.parse(await readFile('map.config.json', 'utf8'));
+const { south, west, north, east } = cfg.bbox;
+const q = (await readFile('scripts/traffic-query.overpassql', 'utf8')).replaceAll('{{bbox}}', `${south},${west},${north},${east}`);
+for (const url of ['https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass-api.de/api/interpreter']) {
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(120000) });
-    const b = Buffer.from(await r.arrayBuffer());
-    console.log(`=====${name} ${r.status} ${r.headers.get('content-type')} ${b.length}`);
-    const s64 = b.toString('base64');
-    for (let i = 0; i < s64.length; i += 20000) console.log(`#${name}#` + s64.slice(i, i + 20000));
-  } catch (err) { console.log(name, 'failed', err.message); }
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'saint-john-3d-build/0.1' }, body: new URLSearchParams({ data: q }), signal: AbortSignal.timeout(300000) });
+    if (!r.ok) throw new Error(r.status);
+    const b = gzipSync(Buffer.from(await r.text())).toString('base64');
+    for (let i = 0; i < b.length; i += 20000) console.log('#RAW#' + b.slice(i, i + 20000));
+    break;
+  } catch (e) { console.log('failed', url, e.message); }
 }
