@@ -7,8 +7,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Saint John 3D</title>
-    <script type="module" crossorigin src="./assets/index-CZz7xBws.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-CQTCH1cT.css">
+    <script type="module" crossorigin src="./assets/index-YDj5p_5t.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-ekmc4kzy.css">
   </head>
   <body>
     <canvas id="view"></canvas>
@@ -28,6 +28,7 @@
       </div>
       <div class="bottombar">
         <button id="btn-drive" class="primary">🚗 Drive</button>
+        <button id="btn-property" class="toggle hidden">🏠 Property info</button>
       </div>
     </div>
 
@@ -59,6 +60,13 @@
       </div>
     </div>
 
+    <div id="prop-hint" class="hint hidden">Tap a building or lot</div>
+
+    <div id="prop-card" class="hidden">
+      <button id="prop-close" class="round" aria-label="Close">✕</button>
+      <div id="prop-body"></div>
+    </div>
+
     <div id="toast" class="hidden"></div>
 
     <div id="info" class="hidden">
@@ -67,7 +75,7 @@
         <p>Drag to move the map, pinch to zoom, two-finger twist or drag to rotate and tilt. Tap <b>Drive</b>, then tap a street.</p>
         <p>While driving: ◀ ▶ steer, GAS to go, hold BRAKE to stop and reverse. 👁 switches between driver view and chase view.</p>
         <p class="small">Ground is flat for now (no hills yet). Building shapes and heights come from GeoNB's lidar survey (2015–2018); newer buildings come from OpenStreetMap, with estimated heights.</p>
-        <p class="small">Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>, ODbL. Buildings: GeoNB. Contains information licensed under the <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">Open Government Licence – New Brunswick</a>. <span id="data-date"></span></p>
+        <p class="small">Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>, ODbL. Buildings: GeoNB. Property assessment and tax data: Service New Brunswick. Contains information licensed under the <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">Open Government Licence – New Brunswick</a>. <span id="data-date"></span></p>
         <button id="btn-info-close" class="primary">Close</button>
       </div>
     </div>
