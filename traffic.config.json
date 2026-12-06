@@ -144,7 +144,7 @@
       "REFINERY|IRVING|COURTENAY": "refinery",
       "POTASH|BARRACK": "potash",
       "LONG WHARF": "longwharf",
-      "RODNEY|NAVY ISLAND|CONTAINER": "rodney",
+      "RODNEY|NAVY ISLAND|CONTAINER|DP WORLD|\\bBERTH 8\\b": "rodney",
       "MARCO POLO|PUGSLEY|JUBILEE|CRUISE": "cruise"
     },
     "realCalls": {

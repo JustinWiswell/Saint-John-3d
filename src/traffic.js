@@ -413,6 +413,14 @@ export class TrafficLayer {
       describe: (st, t, fmt) => {
         if (!st) return 'At sea';
         const c = st.c;
+        if (c.live && c.dpworld) {
+          // the container terminal's own schedule (credit: DP World Saint John)
+          const st8 = c.status ? ` · ${c.status}` : '';
+          const src = c.pilot ? 'DP World schedule + pilot board' : 'DP World berth schedule';
+          if (st.phase === 'in') return `${src} · arriving, alongside ${fmt(c.arrive)}${st8}`;
+          if (st.phase === 'berth') return `${src} · alongside at ${b.name} · sails ${fmt(c.depart)}${st8}`;
+          return `${src} · leaving for the Bay of Fundy`;
+        }
         if (c.live && c.pilot) {
           // real times from the Atlantic Pilotage Authority's board
           const where = c.where ? ` (${c.where}${b.name && !c.where.toUpperCase().includes(b.name.split(' ')[0].toUpperCase()) ? `, shown at ${b.name}` : ''})` : '';

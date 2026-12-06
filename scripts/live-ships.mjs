@@ -15,6 +15,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { PAGE, parseAssignments, rememberJobs, callsFromJobs } from './pilot-calls.mjs';
+import { callsFromTable, mergeWithPilot, sameShip } from './dpworld-schedule.mjs';
 
 export const PORT = [45.255, -66.06];                 // Saint John harbour, by Partridge Island
 export const AREA = [43.6, -68.0, 45.6, -64.4];       // minLat, minLon, maxLat, maxLon (7.2 sq°)
@@ -146,17 +147,24 @@ export function merge(vessels, features, now) {
  * pilot: { jobs: parsed page rows, or null if the page couldn't be read; mapping: berth text -> id }.
  * Pilot jobs win: a ship on the pilot board isn't also placed from the AIS guess.
  */
-export function buildState(prev, features, berths, now, ok = true, pilot = {}) {
+export function buildState(prev, features, berths, now, ok = true, pilot = {}, dp = null) {
   const vessels = merge({ ...(prev.vessels || {}) }, ok ? features : [], now);
   const pilotOk = Array.isArray(pilot.jobs);
   const jobs = rememberJobs(prev.pilotJobs || [], pilotOk ? pilot.jobs : [], now);
   const kinds = {};
   for (const v of Object.values(vessels)) if (v.name && kindOf(v.type)) kinds[String(v.name).toUpperCase()] = kindOf(v.type);
-  const pilotCalls = callsFromJobs(jobs, now, { mapping: pilot.mapping || {}, kinds });
-  const onBoard = new Set(pilotCalls.map((c) => c.name));
+  // DP World's container schedule: read every few hours, so keep the last good copy (up to 2 days)
+  const dpworld = dp?.rows ? dp : prev.dpworld || null;
+  const dpFresh = dpworld && now - Date.parse(dpworld.fetched) < 48 * HOUR;
+  const { calls: dpCalls, rest: pilotCalls } = mergeWithPilot(
+    dpFresh ? callsFromTable(dpworld.rows) : [],
+    callsFromJobs(jobs, now, { mapping: pilot.mapping || {}, kinds }),
+    now,
+  );
+  const known = [...dpCalls, ...pilotCalls].map((c) => c.name);
   const aisCalls = Object.values(vessels).map((v) => inferCall(v, now))
-    .filter((c) => c && !onBoard.has(String(c.name).toUpperCase()));
-  const calls = assignBerths([...pilotCalls, ...aisCalls], berths).map((c) => ({
+    .filter((c) => c && !known.some((n) => sameShip(n, c.name)));
+  const calls = assignBerths([...dpCalls, ...pilotCalls, ...aisCalls], berths).map((c) => ({
     ...c,
     arrive: new Date(c.arrive).toISOString(),
     depart: new Date(c.depart).toISOString(),
@@ -168,15 +176,17 @@ export function buildState(prev, features, berths, now, ok = true, pilot = {}) {
     checked: new Date(now).toISOString(),
     feedOk: ok,
     pilotOk,
-    source: 'Atlantic Pilotage Authority current assignments (atlanticpilotage.com) and Open Waters AIS (openwaters.io/ais)',
+    dpworldFetched: dpworld?.fetched || null,
+    source: 'DP World Saint John vessel & berth schedule (dpworld.com), Atlantic Pilotage Authority current assignments (atlanticpilotage.com) and Open Waters AIS (openwaters.io/ais)',
     note: 'Pilot times are real; berths for unrecognised berth numbers, and AIS-only in-port times, are estimates.',
     calls,
     pilotJobs: jobs,
+    dpworld,
     vessels,
   };
 }
 
-async function main([prevFile, outFile]) {
+async function main([prevFile, outFile, dpFile]) {
   const prev = prevFile && existsSync(prevFile) ? JSON.parse(readFileSync(prevFile, 'utf8') || '{}') : {};
   const cfg = JSON.parse(readFileSync(new URL('../traffic.config.json', import.meta.url), 'utf8'));
   const berths = cfg.harbour.berths;
@@ -202,7 +212,11 @@ async function main([prevFile, outFile]) {
     jobs = null;
     console.log(`Pilot board not readable (${err.message}); keeping the remembered jobs.`);
   }
-  const state = buildState(prev, features, berths, Date.now(), ok, { jobs, mapping: cfg.harbour.pilotBerths || {} });
+  let dp = null;
+  if (dpFile && existsSync(dpFile)) {
+    try { dp = JSON.parse(readFileSync(dpFile, 'utf8')); } catch { dp = null; }
+  }
+  const state = buildState(prev, features, berths, Date.now(), ok, { jobs, mapping: cfg.harbour.pilotBerths || {} }, dp);
   mkdirSync(dirname(outFile), { recursive: true });
   writeFileSync(outFile, JSON.stringify(state));
   const sources = {};
