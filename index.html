@@ -7,8 +7,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Saint John Property Finder</title>
-    <script type="module" crossorigin src="./assets/index-BAeLhIp3.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-BJJGPlXd.css">
+    <script type="module" crossorigin src="./assets/index-Gw3B2WIw.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-D4eB2MfQ.css">
   </head>
   <body>
     <canvas id="view"></canvas>
@@ -27,6 +27,14 @@
         <button id="btn-info" class="round" aria-label="About">i</button>
       </div>
       <button id="btn-drive" class="secondary" aria-label="Drive a car">🚗 Drive</button>
+      <button id="btn-traffic" class="secondary toggle" aria-label="Show trains and ships">🚆 Traffic</button>
+      <div id="traffic-bar" class="hidden">
+        <span id="traffic-time">--:--</span>
+        <button data-speed="1" class="on">1×</button>
+        <button data-speed="10">10×</button>
+        <button data-speed="60">60×</button>
+        <button id="btn-find-train" aria-label="Show me the train">🔍</button>
+      </div>
     </div>
 
     <div id="place-ui" class="hidden">
@@ -71,6 +79,7 @@
         <h2>Saint John Property Finder</h2>
         <p>Tap any building or lot to see its assessed value, yearly property tax and last sale. Drag to move the map, pinch to zoom, two-finger twist or drag to rotate and tilt.</p>
         <p>Want to explore by car? Tap <b>🚗 Drive</b> in the corner, then tap a street.</p>
+        <p><b>🚆 Traffic</b> shows a freight train on the real railway tracks and the Digby ferry. Track and routes are real (OpenStreetMap); the train's timing is simulated, because railways don't publish live train positions. The ferry follows the Bay Ferries winter timetable (approximate). Use 10× or 60× to speed up time, and 🔍 to follow the train: it glows magenta and the view keeps pace with it while you drag, pinch or twist. Tap 🔍 to re-centre, and again to stop.</p>
         <p>While driving: ◀ ▶ steer, GAS to go, hold BRAKE to stop and reverse. 👁 switches between driver view and chase view.</p>
         <p class="small">Ground is flat for now (no hills yet). Building shapes and heights come from GeoNB's lidar survey (2015–2018); newer buildings come from OpenStreetMap, with estimated heights.</p>
         <p class="small">Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>, ODbL. Buildings: GeoNB. Property assessment and tax data: Service New Brunswick. Contains information licensed under the <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">Open Government Licence – New Brunswick</a>. <span id="data-date"></span></p>
