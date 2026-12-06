@@ -410,6 +410,14 @@ export class TrafficLayer {
       describe: (st, t, fmt) => {
         if (!st) return 'At sea';
         const c = st.c;
+        if (c.live && c.pilot) {
+          // real times from the Atlantic Pilotage Authority's board
+          const where = c.where ? ` (${c.where}${b.name && !c.where.toUpperCase().includes(b.name.split(' ')[0].toUpperCase()) ? `, shown at ${b.name}` : ''})` : '';
+          const sails = c.open ? 'no departure booked yet' : `sails ${fmt(c.depart)}`;
+          if (st.phase === 'in') return `Pilot board: arriving${where} · alongside about ${fmt(c.arrive)}`;
+          if (st.phase === 'berth') return `Pilot board: in port${where} · ${sails}`;
+          return 'Pilot board: leaving for the Bay of Fundy';
+        }
         if (c.live) {
           const how = c.heardIn ? 'Live AIS: heard in the harbour' : `Live AIS: ${c.left ? 'heard coming and going' : 'heard heading here'}, berth is a guess`;
           if (st.phase === 'in') return `${how} · due alongside about ${fmt(c.arrive)}`;
