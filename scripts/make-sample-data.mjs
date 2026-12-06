@@ -5,6 +5,40 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { processOverpass } from './osm-process.mjs';
 import { parcelsToMap } from './parcels.mjs';
+import { processTraffic } from './traffic-process.mjs';
+
+/** Made-up railway (a main line with a branch and a yard siding) and a ferry route. */
+export function sampleTrafficOverpass(bbox) {
+  const { south, west, north, east } = bbox;
+  const ids = new Map();
+  const node = ([a, b]) => {
+    const k = `${a},${b}`;
+    if (!ids.has(k)) ids.set(k, ids.size + 1);
+    return ids.get(k);
+  };
+  const way = (id, tags, pts) => ({
+    type: 'way', id, tags,
+    nodes: pts.map(node),
+    geometry: pts.map(([a, b]) => ({ lat: south + (north - south) * a, lon: west + (east - west) * b })),
+  });
+  // main line: gentle S-curve across the map, west to east
+  const main = [];
+  for (let i = 0; i <= 60; i++) main.push([+(0.5 + 0.12 * Math.sin(i / 9)).toFixed(5), +(0.05 + 0.9 * (i / 60)).toFixed(5)]);
+  const j = main[30];
+  const branch = [j];
+  for (let i = 1; i <= 20; i++) branch.push([+(j[0] + 0.012 * i).toFixed(5), +(j[1] + 0.008 * i + 0.0004 * i * i).toFixed(5)]);
+  const y0 = main[40];
+  const yard = [y0];
+  for (let i = 1; i <= 10; i++) yard.push([+(y0[0] - 0.002 * Math.min(i, 3)).toFixed(5), +(y0[1] + 0.006 * i).toFixed(5)]);
+  return {
+    elements: [
+      way(1, { railway: 'rail', usage: 'main' }, main),
+      way(2, { railway: 'rail', usage: 'branch' }, branch),
+      way(3, { railway: 'rail', service: 'yard' }, yard),
+      way(4, { route: 'ferry', name: 'Sample ferry' }, [[0.3, 0.4], [0.2, 0.45], [0.05, 0.5], [-0.3, 0.6]]),
+    ],
+  };
+}
 
 export function sampleOverpass(bbox) {
   const els = [];
@@ -88,5 +122,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const pm = parcelsToMap(rows, config);
   await writeFile(join(root, 'public/data/parcels.json'), JSON.stringify(pm));
   console.log(`Wrote sample parcels: ${pm.parcels.length} lots, ${pm.units.length} condo units`);
+  const settings = JSON.parse(await readFile(join(root, 'traffic.config.json'), 'utf8'));
+  const traffic = processTraffic(sampleTrafficOverpass(config.bbox), config, settings);
+  await writeFile(join(root, 'public/data/traffic.json'), JSON.stringify(traffic));
+  console.log(`Wrote sample traffic: ${traffic.rail.length} track pieces, route ${traffic.routes[0]?.len} m, ferry ${traffic.ferry ? 'yes' : 'no'}`);
   console.log(`Wrote sample ${out}: ${map.roads.length} roads, ${map.buildings.length} buildings, ${map.water.length} water`);
 }

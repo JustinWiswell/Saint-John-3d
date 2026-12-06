@@ -3,6 +3,7 @@ import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
 import { Car } from './car.js';
 import { ParcelLayer } from './parcels.js';
+import { TrafficLayer } from './traffic.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = 0xa9c8e8;
@@ -35,6 +36,8 @@ const car = new Car(world);
 scene.add(car.object);
 const parcels = new ParcelLayer(scene);
 let propertyOn = false;
+const traffic = new TrafficLayer(scene);
+let trafficOn = false;
 
 let mode = 'loading'; // loading | map | place | drive
 let view = 'driver'; // driver | chase
@@ -77,6 +80,7 @@ function setMode(m) {
   show('place-ui', m === 'place');
   show('drive-ui', m === 'drive');
   show('prop-hint', m === 'map' && propertyOn);
+  show('traffic-bar', m === 'map' && trafficOn);
   if (m !== 'map') closeCard();
   controls.enabled = m !== 'drive';
   if (m === 'drive') {
@@ -144,6 +148,52 @@ $('btn-place-centre').addEventListener('click', () => {
   const p = groundPoint(0, 0);
   if (p) tryPlace(p.x, p.z);
 });
+
+// ---------- simulated traffic (off by default; the property finder stays the main view) ----------
+async function setTraffic(on) {
+  if (on && !traffic.loaded) {
+    $('btn-traffic').textContent = '🚆 Loading…';
+    try {
+      await traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`);
+    } catch (err) {
+      console.warn('No traffic data', err);
+      $('btn-traffic').textContent = '🚆 Traffic';
+      toast('Traffic data is not available in this version of the map.');
+      return;
+    }
+    $('btn-traffic').textContent = '🚆 Traffic';
+    const what = [traffic.plan && 'a simulated freight train on the real tracks', traffic.ferry && 'the Digby ferry on its timetable'].filter(Boolean);
+    toast(what.length ? `Showing ${what.join(' and ')}.` : 'No railway or ferry found in the map area.', 4000);
+  }
+  trafficOn = on;
+  traffic.setVisible(on);
+  $('btn-traffic').classList.toggle('on', on);
+  show('traffic-bar', mode === 'map' && on);
+}
+$('btn-traffic').addEventListener('click', () => setTraffic(!trafficOn));
+document.querySelectorAll('#traffic-bar [data-speed]').forEach((b) => {
+  b.addEventListener('click', () => {
+    const x = Number(b.dataset.speed);
+    if (x === 1 && traffic.speed === 1) traffic.resetToNow(); // tap 1x again: back to the real time
+    traffic.setSpeed(x);
+    document.querySelectorAll('#traffic-bar [data-speed]').forEach((o) => o.classList.toggle('on', o === b));
+  });
+});
+$('btn-find-train').addEventListener('click', () => {
+  const p = traffic.trainPosition();
+  if (!p) { toast('No train on this map.'); return; }
+  const off = camera.position.clone().sub(controls.target).setLength(700);
+  controls.target.set(p.x, 0, p.z);
+  camera.position.copy(controls.target).add(off);
+  controls.update();
+});
+let lastClock = '';
+function updateTrafficClock() {
+  const d = new Date(traffic.now());
+  const txt = d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
+  if (txt !== lastClock) { $('traffic-time').textContent = txt; lastClock = txt; }
+}
+
 $('btn-info').addEventListener('click', () => show('info', true));
 $('btn-info-close').addEventListener('click', () => show('info', false));
 
@@ -378,7 +428,11 @@ renderer.setAnimationLoop(() => {
     parcels.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
   }
+  if (trafficOn) {
+    traffic.update();
+    if (frame % 10 === 0) updateTrafficClock();
+  }
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { world, car, camera, scene, renderer, parcels, THREE };
+window.__app = { world, car, camera, controls, scene, renderer, parcels, traffic, THREE };
