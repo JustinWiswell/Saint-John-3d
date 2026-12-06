@@ -10,7 +10,8 @@ A 3D model of Saint John, New Brunswick that runs in a phone browser. Look aroun
 - **Buildings:** footprints pushed up to their OSM height or `building:levels`. Where OSM has neither, the height is a guess by building type (house ≈ 7 m, apartments ≈ 13 m, and so on).
 - **Ground:** flat for now. Hills from New Brunswick lidar are a planned next step.
 - **3D engine:** [three.js](https://threejs.org), bundled with Vite.
-- **Hosting:** GitHub Pages, published by GitHub Actions on every change to `main`. Free for a public repository.
+- **Hosting:** GitHub Pages from the `gh-pages` branch, written by GitHub Actions. Free for a public repository.
+- **Previews:** every pull request gets its own link, posted as a comment on the PR: `https://justinwiswell.github.io/Saint-John-3d/pr-preview/pr-<number>/`. It updates on each push and is removed when the PR closes.
 
 ## Controls
 
@@ -32,9 +33,11 @@ The raw OSM download is cached in GitHub Actions and refreshed on the 1st of eac
 
 ## One-time setup (from a phone)
 
+Use your phone's browser (the GitHub app has no Pages settings).
+
 1. Open the repo on github.com → **Settings → Pages**.
-2. Under **Build and deployment → Source**, pick **GitHub Actions**.
-3. Merge a change to `main` (or run the workflow from the **Actions** tab). The site URL appears in the workflow run.
+2. Under **Build and deployment → Source**, pick **Deploy from a branch**, then branch **gh-pages**, folder **/ (root)**, and Save.
+3. That's it: merges to `main` update the main site, and pull requests get preview links.
 
 ## Developing on a computer (optional)
 
