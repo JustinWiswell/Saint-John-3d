@@ -3,6 +3,7 @@
 // harbour tugs, and the Saint John - Digby ferry on its timetable.
 // Every position comes from the clock (see traffic-sim.js), never from frame-by-frame nudging,
 // so movement stays smooth at any frame rate and at 10x or 60x.
+import { shipFacts, kindLabel } from './ship-info.js';
 import * as THREE from 'three';
 import {
   carGeometry, shipGeometry, glowMaterial, flatQuad, ribbon, pulse, ZERO,
@@ -159,8 +160,8 @@ class Train {
 }
 
 class Ship {
-  constructor(layer, { name, kind, length, beam, solve, describe }) {
-    Object.assign(this, { layer, name, kind, solve, describe, length });
+  constructor(layer, { name, kind, length, beam, solve, describe, facts }) {
+    Object.assign(this, { layer, name, kind, solve, describe, facts, length });
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.mesh = new THREE.Mesh(shipGeometry(kind, length, beam), this.mat);
     this.mesh.matrixAutoUpdate = false;
@@ -227,6 +228,8 @@ class Ship {
   }
 
   status(t, fmt) { return this.describe(this.state, t, fmt); }
+  /** [label, value] rows for the card (type, from, to), or [] */
+  details(fmtMs) { return this.facts ? this.facts(this.state, fmtMs) : []; }
 }
 
 // ---------- the layer ----------
@@ -421,6 +424,7 @@ export class TrafficLayer {
         if (st.phase === 'berth') return `${who} · alongside at ${b.name} · sails ${fmt(c.depart)}`;
         return `${who} · leaving ${b.name} for the Bay of Fundy`;
       },
+      facts: (st, fmtMs) => shipFacts(st?.c, kind, b.name, fmtMs),
     });
     this.vehicles.push(ship);
   }
@@ -440,6 +444,7 @@ export class TrafficLayer {
       const s0 = Math.max(0, Math.max(0, tpath.len - type.length * 0.55 - 30) - lag); // wait just off the ship's bow
       this.vehicles.push(new Ship(this, {
         name: 'Harbour tug', kind: 'tug', length: 30, beam: 11,
+        facts: () => [['Type', kindLabel('tug')], ['Base', 'Saint John tug base'], ['Job', `Berths ships at ${b.name}`]],
         solve: (t) => {
           const c = sched.latest(t + 1200 + ttrip.T);
           if (!c) return null;
@@ -466,6 +471,9 @@ export class TrafficLayer {
     const plan = ferryPlan(cfg);
     this.vehicles.push(new Ship(this, {
       name: 'Digby ferry', kind: 'ferry', length: 124, beam: 21,
+      facts: (st) => [['Type', kindLabel('ferry')],
+        ...(st?.moving && st.dir < 0 ? [['From', 'Digby, NS'], ['To', 'Saint John, NB']] : [['From', 'Saint John, NB'], ['To', 'Digby, NS']]),
+        ['Route', 'Bay of Fundy crossing, about 2¼ hours']],
       solve: (t) => {
         const st = plan.at(t);
         if (!st) return null;
@@ -530,6 +538,12 @@ export class TrafficLayer {
   }
 
   statusOf(v) { return v.status(localSeconds(this.now()), (s) => this.fmt(s)); }
+
+  /** Card rows ([label, value]) for a vehicle; times in them are real moments (ms). */
+  detailsOf(v) {
+    if (!v.details) return [];
+    return v.details((ms) => new Date(ms).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' }));
+  }
 
   /** The vehicle drawn nearest to a screen point (within maxPx), for tapping. */
   pick(camera, sx, sy, width, height, maxPx = 40) {
