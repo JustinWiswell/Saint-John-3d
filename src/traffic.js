@@ -3,7 +3,7 @@
 // Positions come from the clock (see traffic-sim.js), never from frame-by-frame nudging.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Path, trainPlan, ferryPlan, makeConsist, localSeconds } from './traffic-sim.js';
+import { Path, trainPlan, ferryPlan, makeConsist, localSeconds, extendFlat } from './traffic-sim.js';
 
 const TRACK_COLOR = 0x5d544c;
 const TRACK_ORDER = -3.5; // above roads, below road markings (see LAYERS in world.js)
@@ -109,6 +109,9 @@ export class TrafficLayer {
   build(data) {
     this.data = data;
     const settings = data.settings || {};
+    const R = data.rect;
+    // the map area in world coordinates; trains and ships outside it are hidden
+    this.rect = R ? { minX: R.minX / 10, maxX: R.maxX / 10, minZ: -R.maxY / 10, maxZ: -R.minY / 10 } : null;
 
     // track bed
     const pos = [];
@@ -128,11 +131,15 @@ export class TrafficLayer {
     // the train: one instanced mesh per kind of car, so 30+ cars cost a handful of draw calls
     const route = data.routes?.[0];
     if (route) {
-      this.route = new Path(route.p);
+      const trackLen = new Path(route.p).len;
       let consist = makeConsist(settings.train?.cars ?? 30);
       // short network: shorten the train so it has room to run
-      while (consist.cars.length > 4 && consist.len > this.route.len * 0.4) consist = makeConsist(consist.cars.length - 4);
+      while (consist.cars.length > 4 && consist.len > trackLen * 0.4) consist = makeConsist(consist.cars.length - 4);
       this.consist = consist;
+      // Where the track leaves the map, carry it on out of view far enough for the whole train
+      // plus its braking distance: the train crosses the edge at full speed and waits off-map.
+      const ext = consist.len + 350;
+      this.route = new Path(extendFlat(route.p, route.e0 ? ext : 0, route.e1 ? ext : 0));
       this.plan = trainPlan(this.route.len, consist.len, settings.train);
       if (this.plan) {
         const byType = new Map();
@@ -152,7 +159,8 @@ export class TrafficLayer {
 
     // the ferry
     if (data.ferry) {
-      this.ferryPath = new Path(data.ferry.p);
+      // the route is cut at the map edge: carry it on so the ship sails off the map, not stops at it
+      this.ferryPath = new Path(extendFlat(data.ferry.p, 0, 1000));
       this.ferryPlan = ferryPlan(settings.ferry);
       this.ferry = new THREE.Mesh(ferryGeometry(), mat);
       this.ferry.matrixAutoUpdate = false;
@@ -194,8 +202,14 @@ export class TrafficLayer {
         // it follows curves the way a real car's two trucks do
         this.route.at(b + c.off + 2.6, p1);
         this.route.at(b + c.off + c.len - 2.6, p2);
-        m.makeRotationY(Math.atan2(-(p2.z - p1.z), p2.x - p1.x));
-        m.setPosition((p1.x + p2.x) / 2, 0, (p1.z + p2.z) / 2);
+        const cx = (p1.x + p2.x) / 2;
+        const cz = (p1.z + p2.z) / 2;
+        if (this.onMap(cx, cz)) {
+          m.makeRotationY(Math.atan2(-(p2.z - p1.z), p2.x - p1.x));
+          m.setPosition(cx, 0, cz);
+        } else {
+          m.makeScale(0, 0, 0); // past the edge of the map: hidden, car by car
+        }
         im.setMatrixAt(i, m);
       }
       im.instanceMatrix.needsUpdate = true;
@@ -206,23 +220,34 @@ export class TrafficLayer {
     if (!this.ferry) return;
     const st = this.ferryPlan.at(t);
     const path = this.ferryPath;
-    // past the edge of the map (out in the Bay of Fundy) or tied up in Digby
-    if (!st || st.s > path.len + 60) { this.ferry.visible = false; return; }
-    this.ferry.visible = true;
+    // tied up in Digby
+    if (!st) { this.ferry.visible = false; return; }
     const s = Math.max(70, st.s + 70); // berth: keep the whole hull clear of the land end of the route
+    const p = path.at(s);
+    // out in the Bay of Fundy, past the edge of the map
+    this.ferry.visible = this.onMap(p.x, p.z);
+    if (!this.ferry.visible) return;
     const a = path.at(s - 40);
     const c = path.at(s + 40);
-    const p = path.at(s);
     let ang = Math.atan2(-(c.z - a.z), c.x - a.x);
     if (st.dir < 0) ang += Math.PI;
     this.ferry.matrix.makeRotationY(ang).setPosition(p.x, 0, p.z);
     this.ferry.matrixWorldNeedsUpdate = true;
   }
 
-  /** Where the train is now (for "show me the train"). */
+  onMap(x, z) {
+    const r = this.rect;
+    return !r || (x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ);
+  }
+
+  /** Where the train is now (for "show me the train"); offMap when it is out past the edge. */
   trainPosition() {
     if (!this.plan) return null;
     const { b } = this.plan.at(localSeconds(this.now()));
-    return this.route.at(b + this.consist.len / 2);
+    const p = this.route.at(b + this.consist.len / 2);
+    const front = this.route.at(b + this.consist.len);
+    const back = this.route.at(b);
+    p.offMap = !this.onMap(p.x, p.z) && !this.onMap(front.x, front.z) && !this.onMap(back.x, back.z);
+    return p;
   }
 }

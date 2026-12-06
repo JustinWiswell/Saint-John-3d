@@ -182,6 +182,7 @@ document.querySelectorAll('#traffic-bar [data-speed]').forEach((b) => {
 $('btn-find-train').addEventListener('click', () => {
   const p = traffic.trainPosition();
   if (!p) { toast('No train on this map.'); return; }
+  if (p.offMap) { toast('The train is off the map right now. Try 60× and it will be back soon.'); return; }
   const off = camera.position.clone().sub(controls.target).setLength(700);
   controls.target.set(p.x, 0, p.z);
   camera.position.copy(controls.target).add(off);

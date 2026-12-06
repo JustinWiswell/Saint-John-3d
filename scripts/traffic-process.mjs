@@ -11,6 +11,11 @@ const flat = (pts) => pts.flatMap(([x, y]) => [q(x), q(y)]);
 const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
 const inside = (p, r) => p[0] >= r.minX && p[0] <= r.maxX && p[1] >= r.minY && p[1] <= r.maxY;
 
+const EDGE = 60; // metres: a route end this close to the map edge is where the track leaves the map
+export function nearEdge(p, r) {
+  return p[0] - r.minX < EDGE || r.maxX - p[0] < EDGE || p[1] - r.minY < EDGE || r.maxY - p[1] < EDGE;
+}
+
 export function polylineLength(pts) {
   let len = 0;
   for (let i = 1; i < pts.length; i++) len += dist(pts[i - 1], pts[i]);
@@ -26,6 +31,7 @@ const SERVICE_COST = 3;
 export function buildRailGraph(ways, project, r) {
   const pos = new Map(); // node id -> [x, y]
   const adj = new Map(); // node id -> [{ to, len, cost }]
+  const exits = new Set(); // nodes inside the map whose track carries on outside it
   const link = (a, b, len, cost) => {
     if (!adj.has(a)) adj.set(a, []);
     if (!adj.get(a).some((e) => e.to === b)) adj.get(a).push({ to: b, len, cost });
@@ -42,7 +48,11 @@ export function buildRailGraph(ways, project, r) {
     for (let i = 1; i < ids.length; i++) {
       const a = pos.get(ids[i - 1]);
       const b = pos.get(ids[i]);
-      if (!a || !b || !inside(a, r) || !inside(b, r)) continue;
+      if (!a || !b) continue;
+      const ain = inside(a, r);
+      const bin = inside(b, r);
+      if (ain !== bin) exits.add(ain ? ids[i - 1] : ids[i]);
+      if (!ain || !bin) continue;
       const len = dist(a, b);
       if (len < 0.01) continue;
       const cost = len * (service ? SERVICE_COST : 1);
@@ -50,7 +60,7 @@ export function buildRailGraph(ways, project, r) {
       link(ids[i], ids[i - 1], len, cost);
     }
   }
-  return { pos, adj };
+  return { pos, adj, exits };
 }
 
 function turn(a, b, c) {
@@ -157,7 +167,7 @@ export function longestRoute(graph) {
     if (!bestRoute || second.len > bestRoute.len) bestRoute = second;
   }
   if (!bestRoute) return null;
-  return { len: bestRoute.len, pts: bestRoute.nodes.map((id) => graph.pos.get(id)) };
+  return { len: bestRoute.len, nodes: bestRoute.nodes, pts: bestRoute.nodes.map((id) => graph.pos.get(id)) };
 }
 
 /** Join ways (each [{lat,lon}] plus node ids) into chains, flipping ways where needed. */
@@ -221,7 +231,14 @@ export function processTraffic(raw, config, settings = {}) {
   const routes = [];
   const graph = buildRailGraph(railWays, proj.project, r);
   const longest = longestRoute(graph);
-  if (longest && longest.len > 1500) routes.push({ name: 'main', len: Math.round(longest.len), p: flat(longest.pts) });
+  if (longest && longest.len > 1500) {
+    const route = { name: 'main', len: Math.round(longest.len), p: flat(longest.pts) };
+    // Ends that reach the map edge: the train runs on out of view there instead of stopping.
+    const last = longest.nodes.length - 1;
+    if (graph.exits.has(longest.nodes[0]) || nearEdge(longest.pts[0], r)) route.e0 = 1;
+    if (graph.exits.has(longest.nodes[last]) || nearEdge(longest.pts[last], r)) route.e1 = 1;
+    routes.push(route);
+  }
 
   // The ferry: the longest joined route with one end inside the map, starting from that end.
   let ferry = null;
@@ -241,6 +258,7 @@ export function processTraffic(raw, config, settings = {}) {
     v: 1,
     generated: new Date().toISOString(),
     attribution: '© OpenStreetMap contributors (ODbL)',
+    rect: { minX: q(r.minX), minY: q(r.minY), maxX: q(r.maxX), maxY: q(r.maxY) },
     settings,
     rail,
     routes,

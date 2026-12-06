@@ -104,6 +104,34 @@ export function ferryPlan(cfg = {}) {
   };
 }
 
+/**
+ * Carry a polyline (flat decimetres) straight on past its first and/or last point by the given
+ * metres. Used where track or a ferry route leaves the map: the train keeps rolling past the edge
+ * (out of view) instead of stopping at it.
+ */
+export function extendFlat(flatDm, startM = 0, endM = 0) {
+  const n = flatDm.length / 2;
+  if (n < 2) return flatDm.slice();
+  const out = flatDm.slice();
+  const push = (i, j, m, atStart) => {
+    // direction from point j to point i, carried on beyond i
+    const dx = flatDm[2 * i] - flatDm[2 * j];
+    const dy = flatDm[2 * i + 1] - flatDm[2 * j + 1];
+    const l = Math.hypot(dx, dy) || 1;
+    const p = [Math.round(flatDm[2 * i] + (dx / l) * m * 10), Math.round(flatDm[2 * i + 1] + (dy / l) * m * 10)];
+    if (atStart) out.unshift(...p); else out.push(...p);
+  };
+  // use a point a little way back along the line, so one short wobble at the end doesn't set the direction
+  const back = (from, step) => {
+    let j = from + step;
+    while (j > 0 && j < n - 1 && Math.hypot(flatDm[2 * j] - flatDm[2 * from], flatDm[2 * j + 1] - flatDm[2 * from + 1]) < 300) j += step;
+    return j;
+  };
+  if (endM > 0) push(n - 1, back(n - 1, -1), endM, false);
+  if (startM > 0) push(0, back(0, 1), startM, true);
+  return out;
+}
+
 /** Distance-along-a-polyline lookups. Input: flat decimetres [x, y, …] with y = north. */
 export class Path {
   constructor(flatDm) {

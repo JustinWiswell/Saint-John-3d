@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { trapezoid, timedTrip, trainPlan, ferryPlan, Path, makeConsist } from '../src/traffic-sim.js';
+import { trapezoid, timedTrip, trainPlan, ferryPlan, Path, makeConsist, extendFlat } from '../src/traffic-sim.js';
 
 test('trapezoid covers the distance in its duration and never jumps', () => {
   for (const D of [50, 400, 12000]) {
@@ -60,4 +60,11 @@ test('consist lays cars out back to front without overlap', () => {
   assert.equal(c.cars.length, 8);
   assert.equal(c.cars[c.cars.length - 1].off, 0);
   for (let i = 0; i < c.cars.length - 1; i++) assert.ok(c.cars[i].off >= c.cars[i + 1].off + c.cars[i + 1].len);
+});
+
+test('track carried on past the map edge keeps its direction', () => {
+  const ext = new Path(extendFlat([0, 0, 1000, 0, 2000, 0], 50, 300));
+  assert.equal(ext.len, 550);
+  assert.equal(ext.at(0).x, -50);
+  assert.equal(ext.at(550).x, 500);
 });

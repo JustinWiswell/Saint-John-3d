@@ -23,7 +23,7 @@ export function sampleTrafficOverpass(bbox) {
   });
   // main line: gentle S-curve across the map, west to east
   const main = [];
-  for (let i = 0; i <= 60; i++) main.push([+(0.5 + 0.12 * Math.sin(i / 9)).toFixed(5), +(0.05 + 0.9 * (i / 60)).toFixed(5)]);
+  for (let i = 0; i <= 60; i++) main.push([+(0.5 + 0.12 * Math.sin(i / 9)).toFixed(5), +(-0.05 + 1.1 * (i / 60)).toFixed(5)]);
   const j = main[30];
   const branch = [j];
   for (let i = 1; i <= 20; i++) branch.push([+(j[0] + 0.012 * i).toFixed(5), +(j[1] + 0.008 * i + 0.0004 * i * i).toFixed(5)]);

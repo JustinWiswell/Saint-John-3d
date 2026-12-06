@@ -54,4 +54,14 @@ test('sample data gives a route, track and a ferry starting inside the map', () 
   assert.ok(t.ferry);
   assert.ok(t.ferry.osmLen > polylineLength([[0, 0], [1, 1]]));
   assert.deepEqual(t.settings, { x: 1 });
+  // the sample main line runs off both sides of the map; the branch ends inside it
+  assert.equal(t.routes[0].e0 && t.routes[0].e1, 1, JSON.stringify({ e0: t.routes[0].e0, e1: t.routes[0].e1 }));
+  assert.ok(t.rect.maxX > t.rect.minX);
+});
+
+test('a track that dead-ends inside the map is not marked as leaving it', () => {
+  const ways = [way([1, 2, 3], [[-500, 0], [500, 0], [5000, 0]])];
+  const g = buildRailGraph(ways, flatProject, { minX: 0, minY: -1000, maxX: 10000, maxY: 1000 });
+  assert.ok(g.exits.has(2));
+  assert.ok(!g.exits.has(3));
 });
