@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
 import { Car } from './car.js';
-import { ParcelLayer } from './parcels.js';
+import { ParcelLayer, pointIn } from './parcels.js';
+import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './maplink.js';
 import { TrafficLayer } from './traffic.js';
 
 const $ = (id) => document.getElementById(id);
@@ -289,6 +290,7 @@ function showProperty(x, z, building = null) {
   ];
   let html = `<h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
   if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}</div>`;
+  html += mapButtons(p, x, z);
   html += `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
   if (hit.units.length) {
     const u = hit.units.slice().sort((a, b) => String(a.a).localeCompare(String(b.a), 'en', { numeric: true }));
@@ -312,6 +314,18 @@ function showProperty(x, z, building = null) {
   if (building) for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, building.top, bz));
   if (following) setFollowing(false);
   frameSelection(pts);
+}
+
+/** "Open in Maps" buttons: Apple Maps first on iPhone/iPad, Google Maps everywhere. */
+function mapButtons(p, x, z) {
+  const origin = world.data?.origin;
+  if (!origin) return '';
+  const ll = toLatLon(parcelCentre(p.p, [x * 10, -z * 10], pointIn), origin);
+  const where = titleCase(p.a);
+  const label = where ? `${where}, Saint John, NB` : '';
+  const apple = `<a class="maps" href="${esc(appleMapsUrl(ll, label))}" target="_blank" rel="noopener">Apple Maps</a>`;
+  const google = `<a class="maps" href="${esc(googleMapsUrl(ll))}" target="_blank" rel="noopener">Google Maps</a>`;
+  return `<div class="maps-row"><span>📍 Open in</span>${isApple() ? apple + google : google}</div>`;
 }
 
 // ---------- glide the camera so the selection is clear of the info card ----------
