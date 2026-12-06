@@ -289,7 +289,7 @@ function glowBand(ring, w, y) {
   return g;
 }
 
-function pointIn(x, y, pts) {
+export function pointIn(x, y, pts) {
   let inside = false;
   const n = pts.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i++) {

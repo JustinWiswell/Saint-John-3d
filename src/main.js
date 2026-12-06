@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
 import { Car } from './car.js';
-import { ParcelLayer } from './parcels.js';
+import { ParcelLayer, pointIn } from './parcels.js';
+import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './maplink.js';
 import { TrafficLayer } from './traffic.js';
 
 const $ = (id) => document.getElementById(id);
@@ -76,12 +77,25 @@ function toast(msg, ms = 2500) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => show('toast', false), ms);
 }
+// The yellow "tap a building or lot" hint shows for 4.5 s, then fades away.
+let hintTimer = 0;
+function showHint(on, stay = false) {
+  const el = $('prop-hint');
+  clearTimeout(hintTimer);
+  el.classList.remove('fading');
+  show('prop-hint', on);
+  if (!on || stay) return;
+  hintTimer = setTimeout(() => {
+    el.classList.add('fading'); // CSS fades it out over 0.6 s, then it's removed
+    hintTimer = setTimeout(() => { show('prop-hint', false); el.classList.remove('fading'); }, 600);
+  }, 4500);
+}
 function setMode(m) {
   mode = m;
   show('map-ui', m === 'map');
   show('place-ui', m === 'place');
   show('drive-ui', m === 'drive');
-  show('prop-hint', m === 'map' && propertyOn);
+  showHint(m === 'map' && propertyOn);
   show('traffic-bar', m === 'map' && trafficOn);
   if (m !== 'map' && following) setFollowing(false);
   if (m !== 'map') closeCard();
@@ -254,18 +268,18 @@ const titleCase = (t) => String(t || '').toLowerCase().replace(/\b([a-z])/g, (m)
 async function startProperty() {
   const hint = $('prop-hint');
   hint.textContent = 'Loading property lines…';
-  show('prop-hint', mode === 'map');
+  showHint(mode === 'map', true); // stays up while loading
   try {
     await parcels.load(`${import.meta.env.BASE_URL}data/parcels.json`);
   } catch (err) {
     console.warn('No property data', err);
-    show('prop-hint', false);
+    showHint(false);
     return;
   }
   propertyOn = true;
   parcels.setVisible(true);
   hint.textContent = 'Tap a building or lot for its tax info';
-  show('prop-hint', mode === 'map');
+  showHint(mode === 'map');
 }
 $('prop-close').addEventListener('click', closeCard);
 function closeCard() {
@@ -289,6 +303,7 @@ function showProperty(x, z, building = null) {
   ];
   let html = `<h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
   if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}</div>`;
+  html += mapButtons(p, x, z);
   html += `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
   if (hit.units.length) {
     const u = hit.units.slice().sort((a, b) => String(a.a).localeCompare(String(b.a), 'en', { numeric: true }));
@@ -314,6 +329,18 @@ function showProperty(x, z, building = null) {
   frameSelection(pts);
 }
 
+/** "Open in Maps" buttons: Apple Maps first on iPhone/iPad, Google Maps everywhere. */
+function mapButtons(p, x, z) {
+  const origin = world.data?.origin;
+  if (!origin) return '';
+  const ll = toLatLon(parcelCentre(p.p, [x * 10, -z * 10], pointIn), origin);
+  const where = titleCase(p.a);
+  const label = where ? `${where}, Saint John, NB` : '';
+  const apple = `<a class="maps" href="${esc(appleMapsUrl(ll, label))}" target="_blank" rel="noopener">Apple Maps</a>`;
+  const google = `<a class="maps" href="${esc(googleMapsUrl(ll))}" target="_blank" rel="noopener">Google Maps</a>`;
+  return `<div class="maps-row"><span>📍 Open in</span>${isApple() ? apple + google : google}</div>`;
+}
+
 // ---------- glide the camera so the selection is clear of the info card ----------
 let fly = null;
 /** The part of the screen (in pixels) not covered by the top bar, hint or the info card. */
@@ -322,7 +349,7 @@ function openArea() {
   const H = window.innerHeight;
   const a = { left: 0, top: 0, right: W, bottom: H };
   for (const el of [document.querySelector('#map-ui .topbar'), $('prop-hint')]) {
-    if (!el || el.offsetParent === null) continue;
+    if (!el || el.offsetParent === null || el.classList.contains('fading')) continue;
     a.top = Math.max(a.top, el.getBoundingClientRect().bottom);
   }
   const card = $('prop-card').getBoundingClientRect();
