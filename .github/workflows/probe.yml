@@ -13,10 +13,9 @@ jobs:
           R=$B/client/build/webx/release
           UA='Mozilla/5.0 (compatible; saint-john-3d build)'
           curl -sSL -A "$UA" -c jar -b jar "$B/" -o index.html
-          curl -sSL -A "$UA" -b jar "$R/ksg.tools.js?v=b14442" -o t.js -w 'ksg.tools: %{http_code} %{size_download}\n'
-          echo "--- around sReportCode / report urls"
-          grep -oE ".{0,200}(ReportCode|reportCode|rptCode|GetReport|getReport|ReportData|reportData).{0,200}" t.js | head -40
-          echo "--- service-ish urls"
-          grep -oE "[\"'][^\"' ]{0,60}(\.ashx|\.svc|\.asmx|/api/|/services?/|/rest/|/data/|webx/|Handler)[^\"' ]{0,80}[\"']" t.js | sort -u | head -80
-          echo "--- RootPath uses"
-          grep -oE ".{0,160}RootPath.{0,160}" t.js | head -30
+          curl -sSL -A "$UA" -b jar "$R/ksg.tools.js?v=b14442" -o t.js
+          echo "--- DataAPI.Service"; grep -n -A12 "DataAPI.Service = \|Service = function\|function Service(" t.js | head -60
+          echo "--- GetDataX"; grep -n -B3 -A25 "prototype.GetDataX = " t.js | head -80
+          echo "--- new TGetDataXREQ"; grep -n -B4 -A4 "new [A-Za-z.]*TGetDataXREQ(" t.js | head -80
+          echo "--- token"; grep -oE ".{0,120}(__stamp|\.token = |Token\(\)).{0,120}" t.js | sort -u | head -30
+          echo "--- ajax wrapper"; grep -n -B2 -A20 "contentType: *['\"]application/json" t.js | head -80
