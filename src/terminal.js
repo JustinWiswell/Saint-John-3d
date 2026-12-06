@@ -250,7 +250,6 @@ export class Terminal {
 
   /** works: per berth plan, what its cranes are doing (or null), padded by the travel time. */
   placeCranes(t, works) {
-    const { B } = this.quay;
     const rate = this.cfg.movesPerCranePerHour || 25;
     const Tc = 3600 / rate;
     const working = this.cfg.cranes || 3;
@@ -265,6 +264,7 @@ export class Terminal {
       const c = this.cranes[j];
       const job = jobs[at[j].job];
       const busy = !!job?.lifting;
+      const B = job?.w?.c?.size?.beam || this.quay.B; // the real ship's beam where we know it
       let a = at[j].x;
       let lift = { s: 1, h: 1, box: false };
       let across = 0;

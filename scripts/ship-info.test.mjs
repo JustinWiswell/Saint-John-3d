@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { flagOf, portName, areaName, shipFacts, exampleRoute } from '../src/ship-info.js';
+import { flagOf, portName, areaName, shipFacts, exampleRoute, shipSize } from '../src/ship-info.js';
 
 test('flag from MMSI and port names from AIS destinations', () => {
   assert.equal(flagOf(538010349), 'Marshall Islands');
@@ -34,4 +34,16 @@ test('simulated ships are labelled as examples', () => {
   assert.equal(rows.Type, 'Container ship (simulated)');
   assert.match(rows.From, /\(example\)$/);
   assert.deepEqual(exampleRoute('container', 3), exampleRoute('container', 7));
+});
+
+test('ship size: known by name (lists spell names differently), else from tonnage, else default', () => {
+  const known = { comment: 'x', 'CMA CGM ARISTOTE': { length: 170, beam: 27 }, 'MSC ZONDA': { length: 231, beam: 32 } };
+  assert.deepEqual(shipSize({ ship: 'CGM ARISTOTE' }, 'container', known), { length: 170, beam: 27, from: 'known' });
+  assert.deepEqual(shipSize({ ship: 'MSC ZONDA 111' }, 'container', known), { length: 231, beam: 32, from: 'known' });
+  const t = shipSize({ ship: 'SOMEONE', grt: 48799 }, 'container', known);
+  assert.equal(t.from, 'tonnage');
+  assert.ok(t.length > 250 && t.length < 280 && t.beam === 32, JSON.stringify(t));
+  const tk = shipSize({ ship: 'SMALL TANKER', grt: 8000, kind: 'tanker' }, 'tanker', known);
+  assert.ok(tk.length > 115 && tk.length < 135, JSON.stringify(tk));
+  assert.deepEqual(shipSize({ ship: 'NOBODY' }, 'cargo', known, { length: 180, beam: 28 }), { length: 180, beam: 28, from: 'default' });
 });

@@ -158,6 +158,21 @@
       "loadHours": 3,
       "unloadHours": 2
     },
+    "shipSizes": {
+      "comment": "Real length overall and beam (metres) of ships that call here, by name as the schedules spell it. Looked up Dec 2026 (maritimeoptima.com vessel pages). Ships not listed are sized from the gross tonnage on the pilot board, else the type's default. Add regular callers here.",
+      "CMA CGM SURABAYA": { "length": 172, "beam": 27 },
+      "JAKARTA EXPRESS": { "length": 259, "beam": 32 },
+      "MSC ZONDA": { "length": 231, "beam": 32 },
+      "CMA CGM HOMERE": { "length": 170, "beam": 27 },
+      "SFL HAWAII": { "length": 270, "beam": 42 },
+      "MAERSK FLINDERS": { "length": 265, "beam": 38 },
+      "NINGBO EXPRESS": { "length": 320, "beam": 42 },
+      "LIVORNO EXPRESS": { "length": 228, "beam": 37 },
+      "SANTORINI EXPRESS": { "length": 272, "beam": 43 },
+      "GLASGOW EXPRESS": { "length": 281, "beam": 32 },
+      "CMA CGM ARISTOTE": { "length": 170, "beam": 27 },
+      "PALANCA RIO": { "length": 133, "beam": 23 }
+    },
     "pilotBerths": {
       "comment": "Berth text on the Atlantic Pilotage Authority board (regex, case-insensitive) -> our berth id. skip = outside the map. Unrecognised berth numbers are placed by ship type; add them here as we learn them.",
       "^ANCH": "anchor",

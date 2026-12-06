@@ -3,7 +3,7 @@
 // harbour tugs, and the Saint John - Digby ferry on its timetable.
 // Every position comes from the clock (see traffic-sim.js), never from frame-by-frame nudging,
 // so movement stays smooth at any frame rate and at 10x or 60x.
-import { shipFacts, kindLabel } from './ship-info.js';
+import { shipFacts, kindLabel, shipSize } from './ship-info.js';
 import * as THREE from 'three';
 import {
   carGeometry, shipGeometry, glowMaterial, flatQuad, ribbon, pulse, ZERO,
@@ -159,9 +159,11 @@ class Train {
   status(t, fmt) { return this.describe(this.state, t, fmt); }
 }
 
+const SCALE = new THREE.Matrix4();
+
 class Ship {
   constructor(layer, { name, kind, length, beam, solve, describe, facts }) {
-    Object.assign(this, { layer, name, kind, solve, describe, facts, length });
+    Object.assign(this, { layer, name, kind, solve, describe, facts, length, beam });
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.mesh = new THREE.Mesh(shipGeometry(kind, length, beam), this.mat);
     this.mesh.matrixAutoUpdate = false;
@@ -206,13 +208,29 @@ class Ship {
       const e = st.swing * st.swing * (3 - 2 * st.swing);
       ang = berth + diff * (1 - e);
     }
-    this.mesh.matrix.makeRotationY(ang).setPosition(p.x, 0, p.z);
+    // live calls carry the real ship's size (see shipSize): stretch the model to it, and keep a
+    // wider ship's near side on the quay by moving it out by the extra half-beam
+    const z = st.c?.size;
+    let px = p.x;
+    let pz = p.z;
+    if (z && (z.length !== this.length || z.beam !== this.beam)) {
+      const sx = z.length / this.length;
+      const sz = z.beam / this.beam;
+      const sy = Math.min(1.6, Math.max(0.7, Math.sqrt(sx * sz)));
+      if (st.bh != null && st.swing > 0) {
+        const e = st.swing * st.swing * (3 - 2 * st.swing);
+        const off = ((z.beam - this.beam) / 2) * e;
+        px -= Math.cos(st.bh + Math.PI / 2) * off;
+        pz += Math.sin(st.bh + Math.PI / 2) * off;
+      }
+      this.mesh.matrix.makeRotationY(ang).multiply(SCALE.makeScale(sx, sy, sz)).setPosition(px, 0, pz);
+    } else this.mesh.matrix.makeRotationY(ang).setPosition(px, 0, pz);
     this.mesh.matrixWorldNeedsUpdate = true;
     if (this.highlight) {
       const k = pulse();
       this.glow.material.opacity = 0.55 + 0.4 * k;
       this.mat.emissive.setRGB(0.3 + 0.2 * k, 0.02, 0.24 + 0.18 * k);
-      this.glow.matrix.makeRotationY(ang).multiply(this.glowScale).setPosition(p.x, 0.3, p.z);
+      this.glow.matrix.makeRotationY(ang).multiply(this.glowScale).setPosition(px, 0.3, pz);
       this.glow.matrixWorldNeedsUpdate = true;
     }
   }
@@ -382,6 +400,7 @@ export class TrafficLayer {
       const type = cfg.ships?.[b.ships];
       // live AIS calls at this berth; none (or stale data) = simulated ships only
       const liveCalls = type ? liveCallsFor(this.live, b.id, Date.now()) : [];
+      for (const c of liveCalls) c.size = shipSize(c, b.ships, cfg.shipSizes || {}, type);
       let liveSched = null;
       if (liveCalls.length) {
         liveSched = realSchedule(liveCalls, trip.T);

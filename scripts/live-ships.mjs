@@ -173,6 +173,8 @@ export function buildState(prev, features, berths, now, ok = true, pilot = {}, d
     arrive: new Date(c.arrive).toISOString(),
     depart: new Date(c.depart).toISOString(),
     heard: c.heard ? new Date(c.heard).toISOString() : undefined,
+    // gross tonnage from the pilot board, so the app can size ships it has no dimensions for
+    grt: c.grt || jobs.find((j) => j.grt && sameShip(j.name, c.name))?.grt || undefined,
   }));
   return {
     v: 1,
