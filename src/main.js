@@ -38,6 +38,8 @@ const parcels = new ParcelLayer(scene);
 let propertyOn = false;
 const traffic = new TrafficLayer(scene);
 let trafficOn = false;
+let following = false; // camera follows the train
+const lastFollow = new THREE.Vector3();
 
 let mode = 'loading'; // loading | map | place | drive
 let view = 'driver'; // driver | chase
@@ -81,6 +83,7 @@ function setMode(m) {
   show('drive-ui', m === 'drive');
   show('prop-hint', m === 'map' && propertyOn);
   show('traffic-bar', m === 'map' && trafficOn);
+  if (m !== 'map' && following) setFollowing(false);
   if (m !== 'map') closeCard();
   controls.enabled = m !== 'drive';
   if (m === 'drive') {
@@ -167,6 +170,7 @@ async function setTraffic(on) {
   }
   trafficOn = on;
   traffic.setVisible(on);
+  if (!on) setFollowing(false);
   $('btn-traffic').classList.toggle('on', on);
   show('traffic-bar', mode === 'map' && on);
 }
@@ -179,15 +183,44 @@ document.querySelectorAll('#traffic-bar [data-speed]').forEach((b) => {
     document.querySelectorAll('#traffic-bar [data-speed]').forEach((o) => o.classList.toggle('on', o === b));
   });
 });
+// 🔍 follows the train: the camera glides along with it at the train's own pace.
+// Pinch to zoom and twist to rotate while following; drag the map to stop.
+function setFollowing(on) {
+  following = on;
+  $('btn-find-train').classList.toggle('on', on);
+  controls.zoomToCursor = !on; // zooming towards a finger would pull the view off the train
+}
 $('btn-find-train').addEventListener('click', () => {
+  if (following) { setFollowing(false); return; }
   const p = traffic.trainPosition();
   if (!p) { toast('No train on this map.'); return; }
-  if (p.offMap) { toast('The train is off the map right now. Try 60× and it will be back soon.'); return; }
-  const off = camera.position.clone().sub(controls.target).setLength(700);
-  controls.target.set(p.x, 0, p.z);
+  const off = camera.position.clone().sub(controls.target).setLength(Math.min(700, camera.position.distanceTo(controls.target)));
+  const c = clampToMap(p);
+  controls.target.set(c.x, 0, c.z);
   camera.position.copy(controls.target).add(off);
   controls.update();
+  lastFollow.copy(controls.target);
+  setFollowing(true);
+  toast(p.offMap ? 'Following the train. It is off the map right now and will be back here soon (try 60×).'
+    : 'Following the train. Drag the map to stop.', 3000);
 });
+function clampToMap(p) {
+  const r = traffic.rect;
+  if (!r) return p;
+  return { x: Math.min(Math.max(p.x, r.minX), r.maxX), z: Math.min(Math.max(p.z, r.minZ), r.maxZ) };
+}
+const followDelta = new THREE.Vector3();
+function followTrain() {
+  // the person dragged the map: hand the camera back to them
+  if (controls.target.distanceTo(lastFollow) > 0.5) { setFollowing(false); return; }
+  const p = traffic.trainPosition();
+  if (!p) { setFollowing(false); return; }
+  const c = clampToMap(p); // when the train runs off the map, wait at the edge where it left
+  followDelta.set(c.x - controls.target.x, 0, c.z - controls.target.z);
+  controls.target.add(followDelta);
+  camera.position.add(followDelta);
+  lastFollow.copy(controls.target);
+}
 let lastClock = '';
 function updateTrafficClock() {
   const d = new Date(traffic.now());
@@ -431,6 +464,7 @@ renderer.setAnimationLoop(() => {
   }
   if (trafficOn) {
     traffic.update();
+    if (following && mode === 'map') followTrain();
     if (frame % 10 === 0) updateTrafficClock();
   }
   renderer.render(scene, camera);
