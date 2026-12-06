@@ -2,10 +2,11 @@
   "comment": "Settings for the simulated rail and port traffic layer. Times are local (Atlantic). Train timing is simulated: no railway publishes live train positions.",
   "train": {
     "name": "Freight train (simulated)",
-    "maxSpeedKmh": 40,
+    "maxSpeedKmh": 25,
     "accel": 0.25,
     "dwellMinutes": 6,
-    "cars": 30
+    "cars": 30,
+    "comment": "25 km/h (about 15 mph): typical for freight through a city and its yards."
   },
   "ferry": {
     "name": "Saint John to Digby ferry",
@@ -128,7 +129,7 @@
     "containerTrain": {
       "name": "Container train (simulated)",
       "cars": 24,
-      "maxSpeedKmh": 35,
+      "maxSpeedKmh": 25,
       "leavesHoursAfterShip": 4,
       "arrivesHoursBeforeShipLeaves": 3
     },
