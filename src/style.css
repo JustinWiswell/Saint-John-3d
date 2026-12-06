@@ -57,7 +57,7 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #prop-body .units td.n { text-align: right; font-variant-numeric: tabular-nums; }
 #prop-body .src { margin-top: 10px; font-size: 11px; color: #889; }
 @media (min-width: 700px) { #prop-card { left: auto; width: 380px; right: 12px; } }
-#prop-hint { top: calc(env(safe-area-inset-top) + 64px); background: #ffc400; color: #1c2430; transition: opacity .6s ease; }
+#prop-hint { top: calc(env(safe-area-inset-top) + 64px); background: #ffc400; color: #1c2430; transition: opacity .6s ease; white-space: normal; width: max-content; max-width: calc(100vw - 32px); text-align: center; }
 #prop-hint.fading { opacity: 0; pointer-events: none; }
 
 /* Driving is a secondary feature: a small button in the corner. */
