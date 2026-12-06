@@ -46,6 +46,8 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #prop-card #prop-close { position: absolute; top: 10px; right: 10px; width: 36px; height: 36px; font-size: 15px; box-shadow: none; background: #eef1f5; }
 #prop-body h3 { margin: 0 44px 2px 0; font-size: 18px; }
 #prop-body .desc { color: #556; font-size: 14px; margin-bottom: 10px; }
+#prop-body .maps-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 2px 0 12px; font-size: 14px; color: #556; }
+#prop-body a.maps { display: inline-block; padding: 7px 12px; border-radius: 999px; background: #1c2430; color: #fff; font-weight: 600; text-decoration: none; }
 #prop-body dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; font-size: 15px; }
 #prop-body dt { color: #667; }
 #prop-body dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -55,7 +57,8 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #prop-body .units td.n { text-align: right; font-variant-numeric: tabular-nums; }
 #prop-body .src { margin-top: 10px; font-size: 11px; color: #889; }
 @media (min-width: 700px) { #prop-card { left: auto; width: 380px; right: 12px; } }
-#prop-hint { top: calc(env(safe-area-inset-top) + 64px); background: #ffc400; color: #1c2430; }
+#prop-hint { top: calc(env(safe-area-inset-top) + 64px); background: #ffc400; color: #1c2430; transition: opacity .6s ease; }
+#prop-hint.fading { opacity: 0; pointer-events: none; }
 
 /* Driving is a secondary feature: a small button in the corner. */
 #btn-drive.secondary { position: fixed; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 34px); padding: 10px 14px; font-size: 15px; }

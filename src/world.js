@@ -350,7 +350,7 @@ export class World {
     // collision index (outer ring only)
     const flat = new Float32Array(outer.length * 2);
     outer.forEach(([x, z], i) => { flat[i * 2] = x; flat[i * 2 + 1] = z; });
-    const bld = { pts: flat, minX, maxX, minZ, maxZ, bottom };
+    const bld = { pts: flat, minX, maxX, minZ, maxZ, bottom, top };
     const g = this.gridSize;
     for (let x = Math.floor(minX / g); x <= Math.floor(maxX / g); x++) {
       for (let z = Math.floor(minZ / g); z <= Math.floor(maxZ / g); z++) {
@@ -396,6 +396,31 @@ export class World {
 
   roadName(road) {
     return road && road.n != null ? this.names[road.n] : null;
+  }
+
+  /**
+   * The building whose roof or wall is at the point a tap hit (x, y, z), or null.
+   * Returns { ring: [[x, z], ...], top } for drawing its outline.
+   */
+  buildingAt(x, y, z) {
+    const g = this.gridSize;
+    const list = this.bldGrid.get(`${Math.floor(x / g)},${Math.floor(z / g)}`);
+    if (!list) return null;
+    let best = null;
+    let bestScore = Infinity;
+    for (const b of list) {
+      if (x < b.minX - 1 || x > b.maxX + 1 || z < b.minZ - 1 || z > b.maxZ + 1) continue;
+      if (y < b.bottom - 0.5 || y > b.top + 0.5) continue;
+      // a roof hit is inside the footprint; a wall hit sits right on its edge
+      const edge = pointInPoly(x, z, b.pts) ? 0 : distToPoly(x, z, b.pts);
+      if (edge > 0.6) continue;
+      const score = edge * 10 + Math.abs(b.top - y);
+      if (score < bestScore) { bestScore = score; best = b; }
+    }
+    if (!best) return null;
+    const ring = [];
+    for (let i = 0; i < best.pts.length; i += 2) ring.push([best.pts[i], best.pts[i + 1]]);
+    return { ring, top: best.top };
   }
 
   /** True if a circle at (x, z) with the given radius overlaps a building footprint. */

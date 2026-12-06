@@ -91,8 +91,9 @@ export class ParcelLayer {
     return { parcel: p, units };
   }
 
+  /** Highlight a lot: a soft magenta fill, a glowing outline and rising sparkles. */
   show(p) {
-    this.highlight.clear();
+    this.clearHighlight();
     const shape = [];
     for (let k = 0; k < p.p.length; k += 2) shape.push(new THREE.Vector2(p.p[k] / 10, -p.p[k + 1] / 10));
     const tris = THREE.ShapeUtils.triangulateShape(shape, []);
@@ -103,18 +104,57 @@ export class ParcelLayer {
     this.highlight.add(new THREE.Mesh(fill, new THREE.MeshBasicMaterial({
       color: 0xff2bd6, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
     })));
-    this.ring = shape;
+    this.lot = new Sparkle(this.highlight, shape, 0);
+    this.highlight.visible = true;
+  }
+
+  /** Trace a building's roof outline with the same glow and sparkles as the lot. */
+  showBuilding(ring, top) {
+    if (this.building) { this.building.dispose(); this.building = null; }
+    if (!ring || ring.length < 3) return;
+    this.building = new Sparkle(this.highlight, ring.map(([x, z]) => new THREE.Vector2(x, z)), top);
+    this.highlight.visible = true;
+  }
+
+  /** Keep the glow a similar size on screen at any zoom, and make it pulse gently. */
+  update(time, cameraDistance) {
+    if (!this.highlight?.visible) return;
+    const w = Math.min(30, Math.max(1.2, cameraDistance * 0.012));
+    const dt = Math.min(0.05, time - (this.lastTime ?? time));
+    this.lastTime = time;
+    const pulse = 0.55 + 0.15 * Math.sin(time * 3);
+    this.lot?.update(dt, w, pulse);
+    this.building?.update(dt, w, pulse);
+  }
+
+  clearHighlight() {
+    if (!this.highlight) return;
+    this.highlight.visible = false;
+    for (const o of this.highlight.children) {
+      o.geometry?.dispose();
+      o.material?.dispose();
+    }
+    this.highlight.clear();
+    this.lot = null;
+    this.building = null;
+  }
+}
+
+/**
+ * A glowing magenta outline with sparkles that rise from it and fade, drifting along it.
+ * Used for the selected lot (on the ground) and the selected building (at roof height).
+ */
+class Sparkle {
+  constructor(group, shape, y) {
+    this.group = group;
+    this.shape = shape;
+    this.y = y;
     this.glowWidth = 0; // rebuilt for the current zoom in update()
     this.glow = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
       vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     }));
-    this.highlight.add(this.glow);
-    this.makeSparks(shape);
-    this.highlight.visible = true;
-  }
+    group.add(this.glow);
 
-  /** Sparkles that rise from the property line and fade, drifting along it. */
-  makeSparks(shape) {
     const n = shape.length;
     const cum = [0];
     for (let i = 0; i < n; i++) {
@@ -122,11 +162,11 @@ export class ParcelLayer {
       const b = shape[(i + 1) % n];
       cum.push(cum[i] + Math.hypot(b.x - a.x, b.y - a.y));
     }
-    const perimeter = cum[n] || 1;
-    const count = Math.max(40, Math.min(220, Math.round(perimeter / 2)));
-    this.sparkRing = { shape, cum, perimeter };
+    this.cum = cum;
+    this.perimeter = cum[n] || 1;
+    const count = Math.max(40, Math.min(220, Math.round(this.perimeter / 2)));
     this.sparks = Array.from({ length: count }, () => ({
-      s: Math.random() * perimeter, // position along the outline
+      s: Math.random() * this.perimeter, // position along the outline
       life: Math.random(), // 0..1, staggered so they don't pulse together
       speed: 0.35 + Math.random() * 0.4,
       drift: (Math.random() - 0.5) * 2,
@@ -135,23 +175,28 @@ export class ParcelLayer {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(count * 3), 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(count * 4), 4));
-    this.sparkPoints = new THREE.Points(geo, new THREE.PointsMaterial({
+    this.points = new THREE.Points(geo, new THREE.PointsMaterial({
       map: sparkTexture(), size: 2, sizeAttenuation: true, vertexColors: true, transparent: true,
       depthWrite: false, blending: THREE.AdditiveBlending,
     }));
-    this.sparkPoints.frustumCulled = false;
-    this.highlight.add(this.sparkPoints);
+    this.points.frustumCulled = false;
+    group.add(this.points);
   }
 
-  updateSparks(dt, w) {
-    const pts = this.sparkPoints;
-    if (!pts) return;
-    const { shape, cum, perimeter } = this.sparkRing;
+  update(dt, w, pulse) {
+    if (Math.abs(w - this.glowWidth) > this.glowWidth * 0.15) {
+      this.glow.geometry.dispose();
+      this.glow.geometry = glowBand(this.shape, w, this.y + 0.12);
+      this.glowWidth = w;
+    }
+    this.glow.material.opacity = pulse;
+
+    const { shape, cum, perimeter } = this;
+    const pts = this.points;
     const pos = pts.geometry.attributes.position.array;
     const col = pts.geometry.attributes.color.array;
     const rise = w * 2.2; // how high a spark climbs before it fades out
     pts.material.size = w * 0.8;
-    let seg = 0;
     this.sparks.forEach((p, i) => {
       p.life += dt * p.speed;
       if (p.life >= 1) {
@@ -163,13 +208,12 @@ export class ParcelLayer {
       // find the segment containing s (binary search)
       let lo = 0; let hi = shape.length - 1;
       while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (cum[mid] <= p.s) lo = mid; else hi = mid - 1; }
-      seg = lo;
-      const a = shape[seg];
-      const b = shape[(seg + 1) % shape.length];
-      const len = cum[seg + 1] - cum[seg] || 1;
-      const t = (p.s - cum[seg]) / len;
+      const a = shape[lo];
+      const b = shape[(lo + 1) % shape.length];
+      const len = cum[lo + 1] - cum[lo] || 1;
+      const t = (p.s - cum[lo]) / len;
       pos[i * 3] = a.x + (b.x - a.x) * t + p.jx * w * 0.4;
-      pos[i * 3 + 1] = 0.2 + p.life * rise;
+      pos[i * 3 + 1] = this.y + 0.2 + p.life * rise;
       pos[i * 3 + 2] = a.y + (b.y - a.y) * t + p.jz * w * 0.4;
       const fade = Math.sin(Math.PI * p.life); // fade in, then out
       col[i * 4] = 1; col[i * 4 + 1] = 0.45 - p.life * 0.35; col[i * 4 + 2] = 0.9 - p.life * 0.1; col[i * 4 + 3] = fade;
@@ -178,23 +222,12 @@ export class ParcelLayer {
     pts.geometry.attributes.color.needsUpdate = true;
   }
 
-  /** Keep the glow a similar size on screen at any zoom, and make it pulse gently. */
-  update(time, cameraDistance) {
-    if (!this.highlight?.visible || !this.glow) return;
-    const w = Math.min(30, Math.max(1.2, cameraDistance * 0.012));
-    if (Math.abs(w - this.glowWidth) > this.glowWidth * 0.15) {
-      this.glow.geometry.dispose();
-      this.glow.geometry = glowBand(this.ring, w);
-      this.glowWidth = w;
+  dispose() {
+    for (const o of [this.glow, this.points]) {
+      this.group.remove(o);
+      o.geometry.dispose();
+      o.material.dispose();
     }
-    this.glow.material.opacity = 0.55 + 0.15 * Math.sin(time * 3);
-    const dt = Math.min(0.05, time - (this.lastTime ?? time));
-    this.lastTime = time;
-    this.updateSparks(dt, w);
-  }
-
-  clearHighlight() {
-    if (this.highlight) this.highlight.visible = false;
   }
 }
 
@@ -218,7 +251,7 @@ function sparkTexture() {
  * A band along a closed ring: bright in the middle (on the property line),
  * fading to nothing on both sides, so it reads as a soft glow.
  */
-function glowBand(ring, w) {
+function glowBand(ring, w, y) {
   const n = ring.length;
   const pos = [];
   const col = [];
@@ -240,7 +273,7 @@ function glowBand(ring, w) {
     // five rows across the band: edge, soft, core, soft, edge
     const rows = [[-1, glow, 0], [-0.18, glow, 0.55], [0, core, 1], [0.18, glow, 0.55], [1, glow, 0]];
     for (const [t, c, alpha] of rows) {
-      pos.push(p.x + mx * w * t * k, 0.12, p.y + my * w * t * k);
+      pos.push(p.x + mx * w * t * k, y, p.y + my * w * t * k);
       col.push(c.r, c.g, c.b, alpha);
     }
   }
@@ -256,7 +289,7 @@ function glowBand(ring, w) {
   return g;
 }
 
-function pointIn(x, y, pts) {
+export function pointIn(x, y, pts) {
   let inside = false;
   const n = pts.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i++) {
