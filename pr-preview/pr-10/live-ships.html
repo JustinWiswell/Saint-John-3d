@@ -48,6 +48,11 @@
 </div>
 
 <div class="card">
+  <b>Ships the map puts in port</b>
+  <div id="inport" class="muted">Loading…</div>
+</div>
+
+<div class="card">
   <b>Check a ship you see on another site</b>
   <form id="q-form" class="row" style="margin-top:6px"><input id="q" placeholder="Ship name, e.g. PALEISGRACHT" style="flex:1;font:inherit;padding:6px 8px;border-radius:8px;border:1px solid #8886" /><button style="font:inherit;padding:6px 12px;border-radius:8px">Search</button></form>
   <div id="q-result" class="muted" style="margin-top:6px">Searches everything Open Waters knows, anywhere in the world, and says when and where it last heard the ship.</div>
@@ -195,6 +200,19 @@ $('q-form').onsubmit = async e => {
     }).join('<br>');
   } catch (err) { out.innerHTML = `<span class="bad">Search failed: ${esc(err.message)}</span>`; }
 };
+
+// What the map will show: calls worked out every 15 minutes by the Live ships GitHub Action.
+fetch('https://raw.githubusercontent.com/JustinWiswell/Saint-John-3d/live-data/ships.json', { cache: 'no-cache' })
+  .then((r) => { if (!r.ok) throw new Error('not published yet'); return r.json(); })
+  .then((d) => {
+    const age = ago(Date.parse(d.updated));
+    const stale = !(Date.now() - Date.parse(d.updated) < 6 * 3600e3);
+    const head = `Updated ${age} ago${stale ? ' · <b class="bad">too old, the map is using simulated ships</b>' : ''}${d.feedOk ? '' : ' · feed unreachable on the last check'}.`;
+    const fmt = (s) => new Date(s).toLocaleString('en-CA', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    const rows = (d.calls || []).map((c) => `<b>${esc(c.name)}</b> (${esc(c.kind)}) at ${esc(c.berth)}: in ${fmt(c.arrive)}, out ${fmt(c.depart)} · ${esc(c.how)}`);
+    $('inport').innerHTML = head + '<br>' + (rows.join('<br>') || 'None right now: the map shows simulated ships.');
+  })
+  .catch((e) => { $('inport').textContent = 'No live data yet (' + e.message + '): the map shows simulated ships.'; });
 
 setInterval(render, 1000);
 render();
