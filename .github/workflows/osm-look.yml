@@ -1,0 +1,28 @@
+name: TEMP pier lookup
+on:
+  push:
+    branches: [claude/project-thread-3h9egx]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - run: |
+          Q='[out:json][timeout:60];(way["man_made"~"pier|quay|breakwater"](45.25,-66.08,45.29,-66.02);way["seamark:type"~"berth|harbour"](45.25,-66.08,45.29,-66.02);node["seamark:type"~"berth"](45.25,-66.08,45.29,-66.02);way["landuse"="industrial"]["name"](45.255,-66.05,45.285,-66.02);way["man_made"="storage_tank"](45.26,-66.05,45.285,-66.02););out tags geom;'
+          for h in https://maps.mail.ru/osm/tools/overpass/api/interpreter https://overpass-api.de/api/interpreter https://overpass.kumi.systems/api/interpreter; do
+            curl -sS -m 90 --data-urlencode "data=$Q" "$h" -o o.json && python3 -c "import json;json.load(open('o.json'))" 2>/dev/null && { echo "from $h"; break; }
+          done
+          python3 - <<'PY'
+          import json
+          d=json.load(open('o.json'))
+          tanks=0
+          for e in d['elements']:
+            t=e.get('tags',{})
+            if t.get('man_made')=='storage_tank': tanks+=1; continue
+            g=e.get('geometry') or [{'lat':e.get('lat'),'lon':e.get('lon')}]
+            pts=[(round(p['lat'],5),round(p['lon'],5)) for p in g]
+            print(e['type'],e['id'],{k:v for k,v in t.items() if k in('name','man_made','seamark:type','seamark:name','ref','operator','landuse','seamark:berth:name','seamark:berth:category')}, 'n=%d'%len(pts), pts[0], pts[len(pts)//2], pts[-1])
+          print('storage tanks', tanks)
+          PY
