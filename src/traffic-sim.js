@@ -180,3 +180,151 @@ export function makeConsist(cars = 30) {
   }
   return { cars: list, len: off - GAP };
 }
+
+// ---------- harbour ----------
+
+/** Repeatable pseudo-random number in [0, 1) from integers (same answer on every phone). */
+export function rand(a, b = 0) {
+  let h = (Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul((b | 0) + 0x165667b1, 0x9e3779b1)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/**
+ * Ship calls at one berth. Each call: sail in along the lane (transit seconds), lie alongside
+ * for the dwell, sail out. Calls repeat about every `everyHours` with a repeatable random delay,
+ * and never overlap, so one berth has at most one ship. Cruise ships keep to their season and
+ * arrive in the morning.
+ */
+export function berthSchedule(index, type, transit) {
+  const dwell = (type.dwellHours || 12) * 3600;
+  const busy = 2 * transit + dwell;
+  let P = Math.max((type.everyHours || 24) * 3600, busy + 3600);
+  if (type.arriveHour != null) P = Math.ceil(P / 86400) * 86400; // whole days, so arrivals keep their hour
+  const call = (k) => {
+    let start;
+    if (type.arriveHour != null) start = k * P + type.arriveHour * 3600 - transit + rand(k, index) * 1800;
+    else start = k * P + rand(k, index + 101) * (P - busy - 1800);
+    if (type.months) {
+      const month = new Date(start * 1000).getUTCMonth() + 1; // local seconds, so UTC getters give local dates
+      if (!type.months.includes(month)) return null;
+    }
+    return { k, start, arrive: start + transit, depart: start + transit + dwell, end: start + busy };
+  };
+  return {
+    P, transit, dwell, call,
+    /** The call that covers time t (local seconds), or null when the berth is empty. */
+    at(t) {
+      const c = call(Math.floor(t / P));
+      return c && t >= c.start && t < c.end ? c : null;
+    },
+    /** The latest call that has begun by time t (searching back a few cycles). */
+    latest(t) {
+      for (let k = Math.floor(t / P); k > Math.floor(t / P) - 6; k--) {
+        const c = call(k);
+        if (c && c.start <= t) return c;
+      }
+      return null;
+    },
+  };
+}
+
+/** "2026-09-02T07:00" (local wall-clock time) -> local seconds, the same clock the sim runs on. */
+export const wallClock = (s) => Date.parse(`${s}:00Z`) / 1000;
+
+/**
+ * Real calls from a published schedule, in the same shape as berthSchedule: the ship sails in
+ * so that it is alongside at the published arrival time and leaves at the published departure.
+ * Calls at one berth that would overlap are dropped (first one wins).
+ */
+export function realSchedule(calls, transit) {
+  const list = [];
+  for (const c of calls) {
+    const arrive = wallClock(c.a);
+    const depart = wallClock(c.d);
+    if (!(depart > arrive)) continue;
+    const call = { ...c, real: true, start: arrive - transit, arrive, depart, end: depart + transit };
+    if (list.length && call.start < list[list.length - 1].end) continue;
+    list.push(call);
+  }
+  list.forEach((c, k) => { c.k = k; });
+  // index of the last call that has begun by t
+  const last = (t) => {
+    let lo = 0; let hi = list.length - 1; let ans = -1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (list[m].start <= t) { ans = m; lo = m + 1; } else hi = m - 1; }
+    return ans;
+  };
+  return {
+    transit, calls: list,
+    at(t) { const c = list[last(t)]; return c && t < c.end ? c : null; },
+    latest(t) { return list[last(t)] || null; },
+    /** The next call that starts after t, or null. */
+    next(t) { return list[last(t) + 1] || null; },
+    /** True if a ship of this schedule is in the berth or its lane at any time between a and b. */
+    busy(a, b) {
+      const i = last(b);
+      for (let k = i; k >= 0 && k > i - 4; k--) if (list[k].end > a) return true;
+      return false;
+    },
+  };
+}
+
+/** A simulated schedule with any call that would overlap a real one (plus a margin) left out. */
+export function avoiding(sched, real, margin = 3600) {
+  if (!real || !real.calls.length) return sched;
+  const ok = (c) => c && !real.busy(c.start - margin, c.end + margin);
+  return {
+    ...sched,
+    at(t) { const c = sched.at(t); return ok(c) ? c : null; },
+    latest(t) {
+      for (let k = Math.floor(t / sched.P); k > Math.floor(t / sched.P) - 8; k--) {
+        const c = sched.call(k);
+        if (c && c.start <= t && ok(c)) return c;
+      }
+      return null;
+    },
+  };
+}
+
+/** Whichever of several schedules had the most recent call begin by t (for the tugs). */
+export function latestOf(scheds) {
+  return {
+    latest(t) {
+      let best = null;
+      for (const s of scheds) { const c = s?.latest(t); if (c && (!best || c.start > best.start)) best = c; }
+      return best;
+    },
+  };
+}
+
+/**
+ * Container train tied to the container ship calls: leaves the terminal loaded a few hours
+ * after a ship berths, and comes back a few hours before the ship sails.
+ * Returns b = distance of the train's back end along its route (0 = at the terminal).
+ */
+export function containerTrainPlan(schedule, routeLen, trainLen, cfg = {}) {
+  const D = routeLen - trainLen - 20;
+  if (D < 200) return null;
+  const leg = trapezoid(D, (cfg.maxSpeedKmh || 35) / 3.6, 0.2);
+  const after = (cfg.leavesHoursAfterShip ?? 4) * 3600;
+  const before = (cfg.arrivesHoursBeforeShipLeaves ?? 3) * 3600;
+  const times = (c) => {
+    const out = c.arrive + after;
+    const back = Math.max(out + 2 * leg.T + 600, c.depart - before);
+    return { out, back };
+  };
+  return {
+    D, legTime: leg.T,
+    at(t) {
+      const c = schedule.latest(t);
+      if (!c) return { b: 0, dir: 1, moving: false, where: 'terminal' };
+      const { out, back } = times(c);
+      if (t < out) return { b: 0, dir: 1, moving: false, where: 'terminal', next: out };
+      if (t < out + leg.T) return { b: leg.at(t - out), dir: 1, moving: true, where: 'out' };
+      if (t < back - leg.T) return { b: D, dir: -1, moving: false, where: 'away', next: back - leg.T };
+      if (t < back) return { b: D - leg.at(t - (back - leg.T)), dir: -1, moving: true, where: 'in', next: back };
+      return { b: 0, dir: 1, moving: false, where: 'terminal' };
+    },
+  };
+}

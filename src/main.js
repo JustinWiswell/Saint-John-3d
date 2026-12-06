@@ -179,8 +179,10 @@ async function setTraffic(on) {
       return;
     }
     $('btn-traffic').textContent = '🚆 Traffic';
-    const what = [traffic.plan && 'a simulated freight train on the real tracks', traffic.ferry && 'the Digby ferry on its timetable'].filter(Boolean);
-    toast(what.length ? `Showing ${what.join(' and ')}.` : 'No railway or ferry found in the map area.', 4000);
+    show('btn-cruise', traffic.realCalls?.length > 0);
+    const n = traffic.vehicles.length;
+    toast(n ? 'Simulated trains and ships on the real tracks and harbour lanes. Tap one to follow it, or tap 🔍.'
+      : 'No railway, port or ferry found in the map area.', 4500);
   }
   trafficOn = on;
   traffic.setVisible(on);
@@ -189,69 +191,136 @@ async function setTraffic(on) {
   show('traffic-bar', mode === 'map' && on);
 }
 $('btn-traffic').addEventListener('click', () => setTraffic(!trafficOn));
-document.querySelectorAll('#traffic-bar [data-speed]').forEach((b) => {
-  b.addEventListener('click', () => {
-    const x = Number(b.dataset.speed);
-    if (x === 1 && traffic.speed === 1) traffic.resetToNow(); // tap 1x again: back to the real time
-    traffic.setSpeed(x);
-    document.querySelectorAll('#traffic-bar [data-speed]').forEach((o) => o.classList.toggle('on', o === b));
-  });
+// Time scrubbing, like holding fast-forward on a video: hold ⏩ or ⏪ and time runs faster
+// the longer you hold (30x, then 2 min a second, 8 min ... up to 2 hours a second). Let go and it plays
+// on at normal speed from there. Tap the clock to come back to now.
+let scrub = null; // { dir, since }
+function scrubStart(dir, e) {
+  e.preventDefault();
+  scrub = { dir, since: performance.now() };
+  e.currentTarget.classList.add('on');
+  scrubTick();
+}
+function scrubStop() {
+  if (!scrub) return;
+  scrub = null;
+  document.querySelectorAll('#traffic-bar .scrub').forEach((o) => o.classList.remove('on'));
+  traffic.setSpeed(1);
+  lastClock = '';
+  updateTrafficClock();
+}
+function scrubTick() {
+  if (!scrub) return;
+  const held = (performance.now() - scrub.since) / 1000;
+  const x = Math.min(7200, 30 * 4 ** held);
+  if (Math.abs(traffic.speed - scrub.dir * x) > 0.5) traffic.setSpeed(scrub.dir * x);
+}
+const scrubLabel = (x) => (x >= 3600 ? `${(x / 3600).toFixed(x >= 36000 ? 0 : 1)} h/s` : x >= 60 ? `${Math.round(x / 60)} min/s` : `${Math.round(x)}×`);
+for (const [id, dir] of [['btn-rew', -1], ['btn-ffw', 1]]) {
+  const el = $(id);
+  el.addEventListener('pointerdown', (e) => { el.setPointerCapture?.(e.pointerId); scrubStart(dir, e); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, scrubStop);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+$('traffic-time').addEventListener('click', () => {
+  scrubStop();
+  traffic.setSpeed(1);
+  traffic.resetToNow();
+  lastClock = '';
+  updateTrafficClock();
 });
-// 🔍 follows the train: the camera glides along with it at the train's own pace.
-// Pinch to zoom and twist to rotate while following; drag the map to stop.
-function setFollowing(on) {
+// Following: tap a train or ship (or 🔍) and the view paces it, with a magenta glow and a small
+// card saying what it is. Drag, pinch or twist to look around: it stays selected and the view
+// keeps pace from wherever you put it. 🔍 re-centres, then moves on to the next one; ✕ stops.
+let followed = null;
+function setFollowing(on, vehicle = null) {
+  if (followed && followed !== vehicle) followed.setHighlight(false);
   following = on;
+  followed = on ? vehicle : null;
+  if (followed) followed.setHighlight(true);
   $('btn-find-train').classList.toggle('on', on);
   controls.zoomToCursor = !on; // zoom towards the middle while following, not towards a finger
-  traffic.setHighlight(on);
+  show('veh-card', on);
+  if (on) updateCard(true);
+  show('prop-hint', mode === 'map' && propertyOn && !on);
 }
-$('btn-find-train').addEventListener('click', () => {
-  if (following) {
-    // first tap after looking around: centre on the train again; next tap: stop following
-    const p = clampToMap(traffic.trainPosition() || controls.target);
-    if (Math.hypot(controls.target.x - p.x, controls.target.z - p.z) > 20) {
-      followDelta.set(p.x - controls.target.x, 0, p.z - controls.target.z);
-      controls.target.add(followDelta);
-      camera.position.add(followDelta);
-      lastFollow.set(p.x, 0, p.z);
-      return;
-    }
-    setFollowing(false);
-    return;
-  }
-  const p = traffic.trainPosition();
-  if (!p) { toast('No train on this map.'); return; }
-  const off = camera.position.clone().sub(controls.target).setLength(Math.min(700, camera.position.distanceTo(controls.target)));
+function follow(v, quiet = false) {
+  fly = null; // following a vehicle takes over from any camera glide to a lot
+  const p = v.position();
   const c = clampToMap(p);
+  const off = camera.position.clone().sub(controls.target).setLength(Math.min(700, camera.position.distanceTo(controls.target)));
   controls.target.set(c.x, 0, c.z);
   camera.position.copy(controls.target).add(off);
   controls.update();
-  lastFollow.set(c.x, 0, c.z); // where the train was last frame
-  setFollowing(true);
-  toast(p.offMap ? 'Following the train. It is off the map right now and will be back here soon (try 60×).'
-    : 'Following the train. Drag, pinch or twist to look around; tap 🔍 to re-centre, and again to stop.', 3500);
+  lastFollow.set(c.x, 0, c.z); // where it was last frame
+  setFollowing(true, v);
+  if (!quiet && p.offMap) toast(`The ${v.name.toLowerCase()} is off the map right now; the view will wait here for it.`, 3500);
+}
+function centred() {
+  const p = clampToMap(followed.position());
+  return Math.hypot(controls.target.x - p.x, controls.target.z - p.z) < 20;
+}
+$('btn-find-train').addEventListener('click', () => {
+  const list = traffic.vehicles;
+  if (!list.length) { toast('Nothing moving on this map.'); return; }
+  if (following && !centred()) { follow(followed, true); return; } // looked around: re-centre
+  // next vehicle that is on the map right now (trains first, then ships), or the first one
+  const start = following ? list.indexOf(followed) + 1 : 0;
+  for (let k = 0; k < list.length; k++) {
+    const v = list[(start + k) % list.length];
+    if (v.visible) { follow(v); return; }
+  }
+  follow(list[0]);
 });
+$('veh-close').addEventListener('click', () => setFollowing(false));
+let cardText = '';
+function updateCard(force = false) {
+  if (!followed) return;
+  const txt = traffic.statusOf(followed);
+  if (force || txt !== cardText) {
+    $('veh-name').textContent = followed.name;
+    $('veh-status').textContent = txt;
+    cardText = txt;
+  }
+}
 function clampToMap(p) {
   const r = traffic.rect;
   if (!r) return p;
   return { x: Math.min(Math.max(p.x, r.minX), r.maxX), z: Math.min(Math.max(p.z, r.minZ), r.maxZ) };
 }
 const followDelta = new THREE.Vector3();
-function followTrain() {
-  const p = traffic.trainPosition();
-  if (!p) { setFollowing(false); return; }
-  const c = clampToMap(p); // when the train runs off the map, wait at the edge where it left
-  // Move the view by however far the train moved since last frame. If the person dragged the
-  // map to look around, that offset is kept: the view still paces the train, and it stays selected.
+function followVehicle() {
+  if (!followed) { setFollowing(false); return; }
+  const c = clampToMap(followed.position()); // off the map: wait at the edge where it left
+  // Move the view by however far the vehicle moved since last frame. If the person dragged the
+  // map to look around, that offset is kept: the view still paces it, and it stays selected.
   followDelta.set(c.x - lastFollow.x, 0, c.z - lastFollow.z);
   controls.target.add(followDelta);
   camera.position.add(followDelta);
   lastFollow.set(c.x, 0, c.z);
 }
+// Cruise ships only call May to November: 🛳 jumps the clock to the next real call on the
+// port's schedule and follows that ship. 1× brings the clock back to now.
+const offToday = () => new Date(traffic.now()).toDateString() !== new Date().toDateString();
+$('btn-cruise').addEventListener('click', () => {
+  const c = traffic.nextRealCall();
+  if (!c) return;
+  traffic.jumpTo(c.arrive - 20 * 60);
+  traffic.update();
+  const ship = traffic.vehicles.find((v) => v.state?.c === c);
+  if (ship) follow(ship, true);
+  const day = new Date(c.arrive * 1000).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  toast(`${day}: ${c.ship} (${c.line}) on the port's cruise schedule. Tap 🛳 for the next one, or the clock to come back to now.`, 5000);
+});
 let lastClock = '';
 function updateTrafficClock() {
   const d = new Date(traffic.now());
-  const txt = d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
+  let txt = d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
+  if (offToday()) txt = `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${txt}`;
+  const live = !scrub && Math.abs(traffic.now() - Date.now()) < 90000;
+  if (scrub) txt = `${scrubLabel(Math.abs(traffic.speed))} · ${offToday() ? `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ` : ''}${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
+  else if (!live) txt = `${txt} ↺`; // not now: tap to come back
+  $('traffic-time').classList.toggle('live', live);
   if (txt !== lastClock) { $('traffic-time').textContent = txt; lastClock = txt; }
 }
 
@@ -327,6 +396,14 @@ function showProperty(x, z, building = null) {
   if (building) for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, building.top, bz));
   if (following) setFollowing(false);
   frameSelection(pts);
+}
+
+function tapVehicle(x, y, r) {
+  const v = traffic.pick(camera, x, y, r.width, r.height, 36);
+  if (!v) return false;
+  closeCard();
+  follow(v, true);
+  return true;
 }
 
 /** "Open in Maps" buttons: Apple Maps first on iPhone/iPad, Google Maps everywhere. */
@@ -459,7 +536,7 @@ canvas.addEventListener('pointerdown', (e) => {
   down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
 });
 canvas.addEventListener('pointerup', (e) => {
-  const tapMode = mode === 'place' || (mode === 'map' && propertyOn && parcels.loaded);
+  const tapMode = mode === 'place' || (mode === 'map' && ((propertyOn && parcels.loaded) || trafficOn));
   if (!tapMode || !down || down.id !== e.pointerId) return;
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
   if (moved < 10 && performance.now() - down.t < 600) {
@@ -469,7 +546,9 @@ canvas.addEventListener('pointerup', (e) => {
     if (mode === 'place') {
       const p = groundPoint(nx, ny);
       if (p) tryPlace(p.x, p.z);
-    } else {
+    } else if (trafficOn && tapVehicle(e.clientX - r.left, e.clientY - r.top, r)) {
+      // tapped a train or ship: follow it
+    } else if (propertyOn && parcels.loaded) {
       // a tap on a roof means the lot under that roof
       raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
       const hits = raycaster.intersectObjects(world.buildingMeshes.filter((m) => m.visible), false);
@@ -591,8 +670,9 @@ renderer.setAnimationLoop(() => {
   }
   if (trafficOn) {
     traffic.update();
-    if (following && mode === 'map') followTrain();
-    if (frame % 10 === 0) updateTrafficClock();
+    if (following && mode === 'map') followVehicle();
+    scrubTick();
+    if (frame % 10 === 0) { updateTrafficClock(); updateCard(); }
   }
   renderer.render(scene, camera);
 });

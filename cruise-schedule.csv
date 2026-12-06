@@ -1,0 +1,65 @@
+# Port Saint John cruise schedule, from the port's public PDF "2026 Port Saint John Cruise Schedule (WEB, as of Oct 23)"
+# https://www.sjport.com/cruise-schedule  -  the schedule is subject to change. Times are local (Atlantic).
+# Berths: MPCT = Marco Polo Cruise Terminal, DJCT = Diamond Jubilee Cruise Terminal, LW = Long Wharf.
+# To update for a new season, replace the rows below with the new PDF's rows.
+arrive_date,arrive,depart_date,depart,ship,line,berth,pax
+2026-04-08,06:30,2026-04-09,04:00,Valiant Lady,Virgin Voyages,DJCT,2000
+2026-06-20,07:00,2026-06-20,16:00,Venezia,Carnival,DJCT,4232
+2026-07-05,17:00,2026-07-05,22:00,Zuiderdam,Holland America,MPCT,1916
+2026-07-13,07:00,2026-07-13,15:00,Zuiderdam,Holland America,MPCT,1916
+2026-08-17,07:00,2026-08-17,14:00,Volendam,Holland America,MPCT,1432
+2026-08-28,11:30,2026-08-28,23:00,Breakaway,Norwegian,MPCT,4000
+2026-08-31,10:00,2026-09-01,16:00,Vision of the Seas,Royal Caribbean,MPCT,2000
+2026-09-02,07:00,2026-09-02,14:00,Jewel,Norwegian,MPCT,2400
+2026-09-02,06:15,2026-09-02,17:00,Escape,Norwegian,DJCT,4200
+2026-09-03,07:15,2026-09-03,16:00,Breakaway,Norwegian,MPCT,4000
+2026-09-05,09:00,2026-09-05,19:00,Sapphire Princess,Princess,MPCT,2600
+2026-09-05,11:00,2026-09-05,20:00,AIDAdiva,AIDA,DJCT,2030
+2026-09-07,08:00,2026-09-08,20:00,Independence of the Seas,Royal Caribbean,MPCT,3600
+2026-09-07,07:00,2026-09-07,19:00,Silhouette,Celebrity,DJCT,2894
+2026-09-08,08:00,2026-09-08,16:00,Sunshine,Carnival,DJCT,3000
+2026-09-08,07:00,2026-09-08,16:00,Seven Seas Splendor,Regent,LW,750
+2026-09-09,08:00,2026-09-09,16:00,Jewel,Norwegian,MPCT,2400
+2026-09-11,11:00,2026-09-11,22:30,Breakaway,Norwegian,DJCT,4000
+2026-09-14,10:00,2026-09-15,16:00,Vision of the Seas,Royal Caribbean,MPCT,2000
+2026-09-15,06:00,2026-09-15,17:00,Escape,Norwegian,DJCT,4200
+2026-09-16,10:00,2026-09-16,20:00,AIDAdiva,AIDA,MPCT,2030
+2026-09-17,07:15,2026-09-17,16:00,Breakaway,Norwegian,MPCT,4000
+2026-09-17,11:30,2026-09-17,21:00,Volendam,Holland America,DJCT,1432
+2026-09-21,08:00,2026-09-21,18:00,Sapphire Princess,Princess,MPCT,2600
+2026-09-22,08:00,2026-09-22,16:00,Sunshine,Carnival,MPCT,3000
+2026-09-23,10:30,2026-09-23,21:30,Independence of the Seas,Royal Caribbean,MPCT,3600
+2026-09-23,09:00,2026-09-23,20:00,Valiant Lady,Virgin Voyages,DJCT,2800
+2026-09-25,09:00,2026-09-25,19:00,Sapphire Princess,Princess,MPCT,2600
+2026-09-26,12:00,2026-09-27,13:00,Seven Seas Splendor,Regent,MPCT,750
+2026-09-27,09:00,2026-09-27,17:00,Mars,Viking,DJCT,930
+2026-09-30,08:00,2026-09-30,16:00,Jewel,Norwegian,MPCT,2400
+2026-09-30,07:00,2026-09-30,15:30,Seven Seas Splendor,Regent,DJCT,750
+2026-10-01,06:00,2026-10-01,16:00,Breakaway,Norwegian,MPCT,4000
+2026-10-03,08:00,2026-10-03,18:00,Vista,Oceania,MPCT,1200
+2026-10-03,08:30,2026-10-03,17:00,Journey,Azamara,DJCT,694
+2026-10-04,10:00,2026-10-04,18:00,Symphony,Crystal,MPCT,922
+2026-10-05,07:00,2026-10-05,15:00,Zuiderdam,Holland America,MPCT,1916
+2026-10-06,08:00,2026-10-06,16:00,Sunshine,Carnival,MPCT,3000
+2026-10-07,09:00,2026-10-08,20:40,Independence of the Seas,Royal Caribbean,MPCT,3600
+2026-10-07,08:00,2026-10-07,19:45,Majestic Princess,Princess,DJCT,3600
+2026-10-09,13:00,2026-10-10,16:00,Vista,Oceania,MPCT,1200
+2026-10-09,07:00,2026-10-09,17:00,AIDAdiva,AIDA,DJCT,2030
+2026-10-10,09:00,2026-10-10,19:00,Explora III,Explora Journeys,DJCT,850
+2026-10-10,16:00,2026-10-11,15:00,Journey,Azamara,LW,694
+2026-10-11,07:00,2026-10-11,17:00,Sapphire Princess,Princess,MPCT,2600
+2026-10-12,10:00,2026-10-13,16:00,Vision of the Seas,Royal Caribbean,MPCT,2000
+2026-10-15,06:00,2026-10-15,16:00,Breakaway,Norwegian,MPCT,4000
+2026-10-15,09:00,2026-10-15,19:00,Sapphire Princess,Princess,DJCT,2600
+2026-10-17,12:00,2026-10-17,20:00,Seven Seas Splendor,Regent,MPCT,750
+2026-10-18,06:30,2026-10-18,16:00,Silhouette,Celebrity,MPCT,2894
+2026-10-19,18:45,2026-10-20,06:30,Vision of the Seas,Royal Caribbean,MPCT,2000
+2026-10-21,10:00,2026-10-22,19:30,Independence of the Seas,Royal Caribbean,MPCT,3600
+2026-10-21,08:45,2026-10-21,18:45,Majestic Princess,Princess,DJCT,3600
+2026-10-22,10:30,2026-10-22,18:00,Symphony,Crystal,DJCT,922
+2026-10-23,08:30,2026-10-23,15:00,Seven Seas Splendor,Regent,DJCT,750
+2026-10-25,07:00,2026-10-25,16:00,Zuiderdam,Holland America,MPCT,1916
+2026-10-26,11:00,2026-10-27,14:30,Independence of the Seas,Royal Caribbean,MPCT,3600
+2026-10-26,13:00,2026-10-26,19:00,Vista,Oceania,DJCT,1200
+2026-10-28,04:00,2026-10-28,15:30,Majestic Princess,Princess,MPCT,3600
+2026-11-04,08:00,2026-11-04,18:00,Majestic Princess,Princess,MPCT,3600

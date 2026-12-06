@@ -2,17 +2,146 @@
   "comment": "Settings for the simulated rail and port traffic layer. Times are local (Atlantic). Train timing is simulated: no railway publishes live train positions.",
   "train": {
     "name": "Freight train (simulated)",
-    "maxSpeedKmh": 40,
+    "maxSpeedKmh": 25,
     "accel": 0.25,
     "dwellMinutes": 6,
-    "cars": 30
+    "cars": 30,
+    "comment": "25 km/h (about 15 mph): typical for freight through a city and its yards."
   },
   "ferry": {
     "name": "Saint John to Digby ferry",
     "comment": "Bay Ferries winter timetable (2025-26): leaves Saint John 09:00, leaves Digby 16:00, daily. Crossing time and route length are approximate.",
-    "fromSaintJohn": ["09:00"],
-    "fromDigby": ["16:00"],
+    "fromSaintJohn": [
+      "09:00"
+    ],
+    "fromDigby": [
+      "16:00"
+    ],
     "crossingMinutes": 135,
     "routeKm": 75
+  },
+  "harbour": {
+    "comment": "Simulated but realistic ship calls (about 1,000 arrivals a year at Port Saint John). Berth positions were read off the real map and are approximate; where osmName is set, the build moves the berth onto a matching named OpenStreetMap feature (not streets or shops). Lanes are found on the water automatically.",
+    "entrance": [
+      45.2265,
+      -66.042
+    ],
+    "tugBase": [
+      45.2705,
+      -66.0655
+    ],
+    "berths": [
+      {
+        "id": "rodney",
+        "name": "Rodney Container Terminal",
+        "lat": 45.2596,
+        "lon": -66.064,
+        "ships": "container",
+        "containerTrain": true
+      },
+      {
+        "id": "potash",
+        "name": "Barrack Point Potash Terminal",
+        "lat": 45.263,
+        "lon": -66.056,
+        "osmName": "Barrack Point|Potash",
+        "ships": "bulk"
+      },
+      {
+        "id": "refinery",
+        "name": "Courtenay Bay tanker berth (approximate)",
+        "lat": 45.2741,
+        "lon": -66.0382,
+        "ships": "tanker"
+      },
+      {
+        "id": "longwharf",
+        "name": "Long Wharf Terminal",
+        "lat": 45.273,
+        "lon": -66.0675,
+        "osmName": "Long Wharf",
+        "ships": "cargo"
+      },
+      {
+        "id": "cruise",
+        "name": "Marco Polo Cruise Terminal",
+        "lat": 45.2688,
+        "lon": -66.0625,
+        "osmName": "Marco Polo",
+        "ships": "cruise"
+      },
+      {
+        "id": "jubilee",
+        "name": "Diamond Jubilee Cruise Terminal",
+        "lat": 45.2662,
+        "lon": -66.0628,
+        "osmName": "Diamond Jubilee",
+        "note": "Just south of Marco Polo (333 Water St). Real cruise calls only, no simulated ships."
+      }
+    ],
+    "ships": {
+      "container": {
+        "label": "Container ship",
+        "length": 200,
+        "beam": 30,
+        "everyHours": 30,
+        "dwellHours": 14
+      },
+      "bulk": {
+        "label": "Potash bulk carrier",
+        "length": 190,
+        "beam": 32,
+        "everyHours": 60,
+        "dwellHours": 30
+      },
+      "tanker": {
+        "label": "Tanker",
+        "length": 180,
+        "beam": 32,
+        "everyHours": 40,
+        "dwellHours": 22
+      },
+      "cargo": {
+        "label": "General cargo ship",
+        "length": 140,
+        "beam": 22,
+        "everyHours": 72,
+        "dwellHours": 26
+      },
+      "cruise": {
+        "label": "Cruise ship",
+        "length": 290,
+        "beam": 36,
+        "everyHours": 48,
+        "dwellHours": 10,
+        "months": [
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ],
+        "arriveHour": 7
+      }
+    },
+    "speedKnots": 7,
+    "containerTrain": {
+      "name": "Container train (simulated)",
+      "cars": 24,
+      "maxSpeedKmh": 25,
+      "leavesHoursAfterShip": 4,
+      "arrivesHoursBeforeShipLeaves": 3
+    },
+    "realCalls": {
+      "file": "cruise-schedule.csv",
+      "kind": "cruise",
+      "berths": {
+        "MPCT": "cruise",
+        "DJCT": "jubilee",
+        "LW": "longwharf"
+      },
+      "note": "Real cruise calls replace the simulated cruise ships; at other berths they take the place of any simulated call that would overlap."
+    }
   }
 }

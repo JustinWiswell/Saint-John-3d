@@ -68,3 +68,30 @@ test('track carried on past the map edge keeps its direction', () => {
   assert.equal(ext.at(0).x, -50);
   assert.equal(ext.at(550).x, 500);
 });
+
+test('berth calls never overlap, and cruise ships keep to their season', async () => {
+  const { berthSchedule, containerTrainPlan } = await import('../src/traffic-sim.js');
+  const s = berthSchedule(0, { everyHours: 30, dwellHours: 14 }, 1800);
+  let prevEnd = -Infinity;
+  for (let k = 50000; k < 50200; k++) {
+    const c = s.call(k);
+    assert.ok(c.start >= prevEnd, 'overlap');
+    prevEnd = c.end;
+  }
+  const cruise = berthSchedule(4, { everyHours: 48, dwellHours: 10, months: [5, 6, 7, 8, 9, 10], arriveHour: 7 }, 1800);
+  const dec = Date.UTC(2026, 11, 1) / 1000;
+  const jul = Date.UTC(2026, 6, 1) / 1000;
+  let decCalls = 0;
+  let julCalls = 0;
+  for (let t = 0; t < 30 * 86400; t += 600) { if (cruise.at(dec + t)) decCalls++; if (cruise.at(jul + t)) julCalls++; }
+  assert.equal(decCalls, 0);
+  assert.ok(julCalls > 0);
+  // container train stays smooth through many ship calls
+  const plan = containerTrainPlan(s, 6000, 520, { maxSpeedKmh: 35 });
+  let prev = plan.at(1.8e9).b;
+  for (let t = 1.8e9; t < 1.8e9 + 6 * 86400; t += 5) {
+    const { b } = plan.at(t);
+    assert.ok(Math.abs(b - prev) <= (35 / 3.6) * 5 + 1e-6, `jump at ${t}`);
+    prev = b;
+  }
+});
