@@ -13,14 +13,10 @@ jobs:
           R=$B/client/build/webx/release
           UA='Mozilla/5.0 (compatible; saint-john-3d build)'
           curl -sSL -A "$UA" -c jar -b jar "$B/" -o index.html
-          echo "--- index.html after byte 9000"; tail -c +9000 index.html
-          curl -sSL -A "$UA" -b jar "$R/bootstrap.js?v=b14442" -o boot.js
-          echo "--- bootstrap paths"; grep -oE "[\"'][a-zA-Z0-9_./@-]*(services|rptgrid|grid|scope|json|data|api)[a-zA-Z0-9_./-]*[\"'] *: *[\"'][^\"']+[\"']" boot.js | head -60
-          echo "--- bootstrap baseUrl/paths"; grep -oE "(baseUrl|paths|bundles)[^;]{0,600}" boot.js | head -20
-          for m in webx.services webx.scope ksg.rptgrid-api webx.json; do
-            for u in "$R/$m.js" "$R/js/$m.js"; do
-              code=$(curl -sSL -A "$UA" -b jar "$u" -o m.js -w '%{http_code}')
-              echo "=== $u $code $(wc -c < m.js)"
-              [ "$code" = 200 ] && grep -oE "[^;]{0,120}(url|URL|Url)[^;]{0,160}" m.js | grep -iE "webx|service|grid|report|rpt|\.ashx|\.svc|api/" | head -60
-            done
-          done
+          curl -sSL -A "$UA" -b jar "$R/ksg.tools.js?v=b14442" -o t.js -w 'ksg.tools: %{http_code} %{size_download}\n'
+          echo "--- around sReportCode / report urls"
+          grep -oE ".{0,200}(ReportCode|reportCode|rptCode|GetReport|getReport|ReportData|reportData).{0,200}" t.js | head -40
+          echo "--- service-ish urls"
+          grep -oE "[\"'][^\"' ]{0,60}(\.ashx|\.svc|\.asmx|/api/|/services?/|/rest/|/data/|webx/|Handler)[^\"' ]{0,80}[\"']" t.js | sort -u | head -80
+          echo "--- RootPath uses"
+          grep -oE ".{0,160}RootPath.{0,160}" t.js | head -30
