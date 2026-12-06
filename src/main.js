@@ -77,12 +77,25 @@ function toast(msg, ms = 2500) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => show('toast', false), ms);
 }
+// The yellow "tap a building or lot" hint shows for 4.5 s, then fades away.
+let hintTimer = 0;
+function showHint(on, stay = false) {
+  const el = $('prop-hint');
+  clearTimeout(hintTimer);
+  el.classList.remove('fading');
+  show('prop-hint', on);
+  if (!on || stay) return;
+  hintTimer = setTimeout(() => {
+    el.classList.add('fading'); // CSS fades it out over 0.6 s, then it's removed
+    hintTimer = setTimeout(() => { show('prop-hint', false); el.classList.remove('fading'); }, 600);
+  }, 4500);
+}
 function setMode(m) {
   mode = m;
   show('map-ui', m === 'map');
   show('place-ui', m === 'place');
   show('drive-ui', m === 'drive');
-  show('prop-hint', m === 'map' && propertyOn);
+  showHint(m === 'map' && propertyOn);
   show('traffic-bar', m === 'map' && trafficOn);
   if (m !== 'map' && following) setFollowing(false);
   if (m !== 'map') closeCard();
@@ -255,18 +268,18 @@ const titleCase = (t) => String(t || '').toLowerCase().replace(/\b([a-z])/g, (m)
 async function startProperty() {
   const hint = $('prop-hint');
   hint.textContent = 'Loading property lines…';
-  show('prop-hint', mode === 'map');
+  showHint(mode === 'map', true); // stays up while loading
   try {
     await parcels.load(`${import.meta.env.BASE_URL}data/parcels.json`);
   } catch (err) {
     console.warn('No property data', err);
-    show('prop-hint', false);
+    showHint(false);
     return;
   }
   propertyOn = true;
   parcels.setVisible(true);
   hint.textContent = 'Tap a building or lot for its tax info';
-  show('prop-hint', mode === 'map');
+  showHint(mode === 'map');
 }
 $('prop-close').addEventListener('click', closeCard);
 function closeCard() {
@@ -336,7 +349,7 @@ function openArea() {
   const H = window.innerHeight;
   const a = { left: 0, top: 0, right: W, bottom: H };
   for (const el of [document.querySelector('#map-ui .topbar'), $('prop-hint')]) {
-    if (!el || el.offsetParent === null) continue;
+    if (!el || el.offsetParent === null || el.classList.contains('fading')) continue;
     a.top = Math.max(a.top, el.getBoundingClientRect().bottom);
   }
   const card = $('prop-card').getBoundingClientRect();
