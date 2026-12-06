@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#a9c8e8" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>Saint John Property Finder</title>
+    <script type="module" crossorigin src="./assets/index-BOEjG2H5.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-D4eB2MfQ.css">
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+
+    <div id="loading">
+      <div class="card">
+        <h1>Saint John Property Finder</h1>
+        <p id="loading-label">Downloading map…</p>
+        <div class="bar"><div id="loading-bar"></div></div>
+      </div>
+    </div>
+
+    <div id="map-ui" class="hidden">
+      <div class="topbar">
+        <span class="title">Saint John Property Finder</span>
+        <button id="btn-info" class="round" aria-label="About">i</button>
+      </div>
+      <button id="btn-drive" class="secondary" aria-label="Drive a car">🚗 Drive</button>
+      <button id="btn-traffic" class="secondary toggle" aria-label="Show trains and ships">🚆 Traffic</button>
+      <div id="traffic-bar" class="hidden">
+        <span id="traffic-time">--:--</span>
+        <button data-speed="1" class="on">1×</button>
+        <button data-speed="10">10×</button>
+        <button data-speed="60">60×</button>
+        <button id="btn-find-train" aria-label="Show me the train">🔍</button>
+      </div>
+    </div>
+
+    <div id="place-ui" class="hidden">
+      <div class="hint">Tap a street to put your car there</div>
+      <div class="bottombar">
+        <button id="btn-place-centre">Use the street in the middle</button>
+        <button id="btn-place-cancel">Cancel</button>
+      </div>
+      <div class="crosshair"></div>
+    </div>
+
+    <div id="drive-ui" class="hidden">
+      <div class="hud">
+        <div><span id="speed">0</span> <small>km/h</small></div>
+        <div id="street">&nbsp;</div>
+      </div>
+      <div class="drive-buttons">
+        <button id="btn-camera" class="round" aria-label="Change view">👁</button>
+        <button id="btn-exit" class="round" aria-label="Back to map">✕</button>
+      </div>
+      <div class="pad left">
+        <button class="ctl" data-ctl="left" aria-label="Steer left">◀</button>
+        <button class="ctl" data-ctl="right" aria-label="Steer right">▶</button>
+      </div>
+      <div class="pad right">
+        <button class="ctl brake" data-ctl="brake" aria-label="Brake and reverse">BRAKE</button>
+        <button class="ctl gas" data-ctl="gas" aria-label="Gas">GAS</button>
+      </div>
+    </div>
+
+    <div id="prop-hint" class="hint hidden">Tap a building or lot for its tax info</div>
+
+    <div id="prop-card" class="hidden">
+      <button id="prop-close" class="round" aria-label="Close">✕</button>
+      <div id="prop-body"></div>
+    </div>
+
+    <div id="toast" class="hidden"></div>
+
+    <div id="info" class="hidden">
+      <div class="card">
+        <h2>Saint John Property Finder</h2>
+        <p>Tap any building or lot to see its assessed value, yearly property tax and last sale. Drag to move the map, pinch to zoom, two-finger twist or drag to rotate and tilt.</p>
+        <p>Want to explore by car? Tap <b>🚗 Drive</b> in the corner, then tap a street.</p>
+        <p><b>🚆 Traffic</b> shows a freight train on the real railway tracks and the Digby ferry. Track and routes are real (OpenStreetMap); the train's timing is simulated, because railways don't publish live train positions. The ferry follows the Bay Ferries winter timetable (approximate). Use 10× or 60× to speed up time, and 🔍 to follow the train: it glows magenta and the view keeps pace with it while you drag, pinch or twist. Tap 🔍 to re-centre, and again to stop.</p>
+        <p>While driving: ◀ ▶ steer, GAS to go, hold BRAKE to stop and reverse. 👁 switches between driver view and chase view.</p>
+        <p class="small">Ground is flat for now (no hills yet). Building shapes and heights come from GeoNB's lidar survey (2015–2018); newer buildings come from OpenStreetMap, with estimated heights.</p>
+        <p class="small">Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>, ODbL. Buildings: GeoNB. Property assessment and tax data: Service New Brunswick. Contains information licensed under the <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">Open Government Licence – New Brunswick</a>. <span id="data-date"></span></p>
+        <button id="btn-info-close" class="primary">Close</button>
+      </div>
+    </div>
+
+    <div id="attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">GeoNB, OGL-NB</a></div>
+
+  </body>
+</html>
