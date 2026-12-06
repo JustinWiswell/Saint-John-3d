@@ -69,7 +69,10 @@ export function inferCall(v, now) {
       call.heardIn = true;
       continue;
     }
-    if (moving && d < 160 && dest !== 'no' && angle(cog, brg) <= 35
+    // A ship whose AIS destination is Saint John may still be on a lane that bends toward the
+    // port (e.g. steering 055 off Grand Manan with the port at 015), so allow a wider angle.
+    const towards = angle(cog, brg) <= (dest === 'yes' ? 75 : 35);
+    if (moving && d < 160 && dest !== 'no' && towards
       && (!call || t >= call.depart || (!call.heardIn && t < call.arrive))) {
       // (a later fix on the way in refines the estimate; one after it has arrived doesn't)
       // heading for Saint John: due in after the rest of the run plus about an hour of pilotage

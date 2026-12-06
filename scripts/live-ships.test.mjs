@@ -91,3 +91,14 @@ test('app side: stale or missing live data means no live calls (simulation takes
   assert.equal(liveCallsFor({ ...live, updated: new Date(now - 7 * H).toISOString() }, 'longwharf', now).length, 0);
   assert.equal(liveCallsFor(null, 'longwharf', now).length, 0);
 });
+
+test('a ship bound for CASJB on a lane bending toward the port counts as inbound', () => {
+  // FEDERAL KIBUNE, Dec 6 2026: off Grand Manan, steering 055, port bears about 015
+  const now = 1796588915000;
+  const v = { mmsi: 538010349, name: 'FEDERAL KIBUNE', type: 70, dest: 'CASJB', fixes: [[now, 44.45221, -66.36133, 10.1, 55.1]] };
+  const c = inferCall(v, now);
+  assert.ok(c, 'expected a call');
+  assert.equal(c.how, 'heard heading for Saint John');
+  // the same track with no destination is still not enough
+  assert.equal(inferCall({ ...v, dest: '' }, now), null);
+});
