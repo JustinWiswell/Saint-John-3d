@@ -165,6 +165,7 @@ async function setTraffic(on) {
       return;
     }
     $('btn-traffic').textContent = '🚆 Traffic';
+    show('btn-cruise', traffic.realCalls?.length > 0);
     const n = traffic.vehicles.length;
     toast(n ? 'Simulated trains and ships on the real tracks and harbour lanes. Tap one to follow it, or tap 🔍.'
       : 'No railway, port or ferry found in the map area.', 4500);
@@ -179,7 +180,7 @@ $('btn-traffic').addEventListener('click', () => setTraffic(!trafficOn));
 document.querySelectorAll('#traffic-bar [data-speed]').forEach((b) => {
   b.addEventListener('click', () => {
     const x = Number(b.dataset.speed);
-    if (x === 1 && traffic.speed === 1) traffic.resetToNow(); // tap 1x again: back to the real time
+    if (x === 1 && (traffic.speed === 1 || offToday())) traffic.resetToNow(); // 1x on another day, or tapped again: back to the real time
     traffic.setSpeed(x);
     document.querySelectorAll('#traffic-bar [data-speed]').forEach((o) => o.classList.toggle('on', o === b));
   });
@@ -253,10 +254,24 @@ function followVehicle() {
   camera.position.add(followDelta);
   lastFollow.set(c.x, 0, c.z);
 }
+// Cruise ships only call May to November: 🛳 jumps the clock to the next real call on the
+// port's schedule and follows that ship. 1× brings the clock back to now.
+const offToday = () => new Date(traffic.now()).toDateString() !== new Date().toDateString();
+$('btn-cruise').addEventListener('click', () => {
+  const c = traffic.nextRealCall();
+  if (!c) return;
+  traffic.jumpTo(c.arrive - 20 * 60);
+  traffic.update();
+  const ship = traffic.vehicles.find((v) => v.state?.c === c);
+  if (ship) follow(ship, true);
+  const day = new Date(c.arrive * 1000).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  toast(`${day}: ${c.ship} (${c.line}) on the port's cruise schedule. Tap 🛳 for the next one, 1× to come back to today.`, 5000);
+});
 let lastClock = '';
 function updateTrafficClock() {
   const d = new Date(traffic.now());
-  const txt = d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
+  let txt = d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
+  if (offToday()) txt = `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${txt}`;
   if (txt !== lastClock) { $('traffic-time').textContent = txt; lastClock = txt; }
 }
 

@@ -446,6 +446,7 @@ export class TrafficLayer {
     }
     // where there are published cruise calls, they replace the made-up cruise ships everywhere
     const realKinds = new Set((h.calls || []).map((c) => c.kind));
+    this.realCalls = [];
     h.berths.forEach((b, index) => {
       names.set(b.id, b.name);
       // the lane starts near the harbour mouth: carry it back out past the edge of the map
@@ -455,6 +456,7 @@ export class TrafficLayer {
       let realSched = null;
       if (real.has(b.id)) {
         realSched = realSchedule(real.get(b.id), trip.T);
+        this.realCalls.push(...realSched.calls);
         const type = cfg.ships?.[real.get(b.id)[0].kind] || { label: 'Cruise ship', length: 290, beam: 36 };
         ships.push({ sched: realSched, type, kind: real.get(b.id)[0].kind });
       }
@@ -553,6 +555,23 @@ export class TrafficLayer {
   }
 
   setVisible(on) { this.group.visible = on; }
+
+  /** Move the sim clock to a moment given in local seconds (keeps the speed). */
+  jumpTo(localSec) {
+    this.anchorSim = this.now() + (localSec - localSeconds(this.now())) * 1000;
+    this.anchorReal = Date.now();
+  }
+
+  /**
+   * The next published call to show: the first one arriving after the sim clock (so tapping
+   * again moves on to the next one), or back to the first of the list once the season's over.
+   */
+  nextRealCall() {
+    const list = [...(this.realCalls || [])].sort((p, q) => p.arrive - q.arrive);
+    if (!list.length) return null;
+    const t = localSeconds(this.now());
+    return list.find((c) => c.start > t + 60) || list[0];
+  }
 
   /** Simulated time in ms. Anchored to the real clock, so it stays right even if frames are skipped. */
   now() { return this.anchorSim + (Date.now() - this.anchorReal) * this.speed; }
