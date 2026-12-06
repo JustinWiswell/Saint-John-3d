@@ -10,7 +10,7 @@ import { processTraffic } from './traffic-process.mjs';
 /** The real harbour settings, with berths moved into the sample map's made-up sea. */
 export function sampleHarbour(h, bbox) {
   const ll = (a, b) => [bbox.south + (bbox.north - bbox.south) * a, bbox.west + (bbox.east - bbox.west) * b];
-  const spots = { rodney: [0.33, 0.28], potash: [0.27, 0.42], refinery: [0.2, 0.62], longwharf: [0.12, 0.85], cruise: [0.3, 0.36] };
+  const spots = { rodney: [0.33, 0.28], potash: [0.27, 0.42], refinery: [0.2, 0.62], longwharf: [0.12, 0.85], cruise: [0.3, 0.36], jubilee: [0.29, 0.33] };
   return {
     ...h,
     entrance: ll(0.01, 0.4),
@@ -143,8 +143,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`Wrote sample parcels: ${pm.parcels.length} lots, ${pm.units.length} condo units`);
   const settings = JSON.parse(await readFile(join(root, 'traffic.config.json'), 'utf8'));
   settings.harbour = sampleHarbour(settings.harbour, config.bbox);
-  const traffic = processTraffic(sampleTrafficOverpass(config.bbox), config, settings, map);
+  const callsCsv = await readFile(join(root, settings.harbour.realCalls.file), 'utf8');
+  const traffic = processTraffic(sampleTrafficOverpass(config.bbox), config, settings, map, callsCsv);
   await writeFile(join(root, 'public/data/traffic.json'), JSON.stringify(traffic));
-  console.log(`Wrote sample traffic: ${traffic.rail.length} track pieces, route ${traffic.routes[0]?.len} m, ferry ${traffic.ferry ? 'yes' : 'no'}`);
+  console.log(`Wrote sample traffic: ${traffic.rail.length} track pieces, route ${traffic.routes[0]?.len} m, ferry ${traffic.ferry ? 'yes' : 'no'}, berths ${traffic.harbour?.berths.map((b) => b.id).join(' ')}, real calls ${traffic.harbour?.calls.length}${traffic.harbour?.problems.length ? `, problems: ${traffic.harbour.problems.join('; ')}` : ''}`);
   console.log(`Wrote sample ${out}: ${map.roads.length} roads, ${map.buildings.length} buildings, ${map.water.length} water`);
 }

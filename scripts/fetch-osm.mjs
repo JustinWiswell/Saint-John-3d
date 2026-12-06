@@ -136,13 +136,15 @@ try {
     await writeFile(trafficCache, JSON.stringify(traw));
   }
   const settings = JSON.parse(await readFile(join(root, 'traffic.config.json'), 'utf8'));
-  const traffic = processTraffic(traw, config, settings, map);
+  const callsFile = settings.harbour?.realCalls?.file;
+  const callsCsv = callsFile ? await readFile(join(root, callsFile), 'utf8').catch(() => null) : null;
+  const traffic = processTraffic(traw, config, settings, map, callsCsv);
   const ttext = JSON.stringify(traffic);
   await writeFile(join(root, 'public/data/traffic.json'), ttext);
   const km = (traffic.routes[0]?.len || 0) / 1000;
   console.log(`Wrote traffic.json: ${(ttext.length / 1e3).toFixed(0)} kB, ${traffic.rail.length} track pieces, ` +
     `${traffic.routes.length} train routes (${traffic.routes.map((r) => `${r.name} ${(r.len / 1000).toFixed(1)} km`).join(', ')}), ` +
-    `harbour: ${traffic.harbour ? `${traffic.harbour.berths.length} berths with lanes (${traffic.harbour.berths.map((b) => `${b.id} ${b.laneLen} m${b.tug ? ' +tugs' : ''}`).join(', ')}), OSM names matched: ${traffic.harbour.osmMatched.join(', ') || 'none'}${traffic.harbour.problems.length ? `, problems: ${traffic.harbour.problems.join('; ')}` : ''}` : 'none'}, ` +
+    `harbour: ${traffic.harbour ? `${traffic.harbour.berths.length} berths with lanes (${traffic.harbour.berths.map((b) => `${b.id} ${b.laneLen} m${b.tug ? ' +tugs' : ''}`).join(', ')}), OSM names matched: ${traffic.harbour.osmMatched.join(', ') || 'none'}, real calls: ${traffic.harbour.calls.length}${traffic.harbour.problems.length ? `, problems: ${traffic.harbour.problems.join('; ')}` : ''}` : 'none'}, ` +
     `main train route ${km.toFixed(1)} km (leaves the map at ${['start', 'end'].filter((_, i) => traffic.routes[0]?.[`e${i}`]).join(' and ') || 'neither end'}), ferry ${traffic.ferry ? `${(traffic.ferry.osmLen / 1000).toFixed(1)} km in OSM` : 'not found'}`);
 } catch (err) {
   console.warn(`Traffic data unavailable, the Traffic layer will be hidden: ${err.message}`);

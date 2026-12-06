@@ -68,6 +68,14 @@
         "lon": -66.0625,
         "osmName": "Marco Polo",
         "ships": "cruise"
+      },
+      {
+        "id": "jubilee",
+        "name": "Diamond Jubilee Cruise Terminal",
+        "lat": 45.2662,
+        "lon": -66.0628,
+        "osmName": "Diamond Jubilee",
+        "note": "Just south of Marco Polo (333 Water St). Real cruise calls only, no simulated ships."
       }
     ],
     "ships": {
@@ -123,6 +131,16 @@
       "maxSpeedKmh": 35,
       "leavesHoursAfterShip": 4,
       "arrivesHoursBeforeShipLeaves": 3
+    },
+    "realCalls": {
+      "file": "cruise-schedule.csv",
+      "kind": "cruise",
+      "berths": {
+        "MPCT": "cruise",
+        "DJCT": "jubilee",
+        "LW": "longwharf"
+      },
+      "note": "Real cruise calls replace the simulated cruise ships; at other berths they take the place of any simulated call that would overlap."
     }
   }
 }

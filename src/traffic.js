@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   Path, trainPlan, ferryPlan, makeConsist, localSeconds, extendFlat,
-  trapezoid, timedTrip, berthSchedule, containerTrainPlan, rand,
+  trapezoid, timedTrip, berthSchedule, containerTrainPlan, rand, realSchedule, avoiding, latestOf,
 } from './traffic-sim.js';
 
 const TRACK_COLOR = 0x5d544c;
@@ -436,75 +436,99 @@ export class TrafficLayer {
   buildHarbour(h, cfg) {
     if (!h || !cfg) return null;
     const v = ((cfg.speedKnots || 7) * 1852) / 3600; // m/s
-    const tugSpeed = 5;
     const schedules = new Map();
     const names = new Map();
+    // published calls (the port's cruise schedule), by berth
+    const real = new Map();
+    for (const c of h.calls || []) {
+      if (!real.has(c.b)) real.set(c.b, []);
+      real.get(c.b).push(c);
+    }
+    // where there are published cruise calls, they replace the made-up cruise ships everywhere
+    const realKinds = new Set((h.calls || []).map((c) => c.kind));
     h.berths.forEach((b, index) => {
-      const type = cfg.ships?.[b.ships];
-      if (!type) return;
       names.set(b.id, b.name);
       // the lane starts near the harbour mouth: carry it back out past the edge of the map
       const path = new Path(extendFlat(b.lane, 2500, 0));
       const trip = trapezoid(path.len, v, v / 300);
-      const sched = berthSchedule(index, type, trip.T);
-      schedules.set(b.id, sched);
-      const ship = new Ship(this, {
-        name: type.label, kind: b.ships, length: type.length, beam: type.beam,
-        solve: (t) => {
-          const c = sched.at(t);
-          if (!c) return null;
-          // over the last few hundred metres the ship swings round to lie alongside the quay
-          const swing = (s) => Math.min(1, Math.max(0, 1 - (path.len - s) / 400));
-          if (t < c.arrive) { const s = trip.at(t - c.start); return { path, s, dir: 1, phase: 'in', c, bh: b.bh, swing: swing(s) }; }
-          if (t < c.depart) return { path, s: path.len, dir: 1, phase: 'berth', c, bh: b.bh, swing: 1 };
-          const s = path.len - trip.at(t - c.depart);
-          return { path, s, dir: -1, phase: 'out', c, bh: b.bh, swing: swing(s) };
-        },
-        describe: (st, t, fmt) => {
-          if (!st) return 'At sea';
-          if (st.phase === 'in') return `Simulated call · inbound to ${b.name} · alongside ${fmt(st.c.arrive)}`;
-          if (st.phase === 'berth') return `Simulated call · alongside at ${b.name} · sails ${fmt(st.c.depart)}`;
-          return `Simulated call · leaving ${b.name} for the Bay of Fundy`;
-        },
-      });
-      this.vehicles.push(ship);
-
-      // two harbour tugs: out from the tug base to meet the ship at the berth, and back
-      if (b.tug) {
-        const tpath = new Path(b.tug);
-        const ttrip = timedTrip(tpath.len, tpath.len / tugSpeed + 60, 60);
-        const stop = Math.max(0, tpath.len - type.length * 0.55 - 30); // wait just off the ship's bow
-        // jobs: [leave base, reach ship, leave ship]
-        const jobs = (c) => [
-          [c.arrive - 300 - ttrip.T, c.arrive - 300, c.arrive + 600],
-          [c.depart - 900 - ttrip.T, c.depart - 900, c.depart + 120],
-        ];
-        for (let k = 0; k < 2; k++) {
-          const lag = k * 45; // second tug a little behind the first
-          const s0 = Math.max(0, stop - lag);
-          const go = (t) => Math.min(s0, ttrip.at(t));
-          this.vehicles.push(new Ship(this, {
-            name: 'Harbour tug', kind: 'tug', length: 30, beam: 11,
-            solve: (t) => {
-              const c = sched.latest(t + 1200 + ttrip.T);
-              if (!c) return null;
-              for (const [leaveBase, there, leaveShip] of jobs(c)) {
-                if (t >= leaveBase && t < there) return { path: tpath, s: go(t - leaveBase), dir: 1, job: 'going', c };
-                if (t >= there && t < leaveShip) return { path: tpath, s: s0, dir: 1, job: 'helping', c };
-                if (t >= leaveShip && t < leaveShip + ttrip.T) return { path: tpath, s: Math.max(0, s0 - ttrip.at(t - leaveShip)), dir: -1, job: 'back', c };
-              }
-              return null; // tied up at the tug base
-            },
-            describe: (st) => {
-              if (!st) return 'Tied up at the tug base';
-              if (st.job === 'back') return 'Heading back to the tug base';
-              return `Helping the ${type.label.toLowerCase()} at ${b.name}`;
-            },
-          }));
-        }
+      const ships = [];
+      let realSched = null;
+      if (real.has(b.id)) {
+        realSched = realSchedule(real.get(b.id), trip.T);
+        const type = cfg.ships?.[real.get(b.id)[0].kind] || { label: 'Cruise ship', length: 290, beam: 36 };
+        ships.push({ sched: realSched, type, kind: real.get(b.id)[0].kind });
       }
+      const type = cfg.ships?.[b.ships];
+      if (type && !realKinds.has(b.ships)) {
+        const sched = avoiding(berthSchedule(index, type, trip.T), realSched);
+        schedules.set(b.id, sched);
+        ships.push({ sched, type, kind: b.ships });
+      }
+      for (const sh of ships) this.addBerthShip(b, path, trip, sh);
+      if (b.tug && ships.length) this.addTugs(b, latestOf(ships.map((sh) => sh.sched)), ships[0].type);
     });
     return { schedules, names };
+  }
+
+  /** One ship that sails in along a berth's lane, lies alongside, and sails out, per its schedule. */
+  addBerthShip(b, path, trip, { sched, type, kind }) {
+    // over the last few hundred metres the ship swings round to lie alongside the quay
+    const swing = (s) => Math.min(1, Math.max(0, 1 - (path.len - s) / 400));
+    const ship = new Ship(this, {
+      name: type.label, kind, length: type.length, beam: type.beam,
+      solve: (t) => {
+        const c = sched.at(t);
+        if (!c) return null;
+        if (c.real) ship.name = c.ship;
+        if (t < c.arrive) { const s = trip.at(t - c.start); return { path, s, dir: 1, phase: 'in', c, bh: b.bh, swing: swing(s) }; }
+        if (t < c.depart) return { path, s: path.len, dir: 1, phase: 'berth', c, bh: b.bh, swing: 1 };
+        const s = path.len - trip.at(t - c.depart);
+        return { path, s, dir: -1, phase: 'out', c, bh: b.bh, swing: swing(s) };
+      },
+      describe: (st, t, fmt) => {
+        if (!st) return 'At sea';
+        const c = st.c;
+        const who = c.real ? `${c.line ? `${c.line} · ` : ''}${c.pax ? `${c.pax.toLocaleString('en-CA')} passengers · ` : ''}on the port's cruise schedule` : 'Simulated call';
+        if (st.phase === 'in') return `${who} · inbound to ${b.name} · alongside ${fmt(c.arrive)}`;
+        if (st.phase === 'berth') return `${who} · alongside at ${b.name} · sails ${fmt(c.depart)}`;
+        return `${who} · leaving ${b.name} for the Bay of Fundy`;
+      },
+    });
+    this.vehicles.push(ship);
+  }
+
+  /** Two harbour tugs: out from the tug base to meet each ship at the berth, and back. */
+  addTugs(b, sched, type) {
+    const tugSpeed = 5;
+    const tpath = new Path(b.tug);
+    const ttrip = timedTrip(tpath.len, tpath.len / tugSpeed + 60, 60);
+    // jobs: [leave base, reach ship, leave ship]
+    const jobs = (c) => [
+      [c.arrive - 300 - ttrip.T, c.arrive - 300, c.arrive + 600],
+      [c.depart - 900 - ttrip.T, c.depart - 900, c.depart + 120],
+    ];
+    for (let k = 0; k < 2; k++) {
+      const lag = k * 45; // second tug a little behind the first
+      const s0 = Math.max(0, Math.max(0, tpath.len - type.length * 0.55 - 30) - lag); // wait just off the ship's bow
+      this.vehicles.push(new Ship(this, {
+        name: 'Harbour tug', kind: 'tug', length: 30, beam: 11,
+        solve: (t) => {
+          const c = sched.latest(t + 1200 + ttrip.T);
+          if (!c) return null;
+          for (const [leaveBase, there, leaveShip] of jobs(c)) {
+            if (t >= leaveBase && t < there) return { path: tpath, s: Math.min(s0, ttrip.at(t - leaveBase)), dir: 1, job: 'going', c };
+            if (t >= there && t < leaveShip) return { path: tpath, s: s0, dir: 1, job: 'helping', c };
+            if (t >= leaveShip && t < leaveShip + ttrip.T) return { path: tpath, s: Math.max(0, s0 - ttrip.at(t - leaveShip)), dir: -1, job: 'back', c };
+          }
+          return null; // tied up at the tug base
+        },
+        describe: (st) => {
+          if (!st) return 'Tied up at the tug base';
+          if (st.job === 'back') return 'Heading back to the tug base';
+          return `Helping ${st.c.real ? `the ${st.c.ship}` : `the ${type.label.toLowerCase()}`} at ${b.name}`;
+        },
+      }));
+    }
   }
 
   buildFerry(f, cfg) {

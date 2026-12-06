@@ -6,6 +6,7 @@
 // Coordinates are local metres around the map centre, stored as integer decimetres (x = east, y = north).
 import { makeProjection, clipPolyline } from './osm-process.mjs';
 import { harbourLanes } from './harbour.mjs';
+import { parseCallsCsv, callsFromRows } from './port-calls.mjs';
 
 const q = (v) => Math.round(v * 10);
 const flat = (pts) => pts.flatMap(([x, y]) => [q(x), q(y)]);
@@ -264,7 +265,7 @@ export function joinWays(ways) {
   return chains.map((c) => c.geom);
 }
 
-export function processTraffic(raw, config, settings = {}, map = null) {
+export function processTraffic(raw, config, settings = {}, map = null, callsCsv = null) {
   const proj = makeProjection(config.bbox);
   const r = proj.rect;
   const toXY = (geom) => geom.filter(Boolean).map((g) => proj.project(g.lat, g.lon));
@@ -329,7 +330,14 @@ export function processTraffic(raw, config, settings = {}, map = null) {
       tugBase: hc.tugBase ? proj.project(...hc.tugBase) : null,
       berths,
     });
-    harbour = { berths: laid, osmMatched: found, problems };
+    harbour = { berths: laid, osmMatched: found, problems, calls: [] };
+    // real ship calls from a public schedule (cruise ships), at the berths we drew lanes to
+    if (hc.realCalls && callsCsv) {
+      const ids = new Set(laid.filter((b) => b.lane).map((b) => b.id));
+      const { calls, problems: bad } = callsFromRows(parseCallsCsv(callsCsv), hc.realCalls, ids);
+      harbour.calls = calls;
+      problems.push(...bad);
+    }
     // container train: from the rail nearest the container terminal to where the track leaves the map
     const ct = hc.berths.find((b) => b.containerTrain);
     if (ct) {

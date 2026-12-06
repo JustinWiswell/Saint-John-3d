@@ -230,6 +230,74 @@ export function berthSchedule(index, type, transit) {
   };
 }
 
+/** "2026-09-02T07:00" (local wall-clock time) -> local seconds, the same clock the sim runs on. */
+export const wallClock = (s) => Date.parse(`${s}:00Z`) / 1000;
+
+/**
+ * Real calls from a published schedule, in the same shape as berthSchedule: the ship sails in
+ * so that it is alongside at the published arrival time and leaves at the published departure.
+ * Calls at one berth that would overlap are dropped (first one wins).
+ */
+export function realSchedule(calls, transit) {
+  const list = [];
+  for (const c of calls) {
+    const arrive = wallClock(c.a);
+    const depart = wallClock(c.d);
+    if (!(depart > arrive)) continue;
+    const call = { ...c, real: true, start: arrive - transit, arrive, depart, end: depart + transit };
+    if (list.length && call.start < list[list.length - 1].end) continue;
+    list.push(call);
+  }
+  list.forEach((c, k) => { c.k = k; });
+  // index of the last call that has begun by t
+  const last = (t) => {
+    let lo = 0; let hi = list.length - 1; let ans = -1;
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (list[m].start <= t) { ans = m; lo = m + 1; } else hi = m - 1; }
+    return ans;
+  };
+  return {
+    transit, calls: list,
+    at(t) { const c = list[last(t)]; return c && t < c.end ? c : null; },
+    latest(t) { return list[last(t)] || null; },
+    /** The next call that starts after t, or null. */
+    next(t) { return list[last(t) + 1] || null; },
+    /** True if a ship of this schedule is in the berth or its lane at any time between a and b. */
+    busy(a, b) {
+      const i = last(b);
+      for (let k = i; k >= 0 && k > i - 4; k--) if (list[k].end > a) return true;
+      return false;
+    },
+  };
+}
+
+/** A simulated schedule with any call that would overlap a real one (plus a margin) left out. */
+export function avoiding(sched, real, margin = 3600) {
+  if (!real || !real.calls.length) return sched;
+  const ok = (c) => c && !real.busy(c.start - margin, c.end + margin);
+  return {
+    ...sched,
+    at(t) { const c = sched.at(t); return ok(c) ? c : null; },
+    latest(t) {
+      for (let k = Math.floor(t / sched.P); k > Math.floor(t / sched.P) - 8; k--) {
+        const c = sched.call(k);
+        if (c && c.start <= t && ok(c)) return c;
+      }
+      return null;
+    },
+  };
+}
+
+/** Whichever of several schedules had the most recent call begin by t (for the tugs). */
+export function latestOf(scheds) {
+  return {
+    latest(t) {
+      let best = null;
+      for (const s of scheds) { const c = s?.latest(t); if (c && (!best || c.start > best.start)) best = c; }
+      return best;
+    },
+  };
+}
+
 /**
  * Container train tied to the container ship calls: leaves the terminal loaded a few hours
  * after a ship berths, and comes back a few hours before the ship sails.
