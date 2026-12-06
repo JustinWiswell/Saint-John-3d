@@ -181,7 +181,7 @@
       "note": "Real cruise calls replace the simulated cruise ships; at other berths they take the place of any simulated call that would overlap."
     },
     "terminal": {
-      "comment": "Estimates. 239,364 TEU in 2025 (DP World, Mar 2026) = about 137,000 boxes a year at 1.75 TEU per box, about 3 calls a week, so about 880 box moves per call. 6 ship-to-shore cranes in three pairs (fleet below; the order they park along the quay is a guess, first pair nearest the main berth), 3 working each ship at about 25 moves an hour each. The 2020 GeoNB photo shows about 250 boxes in the stacks, about 2 days of that year's volume; at today's volume that is about 500 to 1,200 boxes through a ship cycle (baseBoxes = long-stay and empty boxes on top of the boxes for each call). The stacking area is the paved yard in that photo (the 2026 terminal is larger after the West Side Modernization).",
+      "comment": "Estimates. 239,364 TEU in 2025 (DP World, Mar 2026) = about 137,000 boxes a year at 1.75 TEU per box, about 3 calls a week, so about 880 box moves per call. 6 ship-to-shore cranes in three pairs (fleet below; parked as in Justin's satellite view: four at the north berth, two on the newer south stretch; which pair is which is a guess from colour and position), 3 working each ship at about 25 moves an hour each. The 2020 GeoNB photo shows about 250 boxes in the stacks, about 2 days of that year's volume; at today's volume that is about 500 to 1,200 boxes through a ship cycle (baseBoxes = long-stay and empty boxes on top of the boxes for each call). The stacking area is the paved yard in that photo (the 2026 terminal is larger after the West Side Modernization).",
       "name": "Container terminal (DP World Saint John)",
       "berth": "rodney",
       "baseBoxes": 50,
@@ -190,9 +190,9 @@
       "cranesOnQuay": 6,
       "cranes": 3,
       "fleet": [
-        { "name": "2017 pair (original DP World cranes)", "short": "2017 pair", "count": 2, "outreach": 44, "rowsWide": 16, "lift": 32, "liftNote": "lift height not published; estimate", "vessel": "Panamax, about 6,500 TEU" },
-        { "name": "2023 pair (from Charleston, SC)", "short": "Charleston pair", "count": 2, "outreach": 57.9, "rowsWide": 21, "lift": 35, "vessel": "post-Panamax, 10,000 to 14,000 TEU" },
-        { "name": "2024/25 pair (from the Port of Virginia)", "short": "Virginia pair", "count": 2, "outreach": 65, "rowsWide": 24, "lift": 40.4, "vessel": "super post-Panamax, over 10,000 TEU" }
+        { "name": "2017 pair (original DP World cranes)", "short": "2017 pair", "count": 2, "outreach": 44, "rowsWide": 16, "lift": 32, "liftNote": "lift height not published; estimate", "vessel": "Panamax, about 6,500 TEU", "colour": "#2a4f86" },
+        { "name": "2023 pair (from Charleston, SC)", "short": "Charleston pair", "count": 2, "outreach": 57.9, "rowsWide": 21, "lift": 35, "vessel": "post-Panamax, 10,000 to 14,000 TEU", "colour": "#6fa8dc" },
+        { "name": "2024/25 pair (from the Port of Virginia)", "short": "Virginia pair", "count": 2, "outreach": 65, "rowsWide": 24, "lift": 40.4, "vessel": "super post-Panamax, over 10,000 TEU", "colour": "#2a4f86", "park": "second" }
       ],
       "movesPerCranePerHour": 25,
       "gateDays": 3,

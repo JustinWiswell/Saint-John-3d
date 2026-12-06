@@ -25,7 +25,7 @@ function beam(a, b, t, color) {
  * the water), +z out over the water. The waterside rail is 2 m in from the quay edge (z = -2),
  * the landside rail `gauge` metres behind it. The boom reaches `out` metres past the edge.
  */
-function craneGeometry(gauge, out, top = 40) {
+function craneGeometry(gauge, out, top = 40, blue = CRANE_BLUE) {
   const p = [];
   const zw = -2;
   const zl = -2 - gauge;
@@ -34,25 +34,25 @@ function craneGeometry(gauge, out, top = 40) {
   // four legs on bogies running along the two rails
   for (const x of [-legX, legX]) {
     for (const z of [zw, zl]) {
-      p.push(box(1.9, top, 1.9, x, 0, CRANE_BLUE, z));
+      p.push(box(1.9, top, 1.9, x, 0, blue, z));
       p.push(box(5, 1.6, 2.4, x, 0, 0x3a3d42, z)); // bogie on the rail
     }
     // portal beam across the quay at the top, and a lower one for the truck lanes to pass under
-    p.push(box(1.9, 2.2, gauge + 1.9, x, top - 2.2, CRANE_BLUE, (zw + zl) / 2));
-    p.push(box(1.6, 1.6, gauge, x, 17, CRANE_BLUE, (zw + zl) / 2));
+    p.push(box(1.9, 2.2, gauge + 1.9, x, top - 2.2, blue, (zw + zl) / 2));
+    p.push(box(1.6, 1.6, gauge, x, 17, blue, (zw + zl) / 2));
     // diagonal braces in the side frames
-    p.push(beam([x, 17.8, zw], [x, top - 2, (zw + zl) / 2], 0.8, CRANE_BLUE));
-    p.push(beam([x, 17.8, zl], [x, top - 2, (zw + zl) / 2], 0.8, CRANE_BLUE));
+    p.push(beam([x, 17.8, zw], [x, top - 2, (zw + zl) / 2], 0.8, blue));
+    p.push(beam([x, 17.8, zl], [x, top - 2, (zw + zl) / 2], 0.8, blue));
   }
   // sill beams along each rail, tying the legs together
   for (const z of [zw, zl]) {
-    p.push(box(2 * legX + 1.9, 1.8, 1.9, 0, 6, CRANE_BLUE, z));
-    p.push(box(2 * legX + 1.9, 2.2, 1.9, 0, top - 2.2, CRANE_BLUE, z));
+    p.push(box(2 * legX + 1.9, 1.8, 1.9, 0, 6, blue, z));
+    p.push(box(2 * legX + 1.9, 2.2, 1.9, 0, top - 2.2, blue, z));
   }
   // boom out over the ship and back-reach girder over the quay: two parallel girders
   const back = zl - 16;
-  for (const x of [-2.2, 2.2]) p.push(box(1.4, 3, out - back, x, top, CRANE_BLUE, (out + back) / 2));
-  for (let z = back + 6; z < out; z += 12) p.push(box(5.8, 0.6, 0.8, 0, top + 2.4, CRANE_BLUE, z)); // cross ties
+  for (const x of [-2.2, 2.2]) p.push(box(1.4, 3, out - back, x, top, blue, (out + back) / 2));
+  for (let z = back + 6; z < out; z += 12) p.push(box(5.8, 0.6, 0.8, 0, top + 2.4, blue, z)); // cross ties
   // A-frame apex over the waterside legs, with stays to the boom tip and the back-reach
   const apex = [0, top + 14 + out * 0.17, zw - 4];
   for (const x of [-legX, legX]) {
@@ -182,17 +182,24 @@ export class Terminal {
     const n = fleet.reduce((k, f) => k + (f.count || 1), 0);
     const a2 = this.plans[1]?.a;
     const dir = a2 < 0 ? -1 : 1;
-    const mid = (a2 || 0) / 2;
-    const hs = a2 != null ? Math.max(40, Math.min(60, (Math.abs(a2) + (shipType.length || 200)) / n)) : Math.min(48, (shipType.length || 200) / n);
+    // parking spots: each pair parks at its berth (park: "second" = the second berth, if there is
+    // one), side by side about 45 m apart, in fleet order going from the main berth towards the second
+    const groups = [0, a2 ?? 0];
+    const parkOf = (f) => (f.park === 'second' && a2 != null ? 1 : 0);
+    const per = [0, 1].map((g) => fleet.filter((f) => parkOf(f) === g).reduce((k, f) => k + (f.count || 1), 0));
+    const seen = [0, 0];
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.cranes = [];
     this.craneMeshes = fleet.map((f, fi) => {
       const top = (f.lift || 35) + 5;
-      const mesh = new THREE.InstancedMesh(craneGeometry(this.gauge, (f.outreach || B + 20) - 2, top), mat, f.count || 1);
+      const colour = f.colour ? parseInt(f.colour.replace('#', ''), 16) : CRANE_BLUE;
+      const mesh = new THREE.InstancedMesh(craneGeometry(this.gauge, (f.outreach || B + 20) - 2, top, colour), mat, f.count || 1);
       mesh.frustumCulled = false;
+      const g = parkOf(f);
       for (let i = 0; i < (f.count || 1); i++) {
-        const k = this.cranes.length;
-        this.cranes.push({ home: mid + dir * (k - (n - 1) / 2) * hs, x: 0, mesh, i, top, lift: f.lift || 35, fleet: fi });
+        const k = seen[g]++;
+        const home = groups[g] + dir * (k - (per[g] - 1) / 2) * 45;
+        this.cranes.push({ home, x: 0, mesh, i, top, lift: f.lift || 35, fleet: fi });
       }
       group.add(mesh);
       return mesh;
