@@ -100,7 +100,9 @@ export class TrafficLayer {
   }
 
   async load(url) {
-    const res = await fetch(url);
+    // 'no-cache' = check with the server for a newer copy (cheap if unchanged), so an update to the
+    // data shows up straight away instead of after GitHub Pages' 10-minute browser cache.
+    const res = await fetch(url, { cache: 'no-cache' });
     if (!res.ok) throw new Error(`Traffic data not found (${res.status})`);
     this.build(await res.json());
     this.loaded = true;
