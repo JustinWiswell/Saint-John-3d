@@ -39,3 +39,20 @@ button.round { width: 44px; height: 44px; padding: 0; border-radius: 50%; font-w
 #toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 110px); transform: translateX(-50%); background: rgba(0,0,0,.75); color: #fff; padding: 10px 16px; border-radius: 12px; max-width: 90vw; text-align: center; z-index: 10; }
 #attribution { position: fixed; right: 6px; bottom: calc(env(safe-area-inset-bottom) + 4px); font-size: 10px; background: rgba(255,255,255,.7); padding: 1px 5px; border-radius: 4px; }
 #attribution a, .card a { color: #1c2430; }
+
+button.toggle { font-weight: 600; }
+button.toggle.on { background: #ffc400; color: #1c2430; }
+#prop-card { position: fixed; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 8px); max-height: 55vh; overflow-y: auto; background: #fff; border-radius: 18px; padding: 16px 18px 14px; box-shadow: 0 8px 30px rgba(0,0,0,.25); z-index: 15; touch-action: pan-y; user-select: text; -webkit-user-select: text; }
+#prop-card #prop-close { position: absolute; top: 10px; right: 10px; width: 36px; height: 36px; font-size: 15px; box-shadow: none; background: #eef1f5; }
+#prop-body h3 { margin: 0 44px 2px 0; font-size: 18px; }
+#prop-body .desc { color: #556; font-size: 14px; margin-bottom: 10px; }
+#prop-body dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 0; font-size: 15px; }
+#prop-body dt { color: #667; }
+#prop-body dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+#prop-body .units { margin-top: 12px; border-top: 1px solid #e3e8ef; padding-top: 10px; font-size: 14px; }
+#prop-body .units table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+#prop-body .units td { padding: 3px 0; border-bottom: 1px solid #f0f2f5; }
+#prop-body .units td.n { text-align: right; font-variant-numeric: tabular-nums; }
+#prop-body .src { margin-top: 10px; font-size: 11px; color: #889; }
+@media (min-width: 700px) { #prop-card { left: auto; width: 380px; right: 12px; } }
+#prop-hint { top: calc(env(safe-area-inset-top) + 64px); background: #ffc400; color: #1c2430; }
