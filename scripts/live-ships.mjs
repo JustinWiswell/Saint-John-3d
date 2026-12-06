@@ -14,6 +14,7 @@
 
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { PAGE, parseAssignments, rememberJobs, callsFromJobs } from './pilot-calls.mjs';
 
 export const PORT = [45.255, -66.06];                 // Saint John harbour, by Partridge Island
 export const AREA = [43.6, -68.0, 45.6, -64.4];       // minLat, minLon, maxLat, maxLon (7.2 sq°)
@@ -97,11 +98,16 @@ export function inferCall(v, now) {
  * container berth. One ship per berth at a time (with a 2-hour gap); a call that fits nowhere is left out.
  */
 export function assignBerths(calls, berths) {
-  const order = { tanker: ['tanker'], cargo: ['cargo', 'bulk', 'container'] };
+  const order = { tanker: ['tanker'], cargo: ['cargo', 'bulk', 'container'], container: ['container', 'cargo', 'bulk'] };
   const taken = new Map();
   const out = [];
-  for (const c of [...calls].sort((a, b) => a.arrive - b.arrive)) {
-    const ids = order[c.kind].flatMap((k) => berths.filter((b) => b.ships === k).map((b) => b.id));
+  // calls with a known berth first (pilot jobs), then the rest by arrival time
+  const sorted = [...calls].sort((a, b) => (!a.berth - !b.berth) || a.arrive - b.arrive);
+  for (const c of sorted) {
+    if (c.berth === 'skip') continue; // outside the map (Canaport, anchorage)
+    const ok = new Set(berths.filter((b) => b.ships && b.ships !== 'cruise').map((b) => b.id));
+    if (c.berth && !ok.has(c.berth)) continue; // cruise berths: the cruise schedule shows those
+    const ids = [...(c.berth ? [c.berth] : []), ...(order[c.kind] || order.cargo).flatMap((k) => berths.filter((b) => b.ships === k).map((b) => b.id))];
     const gap = 2 * HOUR;
     const id = ids.find((b) => !(taken.get(b) || []).some((o) => c.arrive < o.depart + gap && o.arrive < c.depart + gap));
     if (!id) continue;
@@ -136,12 +142,21 @@ export function merge(vessels, features, now) {
   return vessels;
 }
 
-export function buildState(prev, features, berths, now, ok = true) {
+/**
+ * pilot: { jobs: parsed page rows, or null if the page couldn't be read; mapping: berth text -> id }.
+ * Pilot jobs win: a ship on the pilot board isn't also placed from the AIS guess.
+ */
+export function buildState(prev, features, berths, now, ok = true, pilot = {}) {
   const vessels = merge({ ...(prev.vessels || {}) }, ok ? features : [], now);
-  const calls = assignBerths(
-    Object.values(vessels).map((v) => inferCall(v, now)).filter(Boolean),
-    berths,
-  ).map((c) => ({
+  const pilotOk = Array.isArray(pilot.jobs);
+  const jobs = rememberJobs(prev.pilotJobs || [], pilotOk ? pilot.jobs : [], now);
+  const kinds = {};
+  for (const v of Object.values(vessels)) if (v.name && kindOf(v.type)) kinds[String(v.name).toUpperCase()] = kindOf(v.type);
+  const pilotCalls = callsFromJobs(jobs, now, { mapping: pilot.mapping || {}, kinds });
+  const onBoard = new Set(pilotCalls.map((c) => c.name));
+  const aisCalls = Object.values(vessels).map((v) => inferCall(v, now))
+    .filter((c) => c && !onBoard.has(String(c.name).toUpperCase()));
+  const calls = assignBerths([...pilotCalls, ...aisCalls], berths).map((c) => ({
     ...c,
     arrive: new Date(c.arrive).toISOString(),
     depart: new Date(c.depart).toISOString(),
@@ -149,12 +164,14 @@ export function buildState(prev, features, berths, now, ok = true) {
   }));
   return {
     v: 1,
-    updated: ok ? new Date(now).toISOString() : prev.updated || null,
+    updated: ok || pilotOk ? new Date(now).toISOString() : prev.updated || null,
     checked: new Date(now).toISOString(),
     feedOk: ok,
-    source: 'Open Waters AIS (openwaters.io/ais) and its contributing sources',
-    note: 'Berths and in-port times are estimates: the free feed does not hear ships inside the harbour.',
+    pilotOk,
+    source: 'Atlantic Pilotage Authority current assignments (atlanticpilotage.com) and Open Waters AIS (openwaters.io/ais)',
+    note: 'Pilot times are real; berths for unrecognised berth numbers, and AIS-only in-port times, are estimates.',
     calls,
+    pilotJobs: jobs,
     vessels,
   };
 }
@@ -173,13 +190,25 @@ async function main([prevFile, outFile]) {
     ok = false;
     console.log(`Feed not reachable (${err.message}); keeping the previous state.`);
   }
-  const state = buildState(prev, features, berths, Date.now(), ok);
+  let jobs = null;
+  try {
+    const res = await fetch(PAGE, { headers: { 'User-Agent': 'Saint-John-3d-map (personal, non-commercial; reads every 15 min)' }, signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    jobs = parseAssignments(await res.text());
+    if (!jobs) throw new Error('Saint John table not found (page layout changed?)');
+    console.log(`Pilot board: ${jobs.length} Saint John job(s).`);
+    for (const j of jobs) console.log(`  ${j.move} ${j.name} · ${j.where} · ${new Date(j.time).toISOString()} · ${j.status}`);
+  } catch (err) {
+    jobs = null;
+    console.log(`Pilot board not readable (${err.message}); keeping the remembered jobs.`);
+  }
+  const state = buildState(prev, features, berths, Date.now(), ok, { jobs, mapping: cfg.harbour.pilotBerths || {} });
   mkdirSync(dirname(outFile), { recursive: true });
   writeFileSync(outFile, JSON.stringify(state));
   const sources = {};
   for (const f of features) { const s = String(f.properties?.source || '?').split(/[:/]/)[0]; sources[s] = (sources[s] || 0) + 1; }
   console.log(`Heard ${features.length} vessels now (${JSON.stringify(sources)}), remembering ${Object.keys(state.vessels).length}.`);
-  for (const c of state.calls) console.log(`  ${c.name} (${c.kind}) at ${c.berth}: ${c.arrive} -> ${c.depart} · ${c.how}`);
+  for (const c of state.calls) console.log(`  ${c.name} (${c.kind}) at ${c.berth}${c.where ? ` [pilot: ${c.where}]` : ''}: ${c.arrive} -> ${c.depart} · ${c.how}`);
   if (!state.calls.length) console.log('  No ships worked out to be in port; the app shows simulated ships.');
 }
 
