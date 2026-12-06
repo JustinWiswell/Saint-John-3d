@@ -96,6 +96,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           owner="${GITHUB_REPOSITORY%%/*}"
           repo="${GITHUB_REPOSITORY#*/}"
@@ -103,7 +104,7 @@ jobs:
           body="<!-- pr-preview -->
           📱 **Preview:** ${url}
 
-          Updated for commit ${GITHUB_SHA::7}. It can take a minute or two to appear after this comment."
+          Updated for commit ${HEAD_SHA::7}. It can take a minute or two to appear after this comment."
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" --jq '[.[] | select(.body | startswith("<!-- pr-preview -->"))][0].id // empty')
           if [ -n "$id" ]; then
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
