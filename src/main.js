@@ -77,10 +77,12 @@ function toast(msg, ms = 2500) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => show('toast', false), ms);
 }
-// The yellow "tap a building or lot" hint shows for 4.5 s, then fades away.
+// The yellow hint pill shows for 4.5 s, then fades away. It says "tap a building or lot" once at
+// startup, and explains the time controls each time 🚆 Traffic opens.
 let hintTimer = 0;
-function showHint(on, stay = false) {
+function showHint(on, stay = false, text = null) {
   const el = $('prop-hint');
+  if (text) el.textContent = text;
   clearTimeout(hintTimer);
   el.classList.remove('fading');
   show('prop-hint', on);
@@ -95,7 +97,7 @@ function setMode(m) {
   show('map-ui', m === 'map');
   show('place-ui', m === 'place');
   show('drive-ui', m === 'drive');
-  showHint(m === 'map' && propertyOn);
+  if (m !== 'map') showHint(false);
   show('traffic-bar', m === 'map' && trafficOn);
   if (m !== 'map' && following) setFollowing(false);
   if (m !== 'map') closeCard();
@@ -181,7 +183,6 @@ function startTraffic() {
   }
   return trafficLoading;
 }
-let trafficToldOnce = false;
 async function setTraffic(on) {
   if (on && !traffic.loaded) {
     $('btn-traffic').textContent = '🚆 Loading…';
@@ -189,15 +190,11 @@ async function setTraffic(on) {
     $('btn-traffic').textContent = '🚆 Traffic';
     if (!ok) { toast('Traffic data is not available in this version of the map.'); return; }
   }
-  if (on && !trafficToldOnce) {
-    trafficToldOnce = true;
-    const n = traffic.vehicles.length;
-    const live = traffic.liveCalls?.length || 0;
-    const liveNote = live ? ` ${live} real ship${live > 1 ? 's' : ''} from live AIS.` : '';
-    toast(n ? `Simulated trains and ships on the real tracks and harbour lanes.${liveNote} Tap one to follow it, hold ⏪⏩ to change time, or tap 🔍.`
-      : 'No railway, port or ferry found in the map area.', 4500);
-  }
-  if (!on) {
+  if (on) {
+    if (traffic.vehicles.length) showHint(mode === 'map', false, 'Hold ⏪ ⏩ to change time · tap a train or ship to follow');
+    else toast('No railway, port or ferry found in the map area.');
+  } else {
+    showHint(false);
     // back to the calm background: real time, now, nothing followed
     setFollowing(false);
     scrubStop();
@@ -262,7 +259,7 @@ function setFollowing(on, vehicle = null) {
   controls.zoomToCursor = !on; // zoom towards the middle while following, not towards a finger
   show('veh-card', on);
   if (on) updateCard(true);
-  show('prop-hint', mode === 'map' && propertyOn && !on);
+  if (on) showHint(false);
 }
 function follow(v, quiet = false) {
   fly = null; // following a vehicle takes over from any camera glide to a lot
