@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#a9c8e8" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>Saint John Property Finder</title>
+    <script type="module" crossorigin src="./assets/index-Dcfw6P_h.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CwS-mYdf.css">
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+
+    <div id="loading">
+      <div class="card">
+        <h1>Saint John Property Finder</h1>
+        <p id="loading-label">Downloading map…</p>
+        <div class="bar"><div id="loading-bar"></div></div>
+      </div>
+    </div>
+
+    <div id="map-ui" class="hidden">
+      <div class="topbar">
+        <span class="title">Saint John Property Finder</span>
+        <button id="btn-info" class="round" aria-label="About">i</button>
+      </div>
+      <button id="btn-drive" class="secondary" aria-label="Drive a car">🚗 Drive</button>
+      <button id="btn-traffic" class="secondary toggle" aria-label="Traffic controls: time and follow">🚆 Traffic</button>
+      <div id="traffic-bar" class="hidden">
+        <button id="btn-rew" class="scrub" aria-label="Hold to go back in time">⏪</button>
+        <button id="traffic-time" aria-label="Back to now">--:--</button>
+        <button id="btn-ffw" class="scrub" aria-label="Hold to go forward in time">⏩</button>
+        <button id="btn-find-train" aria-label="Follow a train or ship">🔍</button>
+        <button id="btn-cruise" class="hidden" aria-label="Jump to the next real cruise ship call">🛳</button>
+      </div>
+    </div>
+
+    <div id="place-ui" class="hidden">
+      <div class="hint">Tap a street to put your car there</div>
+      <div class="bottombar">
+        <button id="btn-place-centre">Use the street in the middle</button>
+        <button id="btn-place-cancel">Cancel</button>
+      </div>
+      <div class="crosshair"></div>
+    </div>
+
+    <div id="drive-ui" class="hidden">
+      <div class="hud">
+        <div><span id="speed">0</span> <small>km/h</small></div>
+        <div id="street">&nbsp;</div>
+      </div>
+      <div class="drive-buttons">
+        <button id="btn-camera" class="round" aria-label="Change view">👁</button>
+        <button id="btn-exit" class="round" aria-label="Back to map">✕</button>
+      </div>
+      <div class="pad left">
+        <button class="ctl" data-ctl="left" aria-label="Steer left">◀</button>
+        <button class="ctl" data-ctl="right" aria-label="Steer right">▶</button>
+      </div>
+      <div class="pad right">
+        <button class="ctl brake" data-ctl="brake" aria-label="Brake and reverse">BRAKE</button>
+        <button class="ctl gas" data-ctl="gas" aria-label="Gas">GAS</button>
+      </div>
+    </div>
+
+    <div id="veh-card" class="hidden">
+      <div class="veh-text"><b id="veh-name"></b><div id="veh-status"></div></div>
+      <button id="veh-close" class="round" aria-label="Stop following">✕</button>
+    </div>
+
+    <div id="prop-hint" class="hint hidden">Tap a building or lot for its tax info</div>
+
+    <div id="prop-card" class="hidden">
+      <button id="prop-close" class="round" aria-label="Close">✕</button>
+      <div id="prop-body"></div>
+    </div>
+
+    <div id="toast" class="hidden"></div>
+
+    <div id="info" class="hidden">
+      <div class="card">
+        <h2>Saint John Property Finder</h2>
+        <p>Tap any building or lot to see its assessed value, yearly property tax and last sale. Drag to move the map, pinch to zoom, two-finger twist or drag to rotate and tilt.</p>
+        <p>Want to explore by car? Tap <b>🚗 Drive</b> in the corner, then tap a street.</p>
+        <p>Trains and ships move on the map all the time at real-time pace. They're simulated on real geometry: freight and container trains on the railway tracks from OpenStreetMap, ships sailing to the port's terminals along water-only lanes, harbour tugs, and the Digby ferry on its winter timetable (approximate). Railways and ships don't publish free live positions, so timing is simulated, at about the port's real level of traffic. Tap <b>🚆 Traffic</b> for the controls, then tap any train or ship to follow it (it glows); drag, pinch or twist to look around while it stays selected. 🔍 re-centres or jumps to the next one, ✕ stops. Hold ⏩ or ⏪ to speed time forward or back, tap the clock to come back to now, and 🛳 jumps to the next real cruise call. Tap 🚆 Traffic again to hide the controls; the vehicles keep moving.</p>
+        <p>While driving: ◀ ▶ steer, GAS to go, hold BRAKE to stop and reverse. 👁 switches between driver view and chase view.</p>
+        <p class="small">Ground is flat for now (no hills yet). Building shapes and heights come from GeoNB's lidar survey (2015–2018); newer buildings come from OpenStreetMap, with estimated heights.</p>
+        <p class="small">Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>, ODbL. Buildings: GeoNB. Property assessment and tax data: Service New Brunswick. Contains information licensed under the <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">Open Government Licence – New Brunswick</a>. <span id="data-date"></span></p>
+        <button id="btn-info-close" class="primary">Close</button>
+      </div>
+    </div>
+
+    <div id="attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">GeoNB, OGL-NB</a></div>
+
+  </body>
+</html>
