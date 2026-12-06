@@ -6,3 +6,4 @@ public/data/
 .env.*
 !.env.example
 .DS_Store
+.traffic-cache/

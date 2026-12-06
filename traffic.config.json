@@ -1,0 +1,18 @@
+{
+  "comment": "Settings for the simulated rail and port traffic layer. Times are local (Atlantic). Train timing is simulated: no railway publishes live train positions.",
+  "train": {
+    "name": "Freight train (simulated)",
+    "maxSpeedKmh": 40,
+    "accel": 0.25,
+    "dwellMinutes": 6,
+    "cars": 30
+  },
+  "ferry": {
+    "name": "Saint John to Digby ferry",
+    "comment": "Bay Ferries winter timetable (2025-26): leaves Saint John 09:00, leaves Digby 16:00, daily. Crossing time and route length are approximate.",
+    "fromSaintJohn": ["09:00"],
+    "fromDigby": ["16:00"],
+    "crossingMinutes": 135,
+    "routeKm": 75
+  }
+}

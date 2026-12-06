@@ -59,3 +59,10 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 
 /* Driving is a secondary feature: a small button in the corner. */
 #btn-drive.secondary { position: fixed; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 34px); padding: 10px 14px; font-size: 15px; }
+
+/* Traffic layer: toggle above the Drive button, time controls bottom-left. */
+#btn-traffic.secondary { position: fixed; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 86px); padding: 10px 14px; font-size: 15px; }
+#traffic-bar { position: fixed; left: 12px; bottom: calc(env(safe-area-inset-bottom) + 34px); display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.92); padding: 6px 8px; border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+#traffic-bar button { padding: 7px 10px; font-size: 14px; border-radius: 10px; box-shadow: none; background: #eef1f5; font-weight: 600; }
+#traffic-bar button.on { background: #ffc400; }
+#traffic-time { font-weight: 700; font-variant-numeric: tabular-nums; min-width: 4.6em; text-align: center; font-size: 15px; }

@@ -1,0 +1,267 @@
+// Turns an Overpass response with railway lines and ferry routes into public/data/traffic.json:
+//   rail   - track pieces to draw (clipped to the map)
+//   routes - long train routes along real track, found by routing through the track network
+//   ferry  - the ferry route from its Saint John end, plus its total length
+// Pure functions only, so they can be tested without the network.
+// Coordinates are local metres around the map centre, stored as integer decimetres (x = east, y = north).
+import { makeProjection, clipPolyline } from './osm-process.mjs';
+
+const q = (v) => Math.round(v * 10);
+const flat = (pts) => pts.flatMap(([x, y]) => [q(x), q(y)]);
+const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+const inside = (p, r) => p[0] >= r.minX && p[0] <= r.maxX && p[1] >= r.minY && p[1] <= r.maxY;
+
+const EDGE = 60; // metres: a route end this close to the map edge is where the track leaves the map
+export function nearEdge(p, r) {
+  return p[0] - r.minX < EDGE || r.maxX - p[0] < EDGE || p[1] - r.minY < EDGE || r.maxY - p[1] < EDGE;
+}
+
+export function polylineLength(pts) {
+  let len = 0;
+  for (let i = 1; i < pts.length; i++) len += dist(pts[i - 1], pts[i]);
+  return len;
+}
+
+// A train can only go "straight through" a switch: it can't turn back sharply onto another leg.
+const MAX_TURN = (55 * Math.PI) / 180;
+// Sidings, yards and spurs cost more, so routes prefer the main line.
+const SERVICE_COST = 3;
+
+/** Build the track graph from railway ways that carry node ids ("out geom" includes them). */
+export function buildRailGraph(ways, project, r) {
+  const pos = new Map(); // node id -> [x, y]
+  const adj = new Map(); // node id -> [{ to, len, cost }]
+  const exits = new Set(); // nodes inside the map whose track carries on outside it
+  const link = (a, b, len, cost) => {
+    if (!adj.has(a)) adj.set(a, []);
+    if (!adj.get(a).some((e) => e.to === b)) adj.get(a).push({ to: b, len, cost });
+  };
+  for (const w of ways) {
+    const ids = w.nodes || [];
+    const geom = w.geometry || [];
+    if (ids.length !== geom.length || ids.length < 2) continue;
+    const service = Boolean(w.tags?.service);
+    for (let i = 0; i < ids.length; i++) {
+      if (!geom[i]) continue;
+      pos.set(ids[i], project(geom[i].lat, geom[i].lon));
+    }
+    for (let i = 1; i < ids.length; i++) {
+      const a = pos.get(ids[i - 1]);
+      const b = pos.get(ids[i]);
+      if (!a || !b) continue;
+      const ain = inside(a, r);
+      const bin = inside(b, r);
+      if (ain !== bin) exits.add(ain ? ids[i - 1] : ids[i]);
+      if (!ain || !bin) continue;
+      const len = dist(a, b);
+      if (len < 0.01) continue;
+      const cost = len * (service ? SERVICE_COST : 1);
+      link(ids[i - 1], ids[i], len, cost);
+      link(ids[i], ids[i - 1], len, cost);
+    }
+  }
+  return { pos, adj, exits };
+}
+
+function turn(a, b, c) {
+  const ux = b[0] - a[0], uy = b[1] - a[1];
+  const vx = c[0] - b[0], vy = c[1] - b[1];
+  const d = (ux * vx + uy * vy) / (Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1);
+  return Math.acos(Math.max(-1, Math.min(1, d)));
+}
+
+class Heap {
+  constructor() { this.a = []; }
+  get size() { return this.a.length; }
+  push(item) {
+    const a = this.a;
+    a.push(item);
+    let i = a.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (a[p][0] <= a[i][0]) break;
+      [a[p], a[i]] = [a[i], a[p]];
+      i = p;
+    }
+  }
+  pop() {
+    const a = this.a;
+    const top = a[0];
+    const last = a.pop();
+    if (a.length) {
+      a[0] = last;
+      let i = 0;
+      for (;;) {
+        const l = 2 * i + 1, rr = l + 1;
+        let m = i;
+        if (l < a.length && a[l][0] < a[m][0]) m = l;
+        if (rr < a.length && a[rr][0] < a[m][0]) m = rr;
+        if (m === i) break;
+        [a[m], a[i]] = [a[i], a[m]];
+        i = m;
+      }
+    }
+    return top;
+  }
+}
+
+/**
+ * Cheapest routes from one node to everywhere, moving like a train: states are directed track
+ * segments, and a move from one segment to the next may not turn by more than MAX_TURN.
+ * Returns the state that reaches furthest (by real track length) and a way to rebuild its path.
+ */
+export function farthestFrom(graph, start) {
+  const { pos, adj } = graph;
+  const best = new Map(); // "u>v" -> { cost, len, prev }
+  const heap = new Heap();
+  for (const e of adj.get(start) || []) {
+    const k = `${start}>${e.to}`;
+    best.set(k, { cost: e.cost, len: e.len, prev: null, u: start, v: e.to });
+    heap.push([e.cost, k]);
+  }
+  let far = null;
+  while (heap.size) {
+    const [cost, k] = heap.pop();
+    const s = best.get(k);
+    if (cost > s.cost) continue;
+    if (!far || s.len > far.len) far = s;
+    const a = pos.get(s.u);
+    const b = pos.get(s.v);
+    for (const e of adj.get(s.v) || []) {
+      if (e.to === s.u) continue;
+      if (turn(a, b, pos.get(e.to)) > MAX_TURN) continue;
+      const nk = `${s.v}>${e.to}`;
+      const nc = s.cost + e.cost;
+      const old = best.get(nk);
+      if (!old || nc < old.cost) {
+        best.set(nk, { cost: nc, len: s.len + e.len, prev: k, u: s.v, v: e.to });
+        heap.push([nc, nk]);
+      }
+    }
+  }
+  if (!far) return null;
+  const nodes = [far.v];
+  for (let s = far; s; s = s.prev ? best.get(s.prev) : null) nodes.push(s.u);
+  nodes.reverse();
+  return { end: far.v, len: far.len, nodes };
+}
+
+/** The longest sensible run through the network, found with two "farthest point" sweeps. */
+export function longestRoute(graph) {
+  let bestRoute = null;
+  const seen = new Set();
+  // Try each separate piece of network (from its first unseen node), keep the longest route.
+  for (const start of graph.adj.keys()) {
+    if (seen.has(start)) continue;
+    const first = farthestFrom(graph, start);
+    if (!first) continue;
+    const second = farthestFrom(graph, first.end) || first;
+    for (const n of second.nodes) seen.add(n);
+    for (const n of first.nodes) seen.add(n);
+    // mark the rest of this piece as seen so we don't sweep it again
+    const stack = [start];
+    while (stack.length) {
+      const n = stack.pop();
+      for (const e of graph.adj.get(n) || []) if (!seen.has(e.to)) { seen.add(e.to); stack.push(e.to); }
+    }
+    if (!bestRoute || second.len > bestRoute.len) bestRoute = second;
+  }
+  if (!bestRoute) return null;
+  return { len: bestRoute.len, nodes: bestRoute.nodes, pts: bestRoute.nodes.map((id) => graph.pos.get(id)) };
+}
+
+/** Join ways (each [{lat,lon}] plus node ids) into chains, flipping ways where needed. */
+export function joinWays(ways) {
+  const chains = ways
+    .filter((w) => (w.geometry || []).length >= 2 && (w.nodes || []).length === w.geometry.length)
+    .map((w) => ({ ids: w.nodes.slice(), geom: w.geometry.slice() }));
+  let merged = true;
+  while (merged) {
+    merged = false;
+    for (let i = 0; i < chains.length && !merged; i++) {
+      for (let j = 0; j < chains.length && !merged; j++) {
+        if (i === j) continue;
+        const a = chains[i];
+        let b = chains[j];
+        const aEnd = a.ids[a.ids.length - 1];
+        if (b.ids[b.ids.length - 1] === aEnd) b = { ids: b.ids.slice().reverse(), geom: b.geom.slice().reverse() };
+        else if (b.ids[0] !== aEnd) {
+          if (a.ids[0] === b.ids[0] || a.ids[0] === b.ids[b.ids.length - 1]) {
+            // join at a's start instead: flip a and try again next round
+            chains[i] = { ids: a.ids.slice().reverse(), geom: a.geom.slice().reverse() };
+            merged = true;
+          }
+          continue;
+        }
+        chains[i] = { ids: a.ids.concat(b.ids.slice(1)), geom: a.geom.concat(b.geom.slice(1)) };
+        chains.splice(j, 1);
+        merged = true;
+      }
+    }
+  }
+  return chains.map((c) => c.geom);
+}
+
+export function processTraffic(raw, config, settings = {}) {
+  const proj = makeProjection(config.bbox);
+  const r = proj.rect;
+  const toXY = (geom) => geom.filter(Boolean).map((g) => proj.project(g.lat, g.lon));
+
+  const railWays = [];
+  const ferryWays = [];
+  for (const el of raw.elements || []) {
+    if (el.type !== 'way') continue;
+    const t = el.tags || {};
+    if (t.railway === 'rail') railWays.push(el);
+    else if (t.route === 'ferry') ferryWays.push(el);
+  }
+
+  // Track to draw.
+  const rail = [];
+  for (const w of railWays) {
+    for (const piece of clipPolyline(toXY(w.geometry || []), r)) {
+      if (piece.pts.length < 2) continue;
+      const item = { p: flat(piece.pts) };
+      if (w.tags.service) item.s = 1;
+      rail.push(item);
+    }
+  }
+
+  // One long route for the train.
+  const routes = [];
+  const graph = buildRailGraph(railWays, proj.project, r);
+  const longest = longestRoute(graph);
+  if (longest && longest.len > 1500) {
+    const route = { name: 'main', len: Math.round(longest.len), p: flat(longest.pts) };
+    // Ends that reach the map edge: the train runs on out of view there instead of stopping.
+    const last = longest.nodes.length - 1;
+    if (graph.exits.has(longest.nodes[0]) || nearEdge(longest.pts[0], r)) route.e0 = 1;
+    if (graph.exits.has(longest.nodes[last]) || nearEdge(longest.pts[last], r)) route.e1 = 1;
+    routes.push(route);
+  }
+
+  // The ferry: the longest joined route with one end inside the map, starting from that end.
+  let ferry = null;
+  for (const geom of joinWays(ferryWays)) {
+    let pts = toXY(geom);
+    const a = inside(pts[0], r);
+    const b = inside(pts[pts.length - 1], r);
+    if (!a && !b) continue;
+    if (!a) pts = pts.reverse();
+    const len = polylineLength(pts);
+    const piece = clipPolyline(pts, r)[0];
+    if (!piece || piece.pts.length < 2) continue;
+    if (!ferry || len > ferry.osmLen) ferry = { osmLen: len, pts: piece.pts };
+  }
+
+  return {
+    v: 1,
+    generated: new Date().toISOString(),
+    attribution: '© OpenStreetMap contributors (ODbL)',
+    rect: { minX: q(r.minX), minY: q(r.minY), maxX: q(r.maxX), maxY: q(r.maxY) },
+    settings,
+    rail,
+    routes,
+    ferry: ferry ? { p: flat(ferry.pts), osmLen: Math.round(ferry.osmLen) } : null,
+  };
+}

@@ -1,0 +1,182 @@
+// Timing for the simulated traffic. Everything here is a pure function of the clock:
+// "where is the train at 14:05:12?" always has one answer, so movement never stutters when
+// the phone drops a frame, and speeding up time (10x, 60x) is just a faster clock.
+// No three.js here, so it can be tested in Node.
+
+/**
+ * Speed up, cruise, slow down over distance D (metres) with top speed v (m/s) and acceleration a.
+ * Returns the duration T and at(t) = distance covered after t seconds.
+ */
+export function trapezoid(D, v, a) {
+  let ramp = v / a;
+  let rampDist = 0.5 * a * ramp * ramp;
+  if (2 * rampDist > D) {
+    // never reaches top speed: accelerate to the middle, then brake
+    ramp = Math.sqrt(D / a);
+    v = a * ramp;
+    rampDist = D / 2;
+  }
+  const cruise = (D - 2 * rampDist) / v;
+  const T = 2 * ramp + cruise;
+  const at = (t) => {
+    if (t <= 0) return 0;
+    if (t >= T) return D;
+    if (t < ramp) return 0.5 * a * t * t;
+    if (t < ramp + cruise) return rampDist + v * (t - ramp);
+    const u = T - t;
+    return D - 0.5 * a * u * u;
+  };
+  return { T, at };
+}
+
+/** Same shape, but for a fixed trip time T with ramps of `ramp` seconds (used for the ferry timetable). */
+export function timedTrip(D, T, ramp) {
+  ramp = Math.min(ramp, T / 2);
+  const v = D / (T - ramp);
+  return trapezoid(D, v, v / ramp);
+}
+
+/** Seconds since 1970 in local time, so "09:00" lines up with the phone's clock. */
+export function localSeconds(ms) {
+  return (ms - new Date(ms).getTimezoneOffset() * 60000) / 1000;
+}
+
+const hm = (t) => {
+  const [h, m] = String(t).split(':').map(Number);
+  return h * 3600 + (m || 0) * 60;
+};
+
+/**
+ * Freight train shuttling along a route: wait at one end, run to the other end, wait, run back.
+ * Returns b = distance of the train's back end from the start of the route, and the direction.
+ */
+export function trainPlan(routeLen, trainLen, cfg = {}) {
+  const D = routeLen - trainLen - 20;
+  if (D < 200) return null;
+  const leg = trapezoid(D, (cfg.maxSpeedKmh || 40) / 3.6, cfg.accel || 0.25);
+  const dwell = (cfg.dwellMinutes ?? 6) * 60;
+  const period = 2 * (dwell + leg.T);
+  return {
+    D, period, legTime: leg.T,
+    at(localSec) {
+      const t = ((localSec % period) + period) % period;
+      if (t < dwell) return { b: 0, dir: 1, moving: false };
+      if (t < dwell + leg.T) return { b: leg.at(t - dwell), dir: 1, moving: true };
+      if (t < 2 * dwell + leg.T) return { b: D, dir: -1, moving: false };
+      return { b: D - leg.at(t - 2 * dwell - leg.T), dir: -1, moving: true };
+    },
+  };
+}
+
+/**
+ * The ferry from its timetable. s = metres from the Saint John berth along the route,
+ * dir = 1 heading out, -1 heading in. Returns null while the ship is over in Digby.
+ */
+export function ferryPlan(cfg = {}) {
+  const L = (cfg.routeKm || 75) * 1000;
+  const T = (cfg.crossingMinutes || 135) * 60;
+  const trip = timedTrip(L, T, 6 * 60);
+  const legs = [];
+  for (const d of cfg.fromSaintJohn || []) legs.push({ start: hm(d), out: true });
+  for (const d of cfg.fromDigby || []) legs.push({ start: hm(d), out: false });
+  legs.sort((a, b) => a.start - b.start);
+  return {
+    L, T,
+    at(localSec) {
+      if (!legs.length) return { s: 0, dir: -1, moving: false };
+      const day = Math.floor(localSec / 86400);
+      const t = localSec - day * 86400;
+      // today's and yesterday's sailings, so a late-evening crossing carries past midnight
+      let last = null;
+      for (const shift of [-86400, 0]) {
+        for (const leg of legs) {
+          const start = leg.start + shift;
+          if (t >= start && t < start + T) {
+            const d = trip.at(t - start);
+            return leg.out ? { s: d, dir: 1, moving: true } : { s: L - d, dir: -1, moving: true };
+          }
+          if (start + T <= t && (!last || start > last.start)) last = { start, out: leg.out };
+        }
+      }
+      if (last && last.out) return null; // tied up in Digby
+      return { s: 0, dir: -1, moving: false }; // at the Saint John berth
+    },
+  };
+}
+
+/**
+ * Carry a polyline (flat decimetres) straight on past its first and/or last point by the given
+ * metres. Used where track or a ferry route leaves the map: the train keeps rolling past the edge
+ * (out of view) instead of stopping at it.
+ */
+export function extendFlat(flatDm, startM = 0, endM = 0) {
+  const n = flatDm.length / 2;
+  if (n < 2) return flatDm.slice();
+  const out = flatDm.slice();
+  const push = (i, j, m, atStart) => {
+    // direction from point j to point i, carried on beyond i
+    const dx = flatDm[2 * i] - flatDm[2 * j];
+    const dy = flatDm[2 * i + 1] - flatDm[2 * j + 1];
+    const l = Math.hypot(dx, dy) || 1;
+    const p = [Math.round(flatDm[2 * i] + (dx / l) * m * 10), Math.round(flatDm[2 * i + 1] + (dy / l) * m * 10)];
+    if (atStart) out.unshift(...p); else out.push(...p);
+  };
+  // use a point a little way back along the line, so one short wobble at the end doesn't set the direction
+  const back = (from, step) => {
+    let j = from + step;
+    while (j > 0 && j < n - 1 && Math.hypot(flatDm[2 * j] - flatDm[2 * from], flatDm[2 * j + 1] - flatDm[2 * from + 1]) < 300) j += step;
+    return j;
+  };
+  if (endM > 0) push(n - 1, back(n - 1, -1), endM, false);
+  if (startM > 0) push(0, back(0, 1), startM, true);
+  return out;
+}
+
+/** Distance-along-a-polyline lookups. Input: flat decimetres [x, y, …] with y = north. */
+export class Path {
+  constructor(flatDm) {
+    const n = flatDm.length / 2;
+    this.x = new Float64Array(n);
+    this.z = new Float64Array(n);
+    this.s = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      this.x[i] = flatDm[2 * i] / 10;
+      this.z[i] = -flatDm[2 * i + 1] / 10;
+      if (i) this.s[i] = this.s[i - 1] + Math.hypot(this.x[i] - this.x[i - 1], this.z[i] - this.z[i - 1]);
+    }
+    this.len = n ? this.s[n - 1] : 0;
+  }
+  /** Point at distance s (clamped to the ends), written into out = { x, z }. */
+  at(s, out = { x: 0, z: 0 }) {
+    const S = this.s;
+    const n = S.length;
+    if (s <= 0) { out.x = this.x[0]; out.z = this.z[0]; return out; }
+    if (s >= this.len) { out.x = this.x[n - 1]; out.z = this.z[n - 1]; return out; }
+    let lo = 0;
+    let hi = n - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (S[mid] <= s) lo = mid; else hi = mid;
+    }
+    const f = (s - S[lo]) / (S[hi] - S[lo] || 1);
+    out.x = this.x[lo] + (this.x[hi] - this.x[lo]) * f;
+    out.z = this.z[lo] + (this.z[hi] - this.z[lo]) * f;
+    return out;
+  }
+}
+
+/** The cars of a train from front to back, each with its length in metres. */
+export function makeConsist(cars = 30) {
+  const list = [{ type: 'loco', len: 22 }, { type: 'loco', len: 22 }];
+  const pattern = ['hopper', 'hopper', 'tank', 'hopper', 'box', 'hopper', 'tank', 'box', 'box', 'hopper'];
+  for (let i = 0; i < cars; i++) list.push({ type: pattern[i % pattern.length], len: pattern[i % pattern.length] === 'tank' ? 18 : 17 });
+  list.push({ type: 'loco', len: 22 });
+  const GAP = 1.2;
+  // offset of each car's back end from the back of the train
+  let off = 0;
+  for (let i = list.length - 1; i >= 0; i--) {
+    list[i].off = off;
+    off += list[i].len + GAP;
+  }
+  return { cars: list, len: off - GAP };
+}

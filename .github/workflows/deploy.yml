@@ -54,6 +54,14 @@ jobs:
           restore-keys: |
             osm-${{ hashFiles('map.config.json', 'scripts/osm-query.overpassql', 'scripts/geonb-buildings.mjs', 'scripts/parcels.mjs') }}-
 
+      # Railway track and ferry route for the traffic layer, cached separately the same way.
+      - uses: actions/cache@v4
+        with:
+          path: .traffic-cache
+          key: traffic-${{ hashFiles('map.config.json', 'scripts/traffic-query.overpassql') }}-${{ steps.stamp.outputs.month }}
+          restore-keys: |
+            traffic-${{ hashFiles('map.config.json', 'scripts/traffic-query.overpassql') }}-
+
       - name: Download and convert OpenStreetMap data
         run: node scripts/fetch-osm.mjs ${{ inputs.refresh && '--refresh' || '' }}
 

@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { processOverpass } from './osm-process.mjs';
 import { downloadParcels, parcelsToMap } from './parcels.mjs';
+import { processTraffic } from './traffic-process.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,7 +40,7 @@ async function cachedRaw(file = cacheFile) {
   }
 }
 
-async function download() {
+async function download(query) {
   for (const url of ENDPOINTS) {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
@@ -69,7 +70,7 @@ async function download() {
 
 let raw = await cachedRaw();
 if (!raw) {
-  raw = await download();
+  raw = await download(query);
   await mkdir(dirname(cacheFile), { recursive: true });
   await writeFile(cacheFile, JSON.stringify(raw));
 }
@@ -121,4 +122,26 @@ try {
   console.log(`Wrote parcels.json: ${(ptext.length / 1e6).toFixed(1)} MB, ${parcels.parcels.length} parcels, ${parcels.units.length} condo units`);
 } catch (err) {
   console.warn(`Property parcels unavailable, the property layer will be hidden: ${err.message}`);
+}
+
+// Railway track and the ferry route for the simulated traffic layer (separate small download,
+// cached in .traffic-cache). If it fails, the app simply hides the Traffic button.
+try {
+  const trafficCache = join(root, '.traffic-cache/overpass-traffic.json');
+  let traw = await cachedRaw(trafficCache);
+  if (!traw) {
+    const tq = (await readFile(join(root, 'scripts/traffic-query.overpassql'), 'utf8')).replaceAll('{{bbox}}', `${south},${west},${north},${east}`);
+    traw = await download(tq);
+    await mkdir(dirname(trafficCache), { recursive: true });
+    await writeFile(trafficCache, JSON.stringify(traw));
+  }
+  const settings = JSON.parse(await readFile(join(root, 'traffic.config.json'), 'utf8'));
+  const traffic = processTraffic(traw, config, settings);
+  const ttext = JSON.stringify(traffic);
+  await writeFile(join(root, 'public/data/traffic.json'), ttext);
+  const km = (traffic.routes[0]?.len || 0) / 1000;
+  console.log(`Wrote traffic.json: ${(ttext.length / 1e3).toFixed(0)} kB, ${traffic.rail.length} track pieces, ` +
+    `train route ${km.toFixed(1)} km (leaves the map at ${['start', 'end'].filter((_, i) => traffic.routes[0]?.[`e${i}`]).join(' and ') || 'neither end'}), ferry ${traffic.ferry ? `${(traffic.ferry.osmLen / 1000).toFixed(1)} km in OSM` : 'not found'}`);
+} catch (err) {
+  console.warn(`Traffic data unavailable, the Traffic layer will be hidden: ${err.message}`);
 }
