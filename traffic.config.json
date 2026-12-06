@@ -20,7 +20,7 @@
     "routeKm": 75
   },
   "harbour": {
-    "comment": "Simulated but realistic ship calls (about 1,000 arrivals a year at Port Saint John). Berth positions are approximate; the build moves each one onto the matching named OpenStreetMap feature when it finds one, then finds water-only lanes from the harbour mouth.",
+    "comment": "Simulated but realistic ship calls (about 1,000 arrivals a year at Port Saint John). Berth positions were read off the real map and are approximate; where osmName is set, the build moves the berth onto a matching named OpenStreetMap feature (not streets or shops). Lanes are found on the water automatically.",
     "entrance": [
       45.2265,
       -66.042
@@ -33,40 +33,38 @@
       {
         "id": "rodney",
         "name": "Rodney Container Terminal",
-        "lat": 45.257,
-        "lon": -66.076,
-        "osmName": "Rodney",
+        "lat": 45.2596,
+        "lon": -66.064,
         "ships": "container",
         "containerTrain": true
       },
       {
         "id": "potash",
         "name": "Barrack Point Potash Terminal",
-        "lat": 45.256,
-        "lon": -66.0575,
+        "lat": 45.263,
+        "lon": -66.056,
         "osmName": "Barrack Point|Potash",
         "ships": "bulk"
       },
       {
         "id": "refinery",
-        "name": "Irving Oil refinery dock",
-        "lat": 45.26,
-        "lon": -66.045,
-        "osmName": "Irving Oil",
+        "name": "Courtenay Bay tanker berth (approximate)",
+        "lat": 45.2741,
+        "lon": -66.0382,
         "ships": "tanker"
       },
       {
         "id": "longwharf",
         "name": "Long Wharf Terminal",
-        "lat": 45.2785,
-        "lon": -66.0665,
+        "lat": 45.273,
+        "lon": -66.0675,
         "osmName": "Long Wharf",
         "ships": "cargo"
       },
       {
         "id": "cruise",
         "name": "Marco Polo Cruise Terminal",
-        "lat": 45.269,
+        "lat": 45.2688,
         "lon": -66.0625,
         "osmName": "Marco Polo",
         "ships": "cruise"

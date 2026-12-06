@@ -307,7 +307,8 @@ export function processTraffic(raw, config, settings = {}, map = null) {
   let harbour = null;
   const hc = settings.harbour;
   if (hc && map) {
-    const named = (raw.elements || []).filter((el) => el.tags?.name);
+    // named places that could be a terminal (not a street, shop or gas station of the same name)
+    const named = (raw.elements || []).filter((el) => el.tags?.name && !el.tags.highway && !el.tags.shop && !el.tags.brand && el.tags.amenity !== 'fuel');
     const found = [];
     const berths = hc.berths.map((b) => {
       let ll = [b.lat, b.lon];
