@@ -1,0 +1,41 @@
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #a9c8e8; font-family: -apple-system, system-ui, 'Segoe UI', Roboto, sans-serif; color: #1c2430; }
+body { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; position: fixed; inset: 0; }
+canvas#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.hidden { display: none !important; }
+button { font: inherit; border: 0; border-radius: 14px; padding: 12px 18px; background: rgba(255,255,255,.92); color: #1c2430; box-shadow: 0 2px 8px rgba(0,0,0,.18); touch-action: none; cursor: pointer; }
+button.primary { background: #1f6feb; color: #fff; font-weight: 600; }
+button.round { width: 44px; height: 44px; padding: 0; border-radius: 50%; font-weight: 700; font-size: 18px; }
+
+#loading, #info { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(169,200,232,.85); z-index: 20; padding: 20px; }
+#info { background: rgba(20,30,40,.45); }
+.card { background: #fff; border-radius: 18px; padding: 20px 22px; max-width: 420px; width: 100%; box-shadow: 0 8px 30px rgba(0,0,0,.2); }
+.card h1, .card h2 { margin: 0 0 8px; font-size: 22px; }
+.card p { line-height: 1.4; }
+.card .small { font-size: 13px; color: #556; }
+.bar { height: 8px; background: #e3e8ef; border-radius: 4px; overflow: hidden; }
+#loading-bar { height: 100%; width: 0; background: #1f6feb; transition: width .2s; }
+
+.topbar { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
+.topbar > * { pointer-events: auto; }
+.title { background: rgba(255,255,255,.9); padding: 8px 14px; border-radius: 12px; font-weight: 700; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+.bottombar { position: fixed; bottom: calc(env(safe-area-inset-bottom) + 34px); left: 0; right: 0; display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; padding: 0 12px; }
+.bottombar .primary { font-size: 20px; padding: 14px 28px; }
+.hint { position: fixed; top: calc(env(safe-area-inset-top) + 12px); left: 50%; transform: translateX(-50%); background: #1f6feb; color: #fff; padding: 10px 16px; border-radius: 12px; font-weight: 600; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+.crosshair { position: fixed; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px 0 0 -13px; border: 3px solid #1f6feb; border-radius: 50%; pointer-events: none; }
+
+.hud { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: 12px; background: rgba(0,0,0,.55); color: #fff; padding: 8px 14px; border-radius: 12px; min-width: 120px; pointer-events: none; }
+.hud #speed { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hud #street { font-size: 14px; opacity: .9; max-width: 55vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drive-buttons { position: fixed; top: calc(env(safe-area-inset-top) + 10px); right: 12px; display: flex; gap: 10px; }
+.pad { position: fixed; bottom: calc(env(safe-area-inset-bottom) + 30px); display: flex; gap: 12px; }
+.pad.left { left: max(14px, env(safe-area-inset-left)); }
+.pad.right { right: max(14px, env(safe-area-inset-right)); align-items: flex-end; }
+.ctl { width: 78px; height: 78px; border-radius: 20px; font-size: 28px; padding: 0; background: rgba(255,255,255,.75); }
+.ctl.gas { height: 110px; width: 74px; font-size: 15px; font-weight: 800; background: rgba(46,160,67,.85); color: #fff; }
+.ctl.brake { height: 78px; width: 74px; font-size: 13px; font-weight: 800; background: rgba(207,34,46,.85); color: #fff; }
+.ctl.active { transform: scale(.94); filter: brightness(1.2); }
+
+#toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 110px); transform: translateX(-50%); background: rgba(0,0,0,.75); color: #fff; padding: 10px 16px; border-radius: 12px; max-width: 90vw; text-align: center; z-index: 10; }
+#attribution { position: fixed; right: 6px; bottom: calc(env(safe-area-inset-bottom) + 4px); font-size: 10px; background: rgba(255,255,255,.7); padding: 1px 5px; border-radius: 4px; }
+#attribution a, .card a { color: #1c2430; }

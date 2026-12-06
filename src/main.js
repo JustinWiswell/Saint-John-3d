@@ -1,0 +1,303 @@
+import * as THREE from 'three';
+import { MapControls } from 'three/addons/controls/MapControls.js';
+import { World } from './world.js';
+import { Car } from './car.js';
+
+const $ = (id) => document.getElementById(id);
+const SKY = 0xa9c8e8;
+
+// ---------- renderer, scene, camera ----------
+const canvas = $('view');
+const dpr = window.devicePixelRatio || 1;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 2, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(dpr, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(SKY);
+scene.fog = new THREE.Fog(SKY, 3000, 9000);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 15000);
+
+scene.add(new THREE.HemisphereLight(0xdfeaff, 0x8a8f7a, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(-0.6, 1, 0.35);
+scene.add(sun);
+
+const controls = new MapControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.12;
+controls.maxPolarAngle = Math.PI * 0.45;
+controls.minDistance = 40;
+controls.maxDistance = 9000;
+controls.zoomToCursor = true;
+
+const world = new World(scene);
+const car = new Car(world);
+scene.add(car.object);
+
+let mode = 'loading'; // loading | map | place | drive
+let view = 'driver'; // driver | chase
+
+// ---------- sizing ----------
+function resize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  setFov();
+  camera.updateProjectionMatrix();
+}
+function setFov() {
+  if (mode === 'drive') {
+    // keep a wide enough sideways view on a phone held upright
+    const hfov = (view === 'driver' ? 85 : 80) * (Math.PI / 180);
+    const vfov = 2 * Math.atan(Math.tan(hfov / 2) / camera.aspect) * (180 / Math.PI);
+    camera.fov = Math.max(50, Math.min(80, vfov));
+  } else {
+    camera.fov = camera.aspect < 1 ? 60 : 50;
+  }
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ---------- UI helpers ----------
+function show(id, on) { $(id).classList.toggle('hidden', !on); }
+let toastTimer = 0;
+function toast(msg, ms = 2500) {
+  const t = $('toast');
+  t.textContent = msg;
+  show('toast', true);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => show('toast', false), ms);
+}
+function setMode(m) {
+  mode = m;
+  show('map-ui', m === 'map');
+  show('place-ui', m === 'place');
+  show('drive-ui', m === 'drive');
+  controls.enabled = m !== 'drive';
+  if (m === 'drive') {
+    scene.fog.near = 250;
+    scene.fog.far = 1400;
+    camera.near = 0.1;
+    camera.far = 2000;
+  } else {
+    camera.near = 0.5;
+    camera.far = 15000;
+  }
+  setFov();
+  camera.updateProjectionMatrix();
+}
+
+// ---------- loading ----------
+async function load() {
+  const url = `${import.meta.env.BASE_URL}data/map.json`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`Map data not found (${res.status})`);
+  const total = Number(res.headers.get('content-length')) || 0;
+  const reader = res.body.getReader();
+  const chunks = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    got += value.length;
+    $('loading-label').textContent = `Downloading map… ${(got / 1e6).toFixed(1)} MB`;
+    if (total) $('loading-bar').style.width = `${Math.min(30, (got / total) * 30)}%`;
+  }
+  const text = new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
+  $('loading-label').textContent = 'Reading map…';
+  await new Promise((r) => setTimeout(r, 0));
+  const data = JSON.parse(text);
+  await world.build(data, (f, label) => {
+    $('loading-bar').style.width = `${30 + f * 70}%`;
+    $('loading-label').textContent = label;
+  });
+  if (data.generated) $('data-date').textContent = `Data from ${data.generated.slice(0, 10)}.`;
+  if (data.name) document.title = `${data.name} 3D`;
+
+  const [sx, sy] = data.start || [0, 0];
+  const start = new THREE.Vector3(sx / 10, 0, -sy / 10);
+  controls.target.copy(start);
+  camera.position.set(start.x + 350, 520, start.z + 650);
+  controls.update();
+  show('loading', false);
+  setMode('map');
+}
+
+load().catch((err) => {
+  console.error(err);
+  $('loading-label').textContent = `Could not load the map: ${err.message}`;
+});
+
+// ---------- map mode buttons ----------
+$('btn-drive').addEventListener('click', () => setMode('place'));
+$('btn-place-cancel').addEventListener('click', () => setMode('map'));
+$('btn-place-centre').addEventListener('click', () => {
+  // ray from the middle of the screen to the ground
+  const p = groundPoint(0, 0);
+  if (p) tryPlace(p.x, p.z);
+});
+$('btn-info').addEventListener('click', () => show('info', true));
+$('btn-info-close').addEventListener('click', () => show('info', false));
+
+const raycaster = new THREE.Raycaster();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+function groundPoint(ndcX, ndcY) {
+  raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+  const p = new THREE.Vector3();
+  return raycaster.ray.intersectPlane(groundPlane, p) ? p : null;
+}
+
+function tryPlace(x, z) {
+  // search radius grows with zoom so it stays easy to hit a street with a finger
+  const radius = Math.max(25, camera.position.distanceTo(controls.target) * 0.06);
+  // prefer proper streets over parking-lot and driveway service roads
+  const hit = world.nearestRoad(x, z, radius, radius * 0.5);
+  if (!hit) {
+    toast('No street there. Tap closer to a road.');
+    return;
+  }
+  let dx = hit.dirX;
+  let dz = hit.dirZ;
+  const oneway = (hit.road.f || 0) & 1;
+  if (!oneway) {
+    // face away from the camera, which is usually what you expect
+    const cx = hit.x - camera.position.x;
+    const cz = hit.z - camera.position.z;
+    if (dx * cx + dz * cz < 0) { dx = -dx; dz = -dz; }
+  }
+  // drive on the right: shift a little to the right-hand lane on two-way roads
+  const off = oneway ? 0 : Math.min(2, hit.road.w / 4);
+  car.place(hit.x - dz * off, hit.z + dx * off, dx, dz);
+  view = 'driver';
+  setMode('drive');
+  const name = world.roadName(hit.road);
+  toast(name ? `On ${name}` : 'Ready to drive');
+}
+
+let down = null;
+canvas.addEventListener('pointerdown', (e) => {
+  down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
+});
+canvas.addEventListener('pointerup', (e) => {
+  if (mode !== 'place' || !down || down.id !== e.pointerId) return;
+  const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+  if (moved < 10 && performance.now() - down.t < 600) {
+    const r = canvas.getBoundingClientRect();
+    const p = groundPoint(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    if (p) tryPlace(p.x, p.z);
+  }
+  down = null;
+});
+
+// ---------- drive controls (touch + keyboard) ----------
+const held = new Set();
+document.querySelectorAll('.ctl').forEach((btn) => {
+  const name = btn.dataset.ctl;
+  const on = (e) => {
+    e.preventDefault();
+    btn.setPointerCapture?.(e.pointerId);
+    held.add(name);
+    btn.classList.add('active');
+  };
+  const off = () => {
+    held.delete(name);
+    btn.classList.remove('active');
+  };
+  btn.addEventListener('pointerdown', on);
+  btn.addEventListener('pointerup', off);
+  btn.addEventListener('pointercancel', off);
+  btn.addEventListener('lostpointercapture', off);
+  btn.addEventListener('contextmenu', (e) => e.preventDefault());
+});
+const keys = new Set();
+const KEYMAP = { ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
+window.addEventListener('keydown', (e) => { if (KEYMAP[e.code]) { keys.add(KEYMAP[e.code]); e.preventDefault(); } });
+window.addEventListener('keyup', (e) => keys.delete(KEYMAP[e.code]));
+window.addEventListener('blur', () => { keys.clear(); held.clear(); });
+const isDown = (n) => held.has(n) || keys.has(n);
+
+$('btn-camera').addEventListener('click', () => {
+  view = view === 'driver' ? 'chase' : 'driver';
+  setFov();
+  camera.updateProjectionMatrix();
+});
+$('btn-exit').addEventListener('click', () => {
+  controls.target.set(car.x, 0, car.z);
+  camera.position.set(car.x - car.fx * 220, 260, car.z - car.fz * 220);
+  camera.up.set(0, 1, 0);
+  controls.update();
+  setMode('map');
+});
+
+// ---------- camera following the car ----------
+const chasePos = new THREE.Vector3();
+function setCarParts(outside) {
+  const u = car.object.userData;
+  u.cabin.visible = outside;
+  u.roof.visible = outside;
+  u.body.visible = outside;
+  u.hood.visible = !outside;
+}
+const tmp = new THREE.Vector3();
+function updateDriveCamera(dt) {
+  const shake = car.bump * 0.15;
+  if (view === 'driver') {
+    camera.near = 0.1;
+    // driver's seat (left side), just behind the windscreen
+    const seatX = -0.38;
+    const seatZ = -0.1;
+    const cos = Math.cos(car.heading);
+    const sin = Math.sin(car.heading);
+    camera.position.set(
+      car.x + seatX * cos + seatZ * sin,
+      1.3 + (Math.random() - 0.5) * shake,
+      car.z - seatX * sin + seatZ * cos,
+    );
+    camera.rotation.set(-0.035, car.heading - car.steer * 0.04, 0, 'YXZ');
+    setCarParts(false);
+  } else {
+    setCarParts(true);
+    tmp.set(car.x - car.fx * 9, 3.8, car.z - car.fz * 9);
+    if (chasePos.lengthSq() === 0) chasePos.copy(tmp);
+    chasePos.lerp(tmp, 1 - Math.exp(-dt * 5));
+    // keep the camera out of buildings by pulling it in when blocked
+    camera.position.copy(chasePos);
+    camera.lookAt(car.x + car.fx * 6, 1.2, car.z + car.fz * 6);
+  }
+  camera.updateProjectionMatrix();
+}
+
+// ---------- main loop ----------
+const clock = new THREE.Timer();
+let frame = 0;
+let lastStreet = '';
+renderer.setAnimationLoop(() => {
+  clock.update();
+  const dt = Math.min(0.05, clock.getDelta());
+  frame++;
+  if (mode === 'drive') {
+    car.update(dt, {
+      gas: isDown('gas') ? 1 : 0,
+      brake: isDown('brake') ? 1 : 0,
+      steer: (isDown('left') ? 1 : 0) - (isDown('right') ? 1 : 0),
+    });
+    updateDriveCamera(dt);
+    if (frame % 6 === 0) {
+      $('speed').textContent = Math.round(Math.abs(car.speed) * 3.6);
+      const street = car.onRoad ? world.roadName(car.onRoad.road) || 'Unnamed road' : 'Off road';
+      if (street !== lastStreet) { $('street').textContent = street; lastStreet = street; }
+    }
+    if (frame % 15 === 0) world.updateVisibility(car.x, car.z, 1500);
+  } else if (mode !== 'loading') {
+    controls.update();
+    const dist = camera.position.distanceTo(controls.target);
+    scene.fog.near = dist * 2 + 1500;
+    scene.fog.far = dist * 4 + 4000;
+    chasePos.set(0, 0, 0);
+    if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
+  }
+  renderer.render(scene, camera);
+});
+// Handy for debugging from the browser console.
+window.__app = { world, car, camera, scene, renderer };

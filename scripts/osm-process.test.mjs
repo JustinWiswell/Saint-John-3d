@@ -1,0 +1,70 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { coastlineToSea, clipPolygon, signedArea, assembleRings, buildingHeight, processOverpass } from './osm-process.mjs';
+import { sampleOverpass } from './make-sample-data.mjs';
+
+const R = { minX: 0, minY: 0, maxX: 100, maxY: 100 };
+const area = (ring) => Math.abs(signedArea(ring));
+
+test('coastline heading east puts the sea in the south (water on the right)', () => {
+  const { sea } = coastlineToSea([[[-50, 50], [150, 50]]], R);
+  assert.equal(sea.length, 1);
+  assert.ok(Math.abs(area(sea[0]) - 5000) < 1, `area ${area(sea[0])}`);
+  assert.ok(sea[0].every((p) => p[1] <= 50 + 1e-6));
+});
+
+test('coastline heading west puts the sea in the north', () => {
+  const { sea } = coastlineToSea([[[150, 50], [-50, 50]]], R);
+  assert.ok(sea[0].every((p) => p[1] >= 50 - 1e-6));
+  assert.ok(Math.abs(area(sea[0]) - 5000) < 1);
+});
+
+test('corner bay: sea in bottom-left corner', () => {
+  const { sea } = coastlineToSea([[[-10, 60], [60, -10]]], R);
+  assert.equal(sea.length, 1);
+  assert.ok(area(sea[0]) < 2000 && area(sea[0]) > 1000, `area ${area(sea[0])}`);
+});
+
+test('two crossings form two seas or one joined sea correctly', () => {
+  // A channel: west-flowing line has water to the north, east-flowing to the south
+  const chains = [[[150, 30], [-50, 30]], [[-50, 70], [150, 70]]];
+  const { sea } = coastlineToSea(chains, R);
+  const total = sea.reduce((s, r) => s + area(r), 0);
+  assert.ok(Math.abs(total - 4000) < 1, `total ${total}`);
+  // land on both sides: below 30 and above 70
+  const { sea: sea2 } = coastlineToSea([[[-50, 30], [150, 30]], [[150, 70], [-50, 70]]], R);
+  const total2 = sea2.reduce((s, r) => s + area(r), 0);
+  assert.ok(Math.abs(total2 - 6000) < 1, `total2 ${total2}`);
+});
+
+test('closed island inside becomes land', () => {
+  const { islands, sea } = coastlineToSea([[[10, 10], [20, 10], [20, 20], [10, 10]]], R);
+  assert.equal(islands.length, 1);
+  assert.equal(sea.length, 0);
+});
+
+test('clipPolygon clips to rectangle', () => {
+  const c = clipPolygon([[-50, -50], [50, -50], [50, 50], [-50, 50]], R);
+  assert.ok(Math.abs(area(c) - 2500) < 1e-6);
+});
+
+test('assembleRings joins split ways', () => {
+  const rings = assembleRings([[[0, 0], [0, 1], [1, 1]], [[0, 0], [1, 0], [1, 1]]]);
+  assert.equal(rings.length, 1);
+  assert.equal(rings[0].length, 5);
+});
+
+test('building heights', () => {
+  assert.equal(buildingHeight({ height: '30 m' }), 30);
+  assert.ok(Math.abs(buildingHeight({ 'building:levels': '3' }) - 10.6) < 1e-9);
+  assert.equal(buildingHeight({ building: 'garage' }), 3.5);
+});
+
+test('sample data processes end to end', () => {
+  const bbox = { south: 45.225, west: -66.135, north: 45.315, east: -65.985 };
+  const map = processOverpass(sampleOverpass(bbox), { bbox, name: 'test' });
+  assert.ok(map.roads.length > 20);
+  assert.ok(map.buildings.length > 400);
+  assert.ok(map.water.length >= 2, 'lake + sea');
+  assert.equal(map.land.length, 1);
+});

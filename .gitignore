@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.osm-cache/
+public/data/
+.env
+.env.*
+!.env.example
+.DS_Store
