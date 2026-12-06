@@ -10,12 +10,17 @@ jobs:
     steps:
       - run: |
           B=https://vessels.sjport.com/webx
+          R=$B/client/build/webx/release
           UA='Mozilla/5.0 (compatible; saint-john-3d build)'
-          curl -sSL -A "$UA" -c jar -b jar "$B/" -o index.html -w 'index: %{http_code} %{url_effective}\n' || true
-          echo "--- index.html ($(wc -c < index.html) bytes)"; head -c 8000 index.html; echo
-          echo "--- references"; grep -oE '(src|href|action)="[^"]+"' index.html | sort -u
-          for s in $(grep -oE 'src="[^"]+"' index.html | sed 's/src="//;s/"$//' | grep -E '\.js'); do
-            case "$s" in http*) u="$s";; /*) u="https://vessels.sjport.com$s";; *) u="$B/$s";; esac
-            echo "=== $u"; curl -sSL -A "$UA" -b jar "$u" -o js.txt; wc -c < js.txt
-            grep -oE "[\"'][^\"' ]{0,80}(api|service|rest|odata|json|ajax|vessel|Vessel|visit|Visit|expected|Expected|inport|InPort)[^\"' ]{0,80}[\"']" js.txt | sort -u | head -200
+          curl -sSL -A "$UA" -c jar -b jar "$B/" -o index.html
+          echo "--- index.html after byte 9000"; tail -c +9000 index.html
+          curl -sSL -A "$UA" -b jar "$R/bootstrap.js?v=b14442" -o boot.js
+          echo "--- bootstrap paths"; grep -oE "[\"'][a-zA-Z0-9_./@-]*(services|rptgrid|grid|scope|json|data|api)[a-zA-Z0-9_./-]*[\"'] *: *[\"'][^\"']+[\"']" boot.js | head -60
+          echo "--- bootstrap baseUrl/paths"; grep -oE "(baseUrl|paths|bundles)[^;]{0,600}" boot.js | head -20
+          for m in webx.services webx.scope ksg.rptgrid-api webx.json; do
+            for u in "$R/$m.js" "$R/js/$m.js"; do
+              code=$(curl -sSL -A "$UA" -b jar "$u" -o m.js -w '%{http_code}')
+              echo "=== $u $code $(wc -c < m.js)"
+              [ "$code" = 200 ] && grep -oE "[^;]{0,120}(url|URL|Url)[^;]{0,160}" m.js | grep -iE "webx|service|grid|report|rpt|\.ashx|\.svc|api/" | head -60
+            done
           done
