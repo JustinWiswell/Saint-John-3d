@@ -101,16 +101,74 @@ export class ParcelLayer {
     const fill = new THREE.BufferGeometry();
     fill.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     this.highlight.add(new THREE.Mesh(fill, new THREE.MeshBasicMaterial({
-      color: 0xffc400, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false,
+      color: 0xffc400, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
     })));
-    const outline = new THREE.BufferGeometry().setFromPoints(shape.map((v) => new THREE.Vector3(v.x, 0.1, v.y)));
-    this.highlight.add(new THREE.LineLoop(outline, new THREE.LineBasicMaterial({ color: 0xffa000 })));
+    this.ring = shape;
+    this.glowWidth = 0; // rebuilt for the current zoom in update()
+    this.glow = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
+      vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    }));
+    this.highlight.add(this.glow);
     this.highlight.visible = true;
+  }
+
+  /** Keep the glow a similar size on screen at any zoom, and make it pulse gently. */
+  update(time, cameraDistance) {
+    if (!this.highlight?.visible || !this.glow) return;
+    const w = Math.min(30, Math.max(1.2, cameraDistance * 0.012));
+    if (Math.abs(w - this.glowWidth) > this.glowWidth * 0.15) {
+      this.glow.geometry.dispose();
+      this.glow.geometry = glowBand(this.ring, w);
+      this.glowWidth = w;
+    }
+    this.glow.material.opacity = 0.8 + 0.2 * Math.sin(time * 3);
   }
 
   clearHighlight() {
     if (this.highlight) this.highlight.visible = false;
   }
+}
+
+/**
+ * A band along a closed ring: bright in the middle (on the property line),
+ * fading to nothing on both sides, so it reads as a soft glow.
+ */
+function glowBand(ring, w) {
+  const n = ring.length;
+  const pos = [];
+  const col = [];
+  const idx = [];
+  const glow = new THREE.Color(0xffb300);
+  const core = new THREE.Color(0xfff2b0);
+  for (let i = 0; i < n; i++) {
+    const p = ring[i];
+    const a = ring[(i + n - 1) % n];
+    const b = ring[(i + 1) % n];
+    let n1x = -(p.y - a.y); let n1y = p.x - a.x;
+    let n2x = -(b.y - p.y); let n2y = b.x - p.x;
+    const l1 = Math.hypot(n1x, n1y) || 1; const l2 = Math.hypot(n2x, n2y) || 1;
+    n1x /= l1; n1y /= l1; n2x /= l2; n2y /= l2;
+    let mx = n1x + n2x; let my = n1y + n2y;
+    const ml = Math.hypot(mx, my);
+    if (ml < 1e-6) { mx = n1x; my = n1y; } else { mx /= ml; my /= ml; }
+    const k = Math.min(3, 1 / Math.max(0.33, mx * n1x + my * n1y));
+    // five rows across the band: edge, soft, core, soft, edge
+    const rows = [[-1, glow, 0], [-0.18, glow, 0.55], [0, core, 1], [0.18, glow, 0.55], [1, glow, 0]];
+    for (const [t, c, alpha] of rows) {
+      pos.push(p.x + mx * w * t * k, 0.12, p.y + my * w * t * k);
+      col.push(c.r, c.g, c.b, alpha);
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    const a = i * 5;
+    const b = ((i + 1) % n) * 5;
+    for (let r = 0; r < 4; r++) idx.push(a + r, b + r, b + r + 1, a + r, b + r + 1, a + r + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+  g.setIndex(idx);
+  return g;
 }
 
 function pointIn(x, y, pts) {

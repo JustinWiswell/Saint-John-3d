@@ -380,6 +380,7 @@ renderer.setAnimationLoop(() => {
     scene.fog.near = dist * 2 + 1500;
     scene.fog.far = dist * 4 + 4000;
     chasePos.set(0, 0, 0);
+    parcels.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
   }
   renderer.render(scene, camera);
