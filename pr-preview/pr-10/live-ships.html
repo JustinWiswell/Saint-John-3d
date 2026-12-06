@@ -48,6 +48,12 @@
 </div>
 
 <div class="card">
+  <b>Check a ship you see on another site</b>
+  <form id="q-form" class="row" style="margin-top:6px"><input id="q" placeholder="Ship name, e.g. PALEISGRACHT" style="flex:1;font:inherit;padding:6px 8px;border-radius:8px;border:1px solid #8886" /><button style="font:inherit;padding:6px 12px;border-radius:8px">Search</button></form>
+  <div id="q-result" class="muted" style="margin-top:6px">Searches everything Open Waters knows, anywhere in the world, and says when and where it last heard the ship.</div>
+</div>
+
+<div class="card">
   <b>Ships heard</b>
   <table><thead><tr><th>Ship</th><th>Speed</th><th>Last heard</th><th>Where</th></tr></thead><tbody id="list"></tbody></table>
 </div>
@@ -171,6 +177,25 @@ function render() {
     `<tr><td>${esc(s.name || 'MMSI ' + s.mmsi)}</td><td>${s.sog != null ? Number(s.sog).toFixed(1) + ' kn' : '?'}</td><td>${ago(s.seen)}</td><td>${inBox(HARBOUR, s.lat, s.lon) ? 'harbour' : Math.round(d(s) * 111) + ' km'}</td></tr>`
   ).join('') || '<tr><td colspan="4" class="muted">No ships heard yet.</td></tr>';
 }
+// Name search across all of Open Waters (tells us if a missing ship is heard anywhere).
+$('q-form').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('q').value.trim(); if (!q) return;
+  const out = $('q-result'); out.textContent = 'Searching…';
+  try {
+    const r = await fetch('https://ais.openwaters.io/v1/vessels?q=' + encodeURIComponent(q));
+    if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + (await r.text()).slice(0, 120));
+    const fs = (await r.json()).features || [];
+    log('search ' + q + ': ' + JSON.stringify(fs.slice(0, 3)).slice(0, 600));
+    if (!fs.length) { out.innerHTML = `<b class="bad">Not found.</b> Open Waters has no recent report from “${esc(q)}”, so no receiver in its network hears it.`; return; }
+    out.innerHTML = fs.slice(0, 5).map(f => {
+      const p = f.properties || {}; const [lon, lat] = (f.geometry && f.geometry.coordinates) || [];
+      const where = Number.isFinite(lat) ? (inBox(HARBOUR, lat, lon) ? 'in the harbour' : inBox(BAY, lat, lon) ? 'in the Bay of Fundy' : `at ${lat.toFixed(3)}, ${lon.toFixed(3)}`) : 'no position';
+      return `<b>${esc(p.name || p.mmsi)}</b>: last heard ${ago(p.seen && Date.parse(p.seen))} ago, ${where}, via ${esc(p.source || '?')}`;
+    }).join('<br>');
+  } catch (err) { out.innerHTML = `<span class="bad">Search failed: ${esc(err.message)}</span>`; }
+};
+
 setInterval(render, 1000);
 render();
 </script>
