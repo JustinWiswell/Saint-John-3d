@@ -1,0 +1,25 @@
+name: VesselAPI coverage check
+
+# One-off check of what VesselAPI's free tier hears in Saint John harbour (1-2 of 150 monthly calls).
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/vesselapi-probe.mjs
+      - .github/workflows/vesselapi-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node scripts/vesselapi-probe.mjs
+        env:
+          VESSELAPI_KEY: ${{ secrets.VESSELAPI_KEY }}
