@@ -241,8 +241,8 @@ export const wallClock = (s) => Date.parse(`${s}:00Z`) / 1000;
 export function realSchedule(calls, transit) {
   const list = [];
   for (const c of calls) {
-    const arrive = wallClock(c.a);
-    const depart = wallClock(c.d);
+    const arrive = c.arriveSec ?? wallClock(c.a); // live AIS calls come with times already worked out
+    const depart = c.departSec ?? wallClock(c.d);
     if (!(depart > arrive)) continue;
     const call = { ...c, real: true, start: arrive - transit, arrive, depart, end: depart + transit };
     if (list.length && call.start < list[list.length - 1].end) continue;
@@ -285,6 +285,32 @@ export function avoiding(sched, real, margin = 3600) {
       return null;
     },
   };
+}
+
+/** Several real schedules seen as one, for `avoiding` (cruise calls plus live AIS calls). */
+export function together(...scheds) {
+  const list = scheds.filter((s) => s && s.calls.length);
+  if (list.length < 2) return list[0] || null;
+  return { calls: list.flatMap((s) => s.calls), busy: (a, b) => list.some((s) => s.busy(a, b)) };
+}
+
+/**
+ * Live AIS ship calls (from data/ships.json made by scripts/live-ships.mjs) for the berth
+ * with this id, as call objects for realSchedule. Returns [] when the live data is missing or
+ * stale, so the berth keeps its simulated ships (the failover).
+ */
+export function liveCallsFor(live, berthId, nowMs, maxAgeHours = 6) {
+  if (!live || !Array.isArray(live.calls) || !live.updated) return [];
+  if (!(nowMs - Date.parse(live.updated) < maxAgeHours * 3600e3)) return [];
+  return live.calls
+    .filter((c) => c.berth === berthId && Date.parse(c.depart) > Date.parse(c.arrive))
+    .map((c) => ({
+      ...c,
+      ship: c.name,
+      live: true,
+      arriveSec: localSeconds(Date.parse(c.arrive)),
+      departSec: localSeconds(Date.parse(c.depart)),
+    }));
 }
 
 /** Whichever of several schedules had the most recent call begin by t (for the tugs). */

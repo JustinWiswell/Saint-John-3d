@@ -1,0 +1,60 @@
+name: Live ships
+
+# Every 15 minutes: ask the free Open Waters AIS feed (no key, no account) which ships it hears
+# around the Bay of Fundy, remember them, work out which are in Port Saint John
+# (scripts/live-ships.mjs), and publish ships.json on the live-data branch. The app reads it from
+# raw.githubusercontent.com; if it is missing or more than 6 hours old, the app shows simulated
+# ships instead.
+# Note: GitHub only runs schedules from the repository's default branch.
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/live-ships.mjs
+      - .github/workflows/live-ships.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: live-ships
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Previous state
+        run: |
+          if git fetch --depth 1 origin live-data 2>/dev/null; then
+            git show FETCH_HEAD:ships.json > prev.json || echo '{}' > prev.json
+          else
+            echo '{}' > prev.json
+          fi
+
+      - name: Work out ships in port
+        run: node scripts/live-ships.mjs prev.json out/ships.json
+
+      - name: Publish to the live-data branch
+        run: |
+          cd out
+          printf 'Live ship data for the Saint John map, rewritten every 15 minutes by .github/workflows/live-ships.yml.\nSource: Open Waters AIS (https://openwaters.io/ais) and its contributing sources. Personal, non-commercial use.\n' > README.md
+          git init -q -b live-data
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add ships.json README.md
+          git commit -qm "Live ships $(date -u +%FT%RZ)"
+          # one commit only, so the branch never grows
+          git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" live-data
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
