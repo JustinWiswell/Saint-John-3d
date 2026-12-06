@@ -246,12 +246,32 @@ export function harbourLanes(map, cfg) {
   const entrance = nearestWater(G, cfg.entrance[0], cfg.entrance[1], 4, 1500);
   const tugBase = cfg.tugBase ? nearestWater(G, cfg.tugBase[0], cfg.tugBase[1], 2, 800) : null;
   const berths = [];
+  let fine = null;
   for (const b of cfg.berths) {
     // ships lie about 40-60 m off the quay line, in water at least 2 cells from land
     const at = nearestWater(G, b.x, b.y, 2, 800);
     const ln = lane(entrance, at, b.id);
     if (!ln || ln.length < 2) continue;
-    const out = { ...b, lane: flat(ln), laneLen: Math.round(len(ln)), bh: +shoreHeading(G, at).toFixed(3) };
+    const bh = shoreHeading(G, at);
+    if (b.pullToQuay) {
+      // the lane ends a cell or two out in open water; bring the ship in alongside the quay
+      // (land is a quarter turn anticlockwise from the quay heading), leaving b.pullToQuay metres
+      // measure the way to the quay on a fine 4 m grid (the lane grid's 25 m cells are too coarse)
+      fine = fine || waterGrid(map, 4);
+      const end = ln[ln.length - 1];
+      const ux = Math.cos(bh + Math.PI / 2);
+      const uy = Math.sin(bh + Math.PI / 2);
+      let qd = 0;
+      for (; qd < 300; qd += 1) {
+        const c = Math.floor((end[0] + ux * qd - fine.r.minX) / fine.cell);
+        const r = Math.floor((end[1] + uy * qd - fine.r.minY) / fine.cell);
+        if (c < 0 || r < 0 || c >= fine.w || r >= fine.h || !fine.g[r * fine.w + c]) break;
+      }
+      const pull = qd < 300 ? Math.max(0, qd - b.pullToQuay) : 0;
+      if (pull > 1) ln.push([end[0] + Math.cos(bh + Math.PI / 2) * pull, end[1] + Math.sin(bh + Math.PI / 2) * pull]);
+    }
+    const out = { ...b, lane: flat(ln), laneLen: Math.round(len(ln)), bh: +bh.toFixed(3) };
+    delete out.pullToQuay;
     delete out.x;
     delete out.y;
     if (tugBase != null) {

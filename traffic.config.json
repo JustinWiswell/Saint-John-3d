@@ -34,10 +34,12 @@
       {
         "id": "rodney",
         "name": "Rodney Container Terminal",
-        "lat": 45.2596,
-        "lon": -66.064,
+        "lat": 45.2645,
+        "lon": -66.0645,
         "ships": "container",
-        "containerTrain": true
+        "containerTrain": true,
+        "note": "Moved Dec 6 to where the ship-to-shore cranes stand in the 2020 GeoNB aerial photo (cranes at about 45.2640, -66.0652; ships lie on the river side).",
+        "alongside": true
       },
       {
         "id": "potash",

@@ -335,7 +335,9 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
         }
       }
       const [x, y] = proj.project(ll[0], ll[1]);
-      return { id: b.id, name: b.name, ships: b.ships, x, y };
+      // container ships come right in alongside so the cranes can reach them: half the beam plus a little
+      const pullToQuay = b.alongside ? (hc.ships?.[b.ships]?.beam || 30) / 2 + 6 : undefined;
+      return { id: b.id, name: b.name, ships: b.ships, x, y, pullToQuay };
     });
     const { berths: laid, problems } = harbourLanes(map, {
       entrance: proj.project(...hc.entrance),
