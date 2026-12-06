@@ -336,7 +336,11 @@ export class TrafficLayer {
     const sched = harbour?.schedules?.get(t?.berth);
     const berth = h?.berths?.find((b) => b.id === t?.berth);
     if (!t || !sched || !berth) return;
-    this.terminal = new Terminal(this, { berth, t, schedule: sched, shipType: cfg.ships?.[berth.ships] || {}, cfg: cfg.terminal || {} });
+    // the second container berth (real ships only), worked by the same cranes when a ship is there
+    const id2 = cfg.terminal?.secondBerth;
+    const berth2 = h.berths.find((b) => b.id === id2);
+    const schedule2 = harbour.schedules.get(id2);
+    this.terminal = new Terminal(this, { berth, berth2, t, schedule: sched, schedule2, shipType: cfg.ships?.[berth.ships] || {}, cfg: cfg.terminal || {} });
     this.terminal.name = t.name || 'Container terminal';
     this.vehicles.push(this.terminal);
   }
@@ -388,7 +392,7 @@ export class TrafficLayer {
         const sched = avoiding(berthSchedule(index, type, trip.T), together(realSched, liveSched));
         schedules.set(b.id, liveSched ? latestOf([sched, liveSched]) : sched);
         ships.push({ sched, type, kind: b.ships });
-      }
+      } else if (b.liveOnly && liveSched) schedules.set(b.id, liveSched);
       for (const sh of ships) this.addBerthShip(b, path, trip, sh);
       if (b.tug && ships.length) this.addTugs(b, latestOf(ships.map((sh) => sh.sched)), ships[0].type);
     });

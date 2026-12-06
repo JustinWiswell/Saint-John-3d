@@ -5,7 +5,7 @@
 // just mesh.count = n: no per-frame work at all.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { terminalPlan, liftCycle, rand, Path } from './traffic-sim.js';
+import { terminalPlan, liftCycle, craneLayout, rand, Path } from './traffic-sim.js';
 import { box, paint, glowMaterial, flatQuad, pulse } from './traffic-geom.js';
 
 const COLOURS = [0xb3261e, 0x1f6feb, 0x2e8b57, 0xe0b43a, 0x7a4a32, 0x6b6f76, 0xd9822b, 0x14417a, 0xe8e8e8, 0x3c8dbc];
@@ -25,11 +25,11 @@ function beam(a, b, t, color) {
  * the water), +z out over the water. The waterside rail is 2 m in from the quay edge (z = -2),
  * the landside rail `gauge` metres behind it. The boom reaches `out` metres past the edge.
  */
-function craneGeometry(gauge, out) {
+function craneGeometry(gauge, out, top = 40) {
   const p = [];
   const zw = -2;
   const zl = -2 - gauge;
-  const top = 40; // underside of the boom
+  // top = underside of the boom
   const legX = 9;
   // four legs on bogies running along the two rails
   for (const x of [-legX, legX]) {
@@ -54,7 +54,7 @@ function craneGeometry(gauge, out) {
   for (const x of [-2.2, 2.2]) p.push(box(1.4, 3, out - back, x, top, CRANE_BLUE, (out + back) / 2));
   for (let z = back + 6; z < out; z += 12) p.push(box(5.8, 0.6, 0.8, 0, top + 2.4, CRANE_BLUE, z)); // cross ties
   // A-frame apex over the waterside legs, with stays to the boom tip and the back-reach
-  const apex = [0, top + 24, zw - 4];
+  const apex = [0, top + 14 + out * 0.17, zw - 4];
   for (const x of [-legX, legX]) {
     p.push(beam([x, top, zw], apex, 1.3, 0xe9e9e6));
     p.push(beam([x, top, zl], apex, 1.3, 0xe9e9e6));
@@ -86,6 +86,8 @@ function unitBox() {
 }
 
 const M = new THREE.Matrix4();
+const PAD = 900; // cranes take about 15 minutes to travel along the rail to a ship and back
+const ease = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 const S = new THREE.Matrix4();
 
 export class Terminal {
@@ -94,11 +96,13 @@ export class Terminal {
    * ship lies, bh = quay heading); t: harbour.terminal from traffic.json; schedule: the
    * container berth's ship calls; shipType: { length, beam }.
    */
-  constructor(layer, { berth, t, schedule, shipType, cfg }) {
+  constructor(layer, { berth, berth2, t, schedule, schedule2, shipType, cfg }) {
     this.layer = layer;
     this.name = t.name || 'Container terminal';
     this.cfg = cfg;
-    this.plan = terminalPlan(schedule, cfg);
+    // one plan per berth on the quay (a = where its ship lies, metres along the quay)
+    this.plans = [{ plan: terminalPlan(schedule, cfg), a: 0 }];
+    this.shipLength = shipType.length || 200;
     const group = new THREE.Group();
     layer.group.add(group);
     this.group = group;
@@ -162,18 +166,45 @@ export class Terminal {
     this.quay = { x: ship.x + land[0] * off, z: ship.z + land[1] * off, along, land, B };
     // crane local +x = along, +z = out over the water (= -land): rotation about y
     this.craneAng = Math.atan2(-along[1], along[0]);
-    const n = cfg.cranesOnQuay || 4;
-    const spacing = Math.min(48, (shipType.length || 200) / n);
-    this.cranes = [];
-    const geom = craneGeometry(this.gauge, this.out);
+    // the second container berth, if it lies on the same quay face, shares the crane rail
+    if (berth2 && schedule2) {
+      const l2 = new Path(berth2.lane);
+      const p2 = l2.at(l2.len);
+      const dx = p2.x - ship.x;
+      const dz = p2.z - ship.z;
+      if (Math.abs(dx * land[0] + dz * land[1]) < 40) {
+        this.plans.push({ plan: terminalPlan(schedule2, { ...cfg, baseBoxes: 0 }), a: dx * along[0] + dz * along[1] });
+      }
+    }
+    // the crane fleet, pair by pair (traffic.config.json); the first pair parks nearest the main berth
+    const fleet = cfg.fleet?.length ? cfg.fleet : [{ count: cfg.cranesOnQuay || 4, outreach: B + 20, lift: 35 }];
+    this.fleet = fleet;
+    const n = fleet.reduce((k, f) => k + (f.count || 1), 0);
+    const a2 = this.plans[1]?.a;
+    const dir = a2 < 0 ? -1 : 1;
+    const mid = (a2 || 0) / 2;
+    const hs = a2 != null ? Math.max(40, Math.min(60, (Math.abs(a2) + (shipType.length || 200)) / n)) : Math.min(48, (shipType.length || 200) / n);
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-    this.craneMesh = new THREE.InstancedMesh(geom, mat, n);
-    this.craneMesh.frustumCulled = false;
-    for (let j = 0; j < n; j++) this.cranes.push({ base: (j - (n - 1) / 2) * spacing, x: 0 });
-    group.add(this.craneMesh);
-    const rails = new THREE.Mesh(railGeometry(this.gauge, Math.max(260, (shipType.length || 200) + 80)), mat);
+    this.cranes = [];
+    this.craneMeshes = fleet.map((f, fi) => {
+      const top = (f.lift || 35) + 5;
+      const mesh = new THREE.InstancedMesh(craneGeometry(this.gauge, (f.outreach || B + 20) - 2, top), mat, f.count || 1);
+      mesh.frustumCulled = false;
+      for (let i = 0; i < (f.count || 1); i++) {
+        const k = this.cranes.length;
+        this.cranes.push({ home: mid + dir * (k - (n - 1) / 2) * hs, x: 0, mesh, i, top, lift: f.lift || 35, fleet: fi });
+      }
+      group.add(mesh);
+      return mesh;
+    });
+    // rail order (cranes can't pass each other)
+    this.cranes.sort((p, q) => p.home - q.home);
+    const ends = [...this.cranes.map((c) => c.home), ...this.plans.flatMap((p) => [p.a - (shipType.length || 200) / 2, p.a + (shipType.length || 200) / 2])];
+    const r0 = Math.min(...ends) - 40;
+    const r1 = Math.max(...ends) + 40;
+    const rails = new THREE.Mesh(railGeometry(this.gauge, r1 - r0), mat);
     rails.matrixAutoUpdate = false;
-    rails.matrix.copy(this.local(0, 0, 0, 1, 1, 1, new THREE.Matrix4()));
+    rails.matrix.copy(this.local((r0 + r1) / 2, 0, 0, 1, 1, 1, new THREE.Matrix4()));
     group.add(rails);
     // trolley + spreader + hoist ropes + the box being lifted, one instance each per crane
     this.parts = new THREE.InstancedMesh(unitBox(), new THREE.MeshLambertMaterial({ color: 0xffffff }), n * 4);
@@ -191,7 +222,7 @@ export class Terminal {
     this.glow.renderOrder = 1;
     group.add(this.glow);
     this.lastBoxes = -1;
-    this.placeCranes(0, null);
+    this.placeCranes(0, []);
   }
 
   /** World matrix for a point given in crane-local terms (a along the quay, w out over water). */
@@ -203,54 +234,66 @@ export class Terminal {
     return out.makeRotationY(this.craneAng).multiply(S.makeScale(sx, sy, sz)).setPosition(x, y, z);
   }
 
-  placeCranes(t, work) {
+  /** works: per berth plan, what its cranes are doing (or null), padded by the travel time. */
+  placeCranes(t, works) {
     const { B } = this.quay;
     const rate = this.cfg.movesPerCranePerHour || 25;
     const Tc = 3600 / rate;
     const working = this.cfg.cranes || 3;
+    const jobs = [];
+    works.forEach((w, pi) => {
+      if (!w) return;
+      const f = ease((t - (w.w.a - PAD)) / PAD) * (1 - ease((t - w.w.end) / PAD));
+      jobs.push({ centre: this.plans[pi].a, n: working, f, w, lifting: t >= w.w.a && t < w.w.end });
+    });
+    const at = craneLayout(this.cranes.map((c) => c.home), jobs, { spacing: Math.min(45, ((this.shipLength || 200) - 20) / working), gap: 27 });
     for (let j = 0; j < this.cranes.length; j++) {
       const c = this.cranes[j];
-      const busy = work && j < working;
-      let a = c.base;
+      const job = jobs[at[j].job];
+      const busy = !!job?.lifting;
+      let a = at[j].x;
       let lift = { s: 1, h: 1, box: false };
       let across = 0;
       if (busy) {
-        const x = (t - work.since) / Tc + j * 0.37;
+        const x = (t - job.w.since) / Tc + j * 0.37;
         const cycle = Math.floor(x);
         const u = x - cycle;
-        lift = liftCycle(u, work.discharging);
+        lift = liftCycle(u, job.w.discharging);
         // move along the ship one bay every 10 lifts, easing over the first part of a cycle
-        const bay = (k) => ((Math.floor(k / 10) % 3) - 1) * 13;
+        const bay = (k) => ((Math.floor(k / 10) % 3) - 1) * 6;
         const e = Math.min(1, u / 0.1);
         a += bay(cycle - 1) + (bay(cycle) - bay(cycle - 1)) * e * e * (3 - 2 * e);
         across = (rand(cycle, j + 3) - 0.5) * (B - 8);
       }
       c.x = a;
-      this.craneMesh.setMatrixAt(j, this.local(a, 0, 0, 1, 1, 1, M));
+      c.busy = busy;
+      c.mesh.setMatrixAt(c.i, this.local(a, 0, 0, 1, 1, 1, M));
       // trolley runs from over the ship slot (s = 0) to over the quay lane between the legs (s = 1)
       const wShip = 3 + B / 2 + across;
       const wQuay = -2 - this.gauge / 2; // the truck lane between the legs
       const w = wShip + (wQuay - wShip) * lift.s;
       const low = lift.s > 0.5 ? 3.2 : 15; // set down on a truck, or on the ship's deck stack
-      const high = 33;
+      const ty = c.top - 1.8; // trolley under the boom
+      const high = Math.min(c.lift - 2, ty - 6);
       const ySpreader = low + (high - low) * lift.h;
-      this.parts.setMatrixAt(j * 4, this.local(a, 38.2, w, 3.6, 1.8, 6, M));
+      this.parts.setMatrixAt(j * 4, this.local(a, ty, w, 3.6, 1.8, 6, M));
       this.parts.setMatrixAt(j * 4 + 1, this.local(a, ySpreader + 2.6, w, 12, 0.5, 2.6, M));
-      this.parts.setMatrixAt(j * 4 + 2, this.local(a, ySpreader + 3.1, w, 0.3, Math.max(0.1, 38.2 - ySpreader - 3.1), 0.3, M));
+      this.parts.setMatrixAt(j * 4 + 2, this.local(a, ySpreader + 3.1, w, 0.3, Math.max(0.1, ty - ySpreader - 3.1), 0.3, M));
       this.parts.setMatrixAt(j * 4 + 3, busy && lift.box ? this.local(a, ySpreader, w, 12.2, 2.55, 2.44, M) : M.makeScale(0, 0, 0));
     }
-    this.craneMesh.instanceMatrix.needsUpdate = true;
+    for (const m of this.craneMeshes) m.instanceMatrix.needsUpdate = true;
     this.parts.instanceMatrix.needsUpdate = true;
   }
 
   update(t) {
-    const n = Math.min(this.capacity, this.plan.boxes(t));
+    const n = Math.min(this.capacity, this.plans.reduce((k, p) => k + p.plan.boxes(t), 0));
     if (n !== this.lastBoxes) { this.stacks.count = n; this.lastBoxes = n; }
-    const work = this.plan.cranes(t);
-    this.work = work;
-    // cranes only need new matrices while they are working (or just stopped)
-    if (work || this.wasWorking) this.placeCranes(t, work);
-    this.wasWorking = !!work;
+    const works = this.plans.map((p) => p.plan.cranes(t, PAD));
+    this.works = works;
+    const any = works.some(Boolean);
+    // cranes only need new matrices while they are moving or working (or just stopped)
+    if (any || this.wasWorking) this.placeCranes(t, works);
+    this.wasWorking = any;
     if (this.highlight) {
       const k = pulse();
       this.glow.material.opacity = 0.45 + 0.35 * k;
@@ -264,15 +307,27 @@ export class Terminal {
   position() { return { x: this.centre.x, z: this.centre.z, offMap: false }; }
   setHighlight(on) { this.highlight = on; this.glow.visible = on; }
 
+  /** One line on the crane fleet, e.g. "2017 pair: 44 m outreach, Panamax". */
+  fleetText() {
+    return this.fleet.filter((f) => f.name).map((f) => `${f.name}: ${f.outreach} m outreach, ${f.rowsWide} boxes wide${f.vessel ? `, ${f.vessel}` : ''}`).join(' · ');
+  }
+
   status(t, fmt) {
     const n = this.lastBoxes;
     const stacks = `about ${n.toLocaleString('en-CA')} boxes in the stacks (estimate)`;
-    const w = this.work;
-    if (!w) return `${stacks} · cranes idle until the next container ship`;
-    const who = w.c.real || w.c.live ? `the ${w.c.ship}` : 'the container ship';
-    const working = this.cfg.cranes || 3;
-    const rate = (this.cfg.movesPerCranePerHour || 25) * working;
-    const done = Math.round(((t - w.since) / (w.until - w.since)) * (this.cfg.movesPerCall || 880) / 2);
-    return `${stacks} · ${working} cranes ${w.discharging ? `lifting import boxes off ${who}` : `loading export boxes onto ${who}`} · about ${rate} moves an hour, ${done} done · ${w.discharging ? 'then loading' : `finished about ${fmt(w.until)}`}`;
+    const fleet = `${this.cranes.length} ship-to-shore cranes (${this.fleetText()})`;
+    const lines = [];
+    (this.works || []).forEach((w, pi) => {
+      if (!w || t < w.w.a || t >= w.w.end) return;
+      const who = w.c.real || w.c.live ? `the ${w.c.ship}` : 'the container ship';
+      const crew = this.cranes.filter((c) => c.busy && Math.abs(c.x - this.plans[pi].a) < 150).map((c) => this.fleet[c.fleet]?.short).filter(Boolean);
+      const working = this.cfg.cranes || 3;
+      const rate = (this.cfg.movesPerCranePerHour || 25) * working;
+      const done = Math.round(((t - w.since) / (w.until - w.since)) * (this.cfg.movesPerCall || 880) / 2);
+      const which = crew.length ? ` (${[...new Set(crew)].join(' + ')})` : '';
+      lines.push(`${working} cranes${which} ${w.discharging ? `lifting import boxes off ${who}` : `loading export boxes onto ${who}`} · about ${rate} moves an hour, ${done} done · ${w.discharging ? 'then loading' : `finished about ${fmt(w.until)}`}`);
+    });
+    if (!lines.length) return `${stacks} · ${fleet} · idle until the next container ship`;
+    return `${stacks} · ${lines.join(' · ')}`;
   }
 }
