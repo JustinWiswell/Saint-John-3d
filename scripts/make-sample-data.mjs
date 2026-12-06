@@ -4,6 +4,7 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { processOverpass } from './osm-process.mjs';
+import { parcelsToMap } from './parcels.mjs';
 
 export function sampleOverpass(bbox) {
   const els = [];
@@ -60,5 +61,32 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const out = join(root, 'public/data/map.json');
   await mkdir(dirname(out), { recursive: true });
   await writeFile(out, JSON.stringify(map));
+  // fake lots: one per sample building, slightly larger, plus a condo building
+  const rows = [];
+  let i = 0;
+  for (const el of sampleOverpass(config.bbox).elements) {
+    if (!el.tags.building) continue;
+    const g = el.geometry;
+    const pad = 0.00008;
+    const lats = g.map((p) => p.lat);
+    const lons = g.map((p) => p.lon);
+    const [s0, n0, w0, e0] = [Math.min(...lats) - pad, Math.max(...lats) + pad, Math.min(...lons) - pad, Math.max(...lons) + pad];
+    i++;
+    rows.push({
+      the_geom: { type: 'MultiPolygon', coordinates: [[[[w0, s0], [e0, s0], [e0, n0], [w0, n0], [w0, s0]]]] },
+      pan: String(1000000 + i).padStart(8, '0'), location: `${10 + i} SAMPLE ST`, descript: i % 7 ? 'LAND & BUILDING' : 'CONDO BUILDING',
+      assess_yr: '2026', assess_val: String(150000 + (i * 7919) % 400000), trans_date: '2021-06-01T00:00:00.000', sale_val: String(120000 + (i * 104729) % 300000), tax_levy: String(2000 + (i * 31) % 4000),
+    });
+    if (i % 7 === 0) {
+      for (let u = 1; u <= 5; u++) {
+        const cx = (w0 + e0) / 2; const cy = (s0 + n0) / 2; const d = 0.000012;
+        rows.push({ the_geom: { type: 'MultiPolygon', coordinates: [[[[cx, cy], [cx + d, cy], [cx + d, cy + d], [cx, cy + d], [cx, cy]]]] },
+          pan: String(2000000 + i * 10 + u).padStart(8, '0'), location: `${u}0${u}-${10 + i} SAMPLE ST`, descript: `CONDO UNIT ${u}`, assess_yr: '2026', assess_val: '180000', tax_levy: '2800.5' });
+      }
+    }
+  }
+  const pm = parcelsToMap(rows, config);
+  await writeFile(join(root, 'public/data/parcels.json'), JSON.stringify(pm));
+  console.log(`Wrote sample parcels: ${pm.parcels.length} lots, ${pm.units.length} condo units`);
   console.log(`Wrote sample ${out}: ${map.roads.length} roads, ${map.buildings.length} buildings, ${map.water.length} water`);
 }

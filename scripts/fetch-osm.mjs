@@ -7,6 +7,7 @@ import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { processOverpass } from './osm-process.mjs';
+import { downloadParcels, parcelsToMap } from './parcels.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -104,3 +105,20 @@ console.log(
     `${map.roads.length} road pieces, ${map.buildings.length} buildings, ` +
     `${map.water.length} water areas, ${map.green.length} green areas`,
 );
+
+// Property parcels with assessment and tax data (separate file, loaded only when asked for).
+const parcelsCache = join(root, '.osm-cache/parcels.json');
+try {
+  let rows = await cachedRaw(parcelsCache);
+  if (!rows) {
+    console.log('Downloading property parcels…');
+    rows = await downloadParcels(config.bbox);
+    await writeFile(parcelsCache, JSON.stringify(rows));
+  }
+  const parcels = parcelsToMap(rows, config);
+  const ptext = JSON.stringify(parcels);
+  await writeFile(join(root, 'public/data/parcels.json'), ptext);
+  console.log(`Wrote parcels.json: ${(ptext.length / 1e6).toFixed(1)} MB, ${parcels.parcels.length} parcels, ${parcels.units.length} condo units`);
+} catch (err) {
+  console.warn(`Property parcels unavailable, the property layer will be hidden: ${err.message}`);
+}

@@ -125,6 +125,7 @@ export class World {
     this.bldGrid = new Map();
     this.gridSize = 40;
     this.materials = {};
+    this.buildingMeshes = [];
   }
 
   material(layer) {
@@ -198,6 +199,8 @@ export class World {
         const mesh = new THREE.Mesh(b.toGeometry(), layer === 'buildings' ? bMat : this.material(layer));
         if (layer !== 'buildings') mesh.renderOrder = LAYERS[layer].order;
         mesh.matrixAutoUpdate = false;
+        mesh.updateMatrixWorld(true);
+        if (layer === 'buildings') this.buildingMeshes.push(mesh);
         this.scene.add(mesh);
         c.meshes.push(mesh);
       }

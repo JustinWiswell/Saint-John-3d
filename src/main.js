@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
 import { Car } from './car.js';
+import { ParcelLayer } from './parcels.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = 0xa9c8e8;
@@ -32,6 +33,8 @@ controls.zoomToCursor = true;
 const world = new World(scene);
 const car = new Car(world);
 scene.add(car.object);
+const parcels = new ParcelLayer(scene);
+let propertyOn = false;
 
 let mode = 'loading'; // loading | map | place | drive
 let view = 'driver'; // driver | chase
@@ -73,6 +76,8 @@ function setMode(m) {
   show('map-ui', m === 'map');
   show('place-ui', m === 'place');
   show('drive-ui', m === 'drive');
+  show('prop-hint', m === 'map' && propertyOn);
+  if (m !== 'map') closeCard();
   controls.enabled = m !== 'drive';
   if (m === 'drive') {
     scene.fog.near = 250;
@@ -122,6 +127,10 @@ async function load() {
   controls.update();
   show('loading', false);
   setMode('map');
+  // Only offer the property layer if the build produced it.
+  fetch(`${import.meta.env.BASE_URL}data/parcels.json`, { method: 'HEAD' })
+    .then((r) => show('btn-property', r.ok))
+    .catch(() => {});
 }
 
 load().catch((err) => {
@@ -139,6 +148,71 @@ $('btn-place-centre').addEventListener('click', () => {
 });
 $('btn-info').addEventListener('click', () => show('info', true));
 $('btn-info-close').addEventListener('click', () => show('info', false));
+
+// ---------- property info ----------
+const money = (v) => (v == null ? '—' : v.toLocaleString('en-CA', { style: 'currency', currency: 'CAD', maximumFractionDigits: 0 }));
+const money2 = (v) => (v == null ? '—' : v.toLocaleString('en-CA', { style: 'currency', currency: 'CAD' }));
+const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const niceDate = (t) => new Date(`${t}T12:00:00`).toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' });
+const titleCase = (t) => String(t || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
+
+$('btn-property').addEventListener('click', async () => {
+  const btn = $('btn-property');
+  if (!parcels.loaded) {
+    btn.textContent = '🏠 Loading…';
+    try {
+      await parcels.load(`${import.meta.env.BASE_URL}data/parcels.json`);
+    } catch (err) {
+      btn.textContent = '🏠 Property info';
+      toast(`Couldn't load property data: ${err.message}`);
+      return;
+    }
+  }
+  propertyOn = !propertyOn;
+  parcels.setVisible(propertyOn);
+  btn.classList.toggle('on', propertyOn);
+  btn.textContent = propertyOn ? '🏠 Property info: on' : '🏠 Property info';
+  show('prop-hint', propertyOn);
+  if (!propertyOn) closeCard();
+});
+$('prop-close').addEventListener('click', closeCard);
+function closeCard() {
+  show('prop-card', false);
+  parcels.clearHighlight();
+}
+
+function showProperty(x, z) {
+  const hit = parcels.pick(x, z);
+  if (!hit) {
+    closeCard();
+    toast('No property record here (streets and water have none).');
+    return;
+  }
+  const p = hit.parcel;
+  const rows = [
+    [`Assessed value${p.y ? ` (${p.y})` : ''}`, money(p.v)],
+    ['Property tax', p.x != null ? `${money2(p.x)} / year` : '—'],
+    ['Last sale', p.s ? `${money(p.s)}${p.t ? ` on ${niceDate(p.t)}` : ''}` : '—'],
+    ['Account (PAN)', esc(p.n)],
+  ];
+  let html = `<h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
+  if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}</div>`;
+  html += `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+  if (hit.units.length) {
+    const u = hit.units.slice().sort((a, b) => String(a.a).localeCompare(String(b.a), 'en', { numeric: true }));
+    const totV = u.reduce((t, x) => t + (x.v || 0), 0);
+    const totX = u.reduce((t, x) => t + (x.x || 0), 0);
+    html += `<div class="units"><b>${u.length} condo unit${u.length > 1 ? 's' : ''}</b> · assessed ${money(totV)} · tax ${money2(totX)} / year<table>`;
+    html += u.slice(0, 60).map((x) => `<tr><td>${esc(titleCase(x.a))}</td><td class="n">${money(x.v)}</td><td class="n">${money2(x.x)}</td></tr>`).join('');
+    if (u.length > 60) html += `<tr><td colspan="3">…and ${u.length - 60} more</td></tr>`;
+    html += '</table></div>';
+  }
+  const date = parcels.data.generated ? ` Data downloaded ${parcels.data.generated.slice(0, 10)}.` : '';
+  html += `<div class="src">Source: Service New Brunswick property assessment, Open Government Licence – New Brunswick.${date}</div>`;
+  $('prop-body').innerHTML = html;
+  show('prop-card', true);
+  $('prop-card').scrollTop = 0;
+}
 
 const raycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -180,12 +254,23 @@ canvas.addEventListener('pointerdown', (e) => {
   down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
 });
 canvas.addEventListener('pointerup', (e) => {
-  if (mode !== 'place' || !down || down.id !== e.pointerId) return;
+  const tapMode = mode === 'place' || (mode === 'map' && propertyOn && parcels.loaded);
+  if (!tapMode || !down || down.id !== e.pointerId) return;
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
   if (moved < 10 && performance.now() - down.t < 600) {
     const r = canvas.getBoundingClientRect();
-    const p = groundPoint(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-    if (p) tryPlace(p.x, p.z);
+    const nx = ((e.clientX - r.left) / r.width) * 2 - 1;
+    const ny = -((e.clientY - r.top) / r.height) * 2 + 1;
+    if (mode === 'place') {
+      const p = groundPoint(nx, ny);
+      if (p) tryPlace(p.x, p.z);
+    } else {
+      // a tap on a roof means the lot under that roof
+      raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
+      const hits = raycaster.intersectObjects(world.buildingMeshes.filter((m) => m.visible), false);
+      const p = hits.length ? hits[0].point : groundPoint(nx, ny);
+      if (p) showProperty(p.x, p.z);
+    }
   }
   down = null;
 });
@@ -295,9 +380,10 @@ renderer.setAnimationLoop(() => {
     scene.fog.near = dist * 2 + 1500;
     scene.fog.far = dist * 4 + 4000;
     chasePos.set(0, 0, 0);
+    parcels.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
   }
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { world, car, camera, scene, renderer };
+window.__app = { world, car, camera, scene, renderer, parcels, THREE };
