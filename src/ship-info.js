@@ -1,0 +1,125 @@
+// Plain-language facts for the ship card: what kind of ship it is, where it came from and where
+// it is going. Live AIS ships use what they broadcast (destination, MMSI) plus where the free feed
+// last heard them; AIS has no "last port" field, so "from" is where it was heard. Simulated ships
+// get typical routes for their trade, clearly marked as examples.
+
+/** Flag state from the first three digits of the MMSI (the maritime identification digits). */
+const MID = {
+  316: 'Canada', 303: 'USA (Alaska)', 338: 'USA', 366: 'USA', 367: 'USA', 368: 'USA', 369: 'USA',
+  209: 'Cyprus', 210: 'Cyprus', 212: 'Cyprus', 215: 'Malta', 229: 'Malta', 248: 'Malta', 249: 'Malta', 256: 'Malta',
+  218: 'Germany', 211: 'Germany', 219: 'Denmark', 220: 'Denmark', 230: 'Finland', 231: 'Faroe Islands',
+  232: 'United Kingdom', 233: 'United Kingdom', 234: 'United Kingdom', 235: 'United Kingdom',
+  236: 'Gibraltar', 244: 'Netherlands', 245: 'Netherlands', 246: 'Netherlands', 247: 'Italy',
+  257: 'Norway', 258: 'Norway', 259: 'Norway', 265: 'Sweden', 266: 'Sweden', 255: 'Portugal (Madeira)',
+  305: 'Antigua and Barbuda', 304: 'Antigua and Barbuda', 308: 'Bahamas', 309: 'Bahamas', 311: 'Bahamas',
+  310: 'Bermuda', 319: 'Cayman Islands', 351: 'Panama', 352: 'Panama', 353: 'Panama', 354: 'Panama',
+  355: 'Panama', 356: 'Panama', 357: 'Panama', 370: 'Panama', 371: 'Panama', 372: 'Panama', 373: 'Panama',
+  374: 'Panama', 375: 'Saint Vincent', 376: 'Saint Vincent', 377: 'Saint Vincent',
+  412: 'China', 413: 'China', 414: 'China', 431: 'Japan', 432: 'Japan', 440: 'South Korea', 441: 'South Korea',
+  477: 'Hong Kong', 563: 'Singapore', 564: 'Singapore', 565: 'Singapore', 566: 'Singapore',
+  538: 'Marshall Islands', 636: 'Liberia', 637: 'Liberia', 548: 'Philippines', 525: 'Indonesia',
+};
+export function flagOf(mmsi) {
+  const s = String(mmsi || '');
+  return s.length === 9 ? MID[s.slice(0, 3)] || '' : '';
+}
+
+/** Common UN/LOCODEs seen around the Bay of Fundy and Gulf of Maine. */
+const LOCODE = {
+  CASJB: 'Saint John, NB', CAHAL: 'Halifax, NS', CADIG: 'Digby, NS', CABEC: 'Bécancour, QC', CAMTR: 'Montréal, QC',
+  CAQUE: 'Québec City, QC', CASYD: 'Sydney, NS', CAPHW: 'Port Hawkesbury, NS', CABAY: 'Bayside, NB',
+  USEPM: 'Eastport, ME', USPWM: 'Portland, ME', USBOS: 'Boston, MA', USSEP: 'Searsport, ME',
+  USBHB: 'Bar Harbor, ME', USNYC: 'New York', USPHL: 'Philadelphia, PA', USBAL: 'Baltimore, MD',
+  USPSM: 'Portsmouth, NH', USNHV: 'New Haven, CT', USPVD: 'Providence, RI',
+  NLRTM: 'Rotterdam', BEANR: 'Antwerp', DEHAM: 'Hamburg', GBLIV: 'Liverpool', IEDUB: 'Dublin', ISREY: 'Reykjavík',
+  BRSSZ: 'Santos, Brazil', MXVER: 'Veracruz', DOCAU: 'Caucedo, Dominican Republic',
+};
+const titleCase = (s) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+
+/** An AIS destination as people would say it: 'CASJB' -> 'Saint John, NB'. Free text is tidied. */
+export function portName(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return '';
+  const t = raw.toUpperCase();
+  const code = t.replace(/[^A-Z]/g, '');
+  if (LOCODE[code]) return LOCODE[code];
+  // "CA SJB > US BOS" style: show the last leg
+  const legs = t.split(/>|=>|->/).map((x) => x.trim()).filter(Boolean);
+  if (legs.length > 1) return portName(legs[legs.length - 1]);
+  if (/SAINT ?JOHN|\bST ?JOHN\b|\bSJB\b|\bSJNB\b/.test(t) && !/JOHNS|NEWFOUNDLAND/.test(t)) return 'Saint John, NB';
+  return titleCase(raw);
+}
+
+/** Named sea areas to say roughly where a ship was heard. [name, lat, lon] */
+const AREAS = [
+  ['off Grand Manan', 44.7, -66.8], ['off Point Lepreau', 45.05, -66.45], ['in the Bay of Fundy off Digby', 44.75, -65.9],
+  ['in the middle of the Bay of Fundy', 44.9, -66.1], ['in Passamaquoddy Bay', 45.05, -67.0],
+  ['off Brier Island', 44.25, -66.4], ['off Yarmouth', 43.8, -66.4], ['in the Gulf of Maine', 43.9, -67.6],
+  ['off Machias, Maine', 44.5, -67.3], ['in the Minas Basin approach', 45.25, -64.9], ['off Saint John', 45.18, -66.07],
+];
+export function areaName(lat, lon) {
+  let best = null;
+  let bd = Infinity;
+  for (const [name, a, o] of AREAS) {
+    const d = Math.hypot(lat - a, (lon - o) * Math.cos((a * Math.PI) / 180));
+    if (d < bd) { bd = d; best = name; }
+  }
+  return best || 'in the Bay of Fundy';
+}
+
+/** Plain names for the ship kinds the map uses. */
+const KIND = {
+  container: 'Container ship', bulk: 'Bulk carrier (potash)', tanker: 'Tanker', cargo: 'General cargo ship',
+  cruise: 'Cruise ship', tug: 'Harbour tug', ferry: 'Passenger and car ferry',
+};
+export const kindLabel = (kind) => KIND[kind] || 'Ship';
+
+/** Typical routes per trade at Saint John, used as examples for simulated ships. */
+const ROUTES = {
+  container: [['Halifax, NS', 'Rotterdam'], ['Rotterdam', 'Halifax, NS'], ['Caucedo, Dominican Republic', 'Antwerp'], ['Antwerp', 'Caucedo, Dominican Republic']],
+  bulk: [['Bayside, NB', 'Santos, Brazil'], ['at anchor in the Bay of Fundy', 'Santos, Brazil'], ['Antwerp', 'Santos, Brazil']],
+  tanker: [['Rotterdam', 'Boston, MA'], ['West Africa', 'New York'], ['the North Sea', 'Boston, MA'], ['Saudi Arabia', 'New York']],
+  cargo: [['Portland, ME', 'Halifax, NS'], ['Antwerp', 'Bécancour, QC'], ['Boston, MA', 'Reykjavík']],
+  cruise: [['Bar Harbor, ME', 'Halifax, NS'], ['Boston, MA', 'Halifax, NS'], ['Halifax, NS', 'Portland, ME']],
+};
+export function exampleRoute(kind, k = 0) {
+  const list = ROUTES[kind];
+  if (!list) return null;
+  return list[((k % list.length) + list.length) % list.length];
+}
+
+/**
+ * Rows for the card: [label, value] pairs.
+ * call: the schedule call (live AIS, published cruise call, or simulated); fmtWhen(ms) -> '5:04 p.m.'.
+ */
+export function shipFacts(call, kind, berthName, fmtWhen) {
+  const rows = [];
+  if (call?.live) {
+    const flag = flagOf(call.mmsi);
+    rows.push(['Type', `${kindLabel(call.kind || kind)}${flag ? ` · ${flag} flag` : ''}`]);
+    const heard = call.heardAt ? `heard ${areaName(call.heardAt[0], call.heardAt[1])}` : 'heard in the Bay of Fundy';
+    rows.push(['From', `Open sea: ${heard}${call.heard && fmtWhen ? ` at ${fmtWhen(Date.parse(call.heard))}` : ''} (AIS doesn't say its last port)`]);
+    const to = portName(call.dest);
+    rows.push(['To', `${to || 'Saint John, NB'}${call.dest ? ` (its AIS says "${call.dest}")` : ''} · ${berthName} (berth is a guess)`]);
+    rows.push(['Next', 'Not broadcast until it sails']);
+    return rows;
+  }
+  if (call?.real) {
+    rows.push(['Type', `${kindLabel(kind)}${call.line ? ` · ${call.line}` : ''}`]);
+    const r = exampleRoute(kind, call.k || 0);
+    if (r) {
+      rows.push(['From', `${r[0]} (typical; the port's schedule doesn't list it)`]);
+      rows.push(['Next', `${r[1]} (typical)`]);
+    }
+    rows.push(['Berth', berthName]);
+    return rows;
+  }
+  rows.push(['Type', `${kindLabel(kind)} (simulated)`]);
+  const r = exampleRoute(kind, call?.k || 0);
+  if (r) {
+    rows.push(['From', `${r[0]} (example)`]);
+    rows.push(['Next', `${r[1]} (example)`]);
+  }
+  if (berthName) rows.push(['Berth', berthName]);
+  return rows;
+}

@@ -294,10 +294,19 @@ let cardText = '';
 function updateCard(force = false) {
   if (!followed) return;
   const txt = traffic.statusOf(followed);
-  if (force || txt !== cardText) {
+  const rows = traffic.detailsOf(followed);
+  const key = txt + JSON.stringify(rows);
+  if (force || key !== cardText) {
     $('veh-name').textContent = followed.name;
     $('veh-status').textContent = txt;
-    cardText = txt;
+    const box = $('veh-facts');
+    box.replaceChildren(...rows.flatMap(([k, v]) => {
+      const dt = document.createElement('dt'); dt.textContent = k;
+      const dd = document.createElement('dd'); dd.textContent = v;
+      return [dt, dd];
+    }));
+    box.classList.toggle('hidden', !rows.length);
+    cardText = key;
   }
 }
 function clampToMap(p) {
