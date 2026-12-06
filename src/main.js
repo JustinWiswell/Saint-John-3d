@@ -273,7 +273,7 @@ function closeCard() {
   parcels.clearHighlight();
 }
 
-function showProperty(x, z) {
+function showProperty(x, z, building = null) {
   const hit = parcels.pick(x, z);
   if (!hit) {
     closeCard();
@@ -304,7 +304,92 @@ function showProperty(x, z) {
   $('prop-body').innerHTML = html;
   show('prop-card', true);
   $('prop-card').scrollTop = 0;
+
+  // outline the tapped building too, then bring the lot (and building) into the open part of the screen
+  parcels.showBuilding(building?.ring, building?.top);
+  const pts = [];
+  for (let k = 0; k < p.p.length; k += 2) pts.push(new THREE.Vector3(p.p[k] / 10, 0, -p.p[k + 1] / 10));
+  if (building) for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, building.top, bz));
+  if (following) setFollowing(false);
+  frameSelection(pts);
 }
+
+// ---------- glide the camera so the selection is clear of the info card ----------
+let fly = null;
+/** The part of the screen (in pixels) not covered by the top bar, hint or the info card. */
+function openArea() {
+  const W = window.innerWidth;
+  const H = window.innerHeight;
+  const a = { left: 0, top: 0, right: W, bottom: H };
+  for (const el of [document.querySelector('#map-ui .topbar'), $('prop-hint')]) {
+    if (!el || el.offsetParent === null) continue;
+    a.top = Math.max(a.top, el.getBoundingClientRect().bottom);
+  }
+  const card = $('prop-card').getBoundingClientRect();
+  if (card.width > W * 0.6) a.bottom = Math.min(a.bottom, card.top); // phone: card along the bottom
+  else a.right = Math.min(a.right, card.left); // wide screen: card on the right
+  const m = 18; // breathing room around the selection
+  return { left: a.left + m, top: a.top + m, right: a.right - m, bottom: a.bottom - m, W, H };
+}
+const flyCam = new THREE.PerspectiveCamera();
+const flyRay = new THREE.Raycaster();
+function frameSelection(pts) {
+  if (!pts.length) return;
+  const area = openArea();
+  if (area.right - area.left < 40 || area.bottom - area.top < 40) return;
+  const sx = ((area.left + area.right) / 2 / area.W) * 2 - 1;
+  const sy = -((area.top + area.bottom) / 2 / area.H) * 2 + 1;
+  const box = new THREE.Box3().setFromPoints(pts);
+  const centre = box.getCenter(new THREE.Vector3()).setY(0);
+  const dir = camera.position.clone().sub(controls.target);
+  let dist = dir.length();
+  dir.normalize();
+  const target = controls.target.clone();
+  flyCam.copy(camera);
+  const hit = new THREE.Vector3();
+  const v = new THREE.Vector3();
+  for (let i = 0; i < 4; i++) {
+    // pan so the middle of the selection lands in the middle of the open area
+    flyCam.position.copy(target).addScaledVector(dir, dist);
+    flyCam.lookAt(target);
+    flyCam.updateMatrixWorld();
+    flyRay.setFromCamera(new THREE.Vector2(sx, sy), flyCam);
+    if (!flyRay.ray.intersectPlane(groundPlane, hit)) return;
+    target.x += centre.x - hit.x;
+    target.z += centre.z - hit.z;
+    flyCam.position.copy(target).addScaledVector(dir, dist);
+    flyCam.updateMatrixWorld();
+    // zoom out if the selection doesn't fit in the open area (never zoom in: keep the person's zoom)
+    let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+    for (const p of pts) {
+      v.copy(p).project(flyCam);
+      const px = ((v.x + 1) / 2) * area.W;
+      const py = ((1 - v.y) / 2) * area.H;
+      if (v.z > 1) { minX = -Infinity; break; } // behind the camera: definitely doesn't fit
+      minX = Math.min(minX, px); maxX = Math.max(maxX, px);
+      minY = Math.min(minY, py); maxY = Math.max(maxY, py);
+    }
+    const scale = minX === -Infinity ? 2
+      : Math.max((maxX - minX) / (area.right - area.left), (maxY - minY) / (area.bottom - area.top));
+    if (scale <= 1 || dist >= controls.maxDistance) break;
+    dist = Math.min(controls.maxDistance, dist * scale * 1.08);
+  }
+  fly = {
+    t: 0,
+    fromTarget: controls.target.clone(),
+    fromPos: camera.position.clone(),
+    toTarget: target,
+    toPos: target.clone().addScaledVector(dir, dist),
+  };
+}
+function updateFly(dt) {
+  fly.t = Math.min(1, fly.t + dt / 0.7);
+  const e = 1 - (1 - fly.t) ** 3; // ease out
+  controls.target.lerpVectors(fly.fromTarget, fly.toTarget, e);
+  camera.position.lerpVectors(fly.fromPos, fly.toPos, e);
+  if (fly.t >= 1) fly = null;
+}
+canvas.addEventListener('wheel', () => { fly = null; }, { passive: true });
 
 const raycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -343,6 +428,7 @@ function tryPlace(x, z) {
 
 let down = null;
 canvas.addEventListener('pointerdown', (e) => {
+  fly = null; // touching the map takes over from the camera glide
   down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
 });
 canvas.addEventListener('pointerup', (e) => {
@@ -361,7 +447,7 @@ canvas.addEventListener('pointerup', (e) => {
       raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
       const hits = raycaster.intersectObjects(world.buildingMeshes.filter((m) => m.visible), false);
       const p = hits.length ? hits[0].point : groundPoint(nx, ny);
-      if (p) showProperty(p.x, p.z);
+      if (p) showProperty(p.x, p.z, hits.length ? world.buildingAt(p.x, p.y, p.z) : null);
     }
   }
   down = null;
@@ -467,6 +553,7 @@ renderer.setAnimationLoop(() => {
     }
     if (frame % 15 === 0) world.updateVisibility(car.x, car.z, 1500);
   } else if (mode !== 'loading') {
+    if (fly) updateFly(dt);
     controls.update();
     const dist = camera.position.distanceTo(controls.target);
     scene.fog.near = dist * 2 + 1500;
