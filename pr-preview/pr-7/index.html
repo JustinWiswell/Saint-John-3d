@@ -7,8 +7,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Saint John Property Finder</title>
-    <script type="module" crossorigin src="./assets/index-LD3PrD2A.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-DFcRCdpA.css">
+    <script type="module" crossorigin src="./assets/index-B8a31Pmg.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CjcDvby5.css">
   </head>
   <body>
     <canvas id="view"></canvas>
@@ -29,10 +29,9 @@
       <button id="btn-drive" class="secondary" aria-label="Drive a car">🚗 Drive</button>
       <button id="btn-traffic" class="secondary toggle" aria-label="Show trains and ships">🚆 Traffic</button>
       <div id="traffic-bar" class="hidden">
-        <span id="traffic-time">--:--</span>
-        <button data-speed="1" class="on">1×</button>
-        <button data-speed="10">10×</button>
-        <button data-speed="60">60×</button>
+        <button id="btn-rew" class="scrub" aria-label="Hold to go back in time">⏪</button>
+        <button id="traffic-time" aria-label="Back to now">--:--</button>
+        <button id="btn-ffw" class="scrub" aria-label="Hold to go forward in time">⏩</button>
         <button id="btn-find-train" aria-label="Follow a train or ship">🔍</button>
         <button id="btn-cruise" class="hidden" aria-label="Jump to the next real cruise ship call">🛳</button>
       </div>
