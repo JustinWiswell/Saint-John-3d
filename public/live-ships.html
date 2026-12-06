@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Live ships test · Saint John</title>
+<style>
+  :root { color-scheme: light dark; --mag: #e0379a; }
+  body { font: 15px/1.4 -apple-system, system-ui, sans-serif; margin: 0; padding: 14px 14px 40px; max-width: 640px; margin-inline: auto; }
+  h1 { font-size: 20px; margin: 4px 0 8px; }
+  .card { border: 1px solid #8884; border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+  .big { font-size: 28px; font-weight: 700; }
+  .row { display: flex; gap: 10px; }
+  .row > .card { flex: 1; margin: 0; }
+  .muted { opacity: .65; font-size: 13px; }
+  .ok { color: #1a8f3c; } .bad { color: #c62828; } .wait { color: #b07800; }
+  svg { width: 100%; height: auto; background: #6aa3d81a; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td, th { padding: 4px 3px; border-bottom: 1px solid #8883; text-align: left; vertical-align: top; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 11px; max-height: 220px; overflow: auto; }
+  a { color: var(--mag); }
+</style>
+</head>
+<body>
+<h1>Live ships test</h1>
+<p class="muted">Listens to the free Open Waters AIS feed (no account, no key) for ships around Saint John and the Bay of Fundy. Leave it open for a few minutes: a ship at anchor may only report every few minutes.</p>
+
+<div class="card">
+  <div>Live stream: <b id="ws-status" class="wait">connecting…</b></div>
+  <div>Snapshot request: <b id="rest-status" class="wait">loading…</b></div>
+  <div class="muted" id="elapsed"></div>
+</div>
+
+<div class="row">
+  <div class="card"><div class="muted">In the harbour area</div><div class="big" id="n-harbour">0</div></div>
+  <div class="card"><div class="muted">In the Bay of Fundy</div><div class="big" id="n-bay">0</div></div>
+  <div class="card"><div class="muted">Reports heard</div><div class="big" id="n-msgs">0</div></div>
+</div>
+
+<div class="card">
+  <svg id="plot" viewBox="0 0 400 300" aria-label="Ship positions"></svg>
+  <div class="muted">Dots are ships (magenta = moving). The dashed box is the harbour area the 3D map covers. Saint John is at the star.</div>
+</div>
+
+<div class="card">
+  <b>Where the data comes from</b>
+  <div id="sources" class="muted">nothing yet</div>
+</div>
+
+<div class="card">
+  <b>Ships heard</b>
+  <table><thead><tr><th>Ship</th><th>Speed</th><th>Last heard</th><th>Where</th></tr></thead><tbody id="list"></tbody></table>
+</div>
+
+<div class="card">
+  <details><summary>Technical details</summary><pre id="debug"></pre></details>
+</div>
+
+<p class="muted">Data: <a href="https://openwaters.io/ais/">Open Waters AIS</a> and its contributing sources (shown above). Personal, non-commercial use. · <a href="./">Back to the map</a></p>
+
+<script>
+// Bay of Fundy box and the 3D map's harbour box (map.config.json, padded a little).
+const BAY = [44.5, -67.5, 45.6, -64.3];           // minLat, minLon, maxLat, maxLon
+const HARBOUR = [45.17, -66.2, 45.32, -65.95];
+const SAINT_JOHN = [45.273, -66.063];
+const WS_URL = 'wss://ais.openwaters.io/v1/stream';
+const REST_URL = 'https://ais.openwaters.io/v1/vessels?bbox=' + BAY.join(',');
+
+const ships = new Map();   // mmsi -> {mmsi, name, lat, lon, sog, seen, source}
+const sources = new Map(); // source -> count
+let msgs = 0;
+const started = Date.now();
+const debug = [];
+const $ = id => document.getElementById(id);
+
+function log(s) { debug.push(new Date().toLocaleTimeString() + '  ' + s); if (debug.length > 60) debug.shift(); $('debug').textContent = debug.join('\n'); }
+function setStatus(id, text, cls) { const el = $(id); el.textContent = text; el.className = cls; }
+const inBox = (b, lat, lon) => lat >= b[0] && lat <= b[2] && lon >= b[1] && lon <= b[3];
+
+// Find a field anywhere in the decoded message (field names vary by AIS message type).
+function find(obj, keys, depth = 0) {
+  if (!obj || typeof obj !== 'object' || depth > 4) return undefined;
+  for (const k of keys) if (obj[k] !== undefined && obj[k] !== null && obj[k] !== '') return obj[k];
+  for (const v of Object.values(obj)) { const r = find(v, keys, depth + 1); if (r !== undefined) return r; }
+  return undefined;
+}
+
+function upsert(mmsi, info) {
+  if (!mmsi) return;
+  const s = ships.get(mmsi) || { mmsi };
+  for (const [k, v] of Object.entries(info)) if (v !== undefined && v !== null && v !== '') s[k] = v;
+  ships.set(mmsi, s);
+}
+function countSource(src) { if (src) sources.set(src.split(/[:/]/)[0], (sources.get(src.split(/[:/]/)[0]) || 0) + 1); }
+
+// 1. Snapshot over plain HTTPS (also tells us whether the browser is allowed to call it).
+fetch(REST_URL).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(fc => {
+  const fs = fc.features || [];
+  setStatus('rest-status', `works (${fs.length} vessels)`, 'ok');
+  if (fc.attribution) log('attribution: ' + JSON.stringify(fc.attribution));
+  for (const f of fs) {
+    const p = f.properties || {}; const [lon, lat] = (f.geometry && f.geometry.coordinates) || [];
+    upsert(p.mmsi || f.id, { name: p.name, lat, lon, sog: p.sog, seen: p.seen && Date.parse(p.seen), source: p.source });
+    countSource(p.source);
+  }
+  if (fs[0]) log('first snapshot feature: ' + JSON.stringify(fs[0]).slice(0, 600));
+  render();
+}).catch(e => { setStatus('rest-status', 'blocked or failed (' + e.message + ')', 'bad'); log('snapshot error: ' + e); });
+
+// 2. Live stream over WebSocket.
+let firstEventLogged = false;
+function connect() {
+  const ws = new WebSocket(WS_URL);
+  ws.onopen = () => {
+    setStatus('ws-status', 'connected, listening…', 'ok');
+    ws.send(JSON.stringify({ type: 'subscribe', bbox: [BAY], snapshot: true }));
+  };
+  ws.onmessage = ({ data }) => {
+    let ev; try { ev = JSON.parse(data); } catch { return; }
+    if (ev.type === 'welcome') { log('welcome: ' + JSON.stringify(ev).slice(0, 400)); return; }
+    if (ev.type === 'error') { setStatus('ws-status', 'error: ' + ev.error, 'bad'); log('error: ' + data); return; }
+    if (ev.type !== 'event') { log(ev.type + ': ' + String(data).slice(0, 200)); return; }
+    msgs++;
+    if (!firstEventLogged) { firstEventLogged = true; log('first event: ' + String(data).slice(0, 800)); }
+    const m = ev.message || {};
+    upsert(ev.mmsi, {
+      lat: ev.lat, lon: ev.lon,
+      name: find(m, ['ShipName', 'Name', 'name']),
+      sog: find(m, ['Sog', 'sog', 'SpeedOverGround']),
+      seen: ev.time ? Date.parse(ev.time) : Date.now(),
+      source: ev.source,
+    });
+    countSource(ev.source);
+  };
+  ws.onclose = e => { setStatus('ws-status', `closed (code ${e.code}), retrying in 10 s`, 'bad'); log('closed ' + e.code + ' ' + e.reason); setTimeout(connect, 10000); };
+  ws.onerror = () => log('websocket error');
+}
+connect();
+
+function ago(t) {
+  if (!t) return '?';
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  return s < 90 ? Math.round(s) + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : s < 172800 ? Math.round(s / 3600) + ' h' : Math.round(s / 86400) + ' d';
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+function render() {
+  const all = [...ships.values()].filter(s => Number.isFinite(s.lat) && Number.isFinite(s.lon));
+  const bay = all.filter(s => inBox(BAY, s.lat, s.lon));
+  const harbour = bay.filter(s => inBox(HARBOUR, s.lat, s.lon));
+  $('n-harbour').textContent = harbour.length;
+  $('n-bay').textContent = bay.length;
+  $('n-msgs').textContent = msgs;
+  $('elapsed').textContent = 'Listening for ' + ago(started);
+  $('sources').textContent = sources.size ? [...sources].map(([k, v]) => `${k}: ${v}`).join(' · ') : 'nothing yet';
+
+  // Plot: simple lat/lon box.
+  const W = 400, H = 300;
+  const sx = lon => (lon - BAY[1]) / (BAY[3] - BAY[1]) * W;
+  const sy = lat => H - (lat - BAY[0]) / (BAY[2] - BAY[0]) * H;
+  let svg = `<rect x="${sx(HARBOUR[1])}" y="${sy(HARBOUR[2])}" width="${sx(HARBOUR[3]) - sx(HARBOUR[1])}" height="${sy(HARBOUR[0]) - sy(HARBOUR[2])}" fill="none" stroke="currentColor" stroke-dasharray="4 3" opacity=".6"/>`;
+  svg += `<text x="${sx(SAINT_JOHN[1])}" y="${sy(SAINT_JOHN[0]) + 5}" text-anchor="middle" font-size="14">★</text>`;
+  for (const s of bay) {
+    const moving = (s.sog || 0) > 0.5;
+    svg += `<circle cx="${sx(s.lon).toFixed(1)}" cy="${sy(s.lat).toFixed(1)}" r="${moving ? 4 : 3}" fill="${moving ? '#e0379a' : '#333'}" opacity=".85"><title>${esc(s.name || s.mmsi)}</title></circle>`;
+  }
+  $('plot').innerHTML = svg;
+
+  const d = s => Math.hypot(s.lat - SAINT_JOHN[0], (s.lon - SAINT_JOHN[1]) * 0.7);
+  $('list').innerHTML = bay.sort((a, b) => d(a) - d(b)).slice(0, 80).map(s =>
+    `<tr><td>${esc(s.name || 'MMSI ' + s.mmsi)}</td><td>${s.sog != null ? Number(s.sog).toFixed(1) + ' kn' : '?'}</td><td>${ago(s.seen)}</td><td>${inBox(HARBOUR, s.lat, s.lon) ? 'harbour' : Math.round(d(s) * 111) + ' km'}</td></tr>`
+  ).join('') || '<tr><td colspan="4" class="muted">No ships heard yet.</td></tr>';
+}
+setInterval(render, 1000);
+render();
+</script>
+</body>
+</html>
