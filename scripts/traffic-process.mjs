@@ -7,6 +7,7 @@
 import { makeProjection, clipPolyline } from './osm-process.mjs';
 import { harbourLanes } from './harbour.mjs';
 import { parseCallsCsv, callsFromRows } from './port-calls.mjs';
+import { findYards } from './yards.mjs';
 
 const q = (v) => Math.round(v * 10);
 const flat = (pts) => pts.flatMap(([x, y]) => [q(x), q(y)]);
@@ -65,14 +66,14 @@ export function buildRailGraph(ways, project, r) {
   return { pos, adj, exits };
 }
 
-function turn(a, b, c) {
+export function turn(a, b, c) {
   const ux = b[0] - a[0], uy = b[1] - a[1];
   const vx = c[0] - b[0], vy = c[1] - b[1];
   const d = (ux * vx + uy * vy) / (Math.hypot(ux, uy) * Math.hypot(vx, vy) || 1);
   return Math.acos(Math.max(-1, Math.min(1, d)));
 }
 
-class Heap {
+export class Heap {
   constructor() { this.a = []; }
   get size() { return this.a.length; }
   push(item) {
@@ -292,6 +293,7 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
 
   // One long route for the train.
   const routes = [];
+  let yardProblems = [];
   const graph = buildRailGraph(railWays, proj.project, r);
   const longest = longestRoute(graph);
   if (longest && longest.len > 1500) {
@@ -301,6 +303,16 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
     if (graph.exits.has(longest.nodes[0]) || nearEdge(longest.pts[0], r)) route.e0 = 1;
     if (graph.exits.has(longest.nodes[last]) || nearEdge(longest.pts[last], r)) route.e1 = 1;
     routes.push(route);
+  }
+
+  // Rail yards, sidings and spurs where cars are stored and shunted.
+  let yards = [];
+  if (settings.yards) {
+    const osmYards = (raw.elements || []).filter((el) => el.type === 'node' && el.tags?.railway === 'yard' && el.tags.name)
+      .map((el) => ({ name: el.tags.name, operator: el.tags.operator, lat: el.lat, lon: el.lon }));
+    const found = findYards(railWays, graph, proj.project, settings.yards, osmYards);
+    yards = found.yards;
+    yardProblems = found.problems;
   }
 
   // Harbour: berths (moved onto the matching named OpenStreetMap feature when there is one),
@@ -323,7 +335,9 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
         }
       }
       const [x, y] = proj.project(ll[0], ll[1]);
-      return { id: b.id, name: b.name, ships: b.ships, x, y };
+      // container ships come right in alongside so the cranes can reach them: half the beam plus a little
+      const pullToQuay = b.alongside ? (hc.ships?.[b.ships]?.beam || 30) / 2 + 3 : undefined;
+      return { id: b.id, name: b.name, ships: b.ships, x, y, pullToQuay };
     });
     const { berths: laid, problems } = harbourLanes(map, {
       entrance: proj.project(...hc.entrance),
@@ -331,6 +345,14 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
       berths,
     });
     harbour = { berths: laid, osmMatched: found, problems, calls: [] };
+    // the container terminal's stacking area (read off the aerial photo), in map metres
+    if (hc.terminal?.stacks) {
+      const st = hc.terminal.stacks;
+      const [tx, ty] = proj.project(st.lat, st.lon);
+      harbour.terminal = { ...st, name: hc.terminal.name, berth: hc.terminal.berth, x: q(tx), y: q(ty) };
+      delete harbour.terminal.lat;
+      delete harbour.terminal.lon;
+    }
     // real ship calls from a public schedule (cruise ships), at the berths we drew lanes to
     if (hc.realCalls && callsCsv) {
       const ids = new Set(laid.filter((b) => b.lane).map((b) => b.id));
@@ -373,5 +395,7 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
     routes,
     ferry: ferry ? { p: flat(ferry.pts), osmLen: Math.round(ferry.osmLen) } : null,
     harbour,
+    yards,
+    yardProblems,
   };
 }

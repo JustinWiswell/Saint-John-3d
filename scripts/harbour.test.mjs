@@ -37,3 +37,21 @@ test('simplify and smooth keep the ends', () => {
   assert.deepEqual(s[0], [0, 0]);
   assert.deepEqual(s[s.length - 1], [20, 20]);
 });
+
+test('quay edge: finds a straight quay, lines up with it and measures the land behind it', async () => {
+  const { quayEdge } = await import('./harbour.mjs');
+  // 4 m grid, water everywhere except a 40 m deep pier for y in [200, 240)
+  const cell = 4;
+  const w = 200;
+  const h = 200;
+  const g = new Uint8Array(w * h).fill(1);
+  for (let r = 50; r < 60; r++) for (let c = 0; c < w; c++) g[r * w + c] = 0;
+  const F = { g, w, h, cell, r: { minX: 0, minY: 0 } };
+  // ship lane ends at (400, 120) in the water; the heading guess is 10 degrees off
+  const fit = quayEdge(F, [400, 120], 0.17);
+  assert.ok(fit);
+  assert.ok(Math.abs(Math.sin(fit.heading)) < 0.05, `heading ${fit.heading}`);
+  assert.ok(Math.abs(fit.edge[1] - 200) < 5, `edge at ${fit.edge[1]}`);
+  assert.ok(fit.n[1] > 0.99);
+  assert.ok(Math.abs(fit.depth - 40) < 6, `depth ${fit.depth}`);
+});

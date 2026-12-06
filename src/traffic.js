@@ -4,12 +4,16 @@
 // Every position comes from the clock (see traffic-sim.js), never from frame-by-frame nudging,
 // so movement stays smooth at any frame rate and at 10x or 60x.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import {
+  carGeometry, shipGeometry, glowMaterial, flatQuad, ribbon, pulse, ZERO,
+} from './traffic-geom.js';
 import {
   Path, trainPlan, ferryPlan, makeConsist, localSeconds, extendFlat,
   trapezoid, timedTrip, berthSchedule, containerTrainPlan, rand, realSchedule, avoiding, latestOf,
   together, liveCallsFor,
 } from './traffic-sim.js';
+import { YardSet } from './yards.js';
+import { Terminal } from './terminal.js';
 
 // Live ship calls worked out from the free Open Waters AIS feed every 15 minutes by a GitHub
 // Action (scripts/live-ships.mjs), kept on the repo's live-data branch. Public data, no key.
@@ -27,165 +31,14 @@ async function fetchLive(url) {
 
 const TRACK_COLOR = 0x5d544c;
 const TRACK_ORDER = -3.5; // above roads, below road markings (see LAYERS in world.js)
-const GLOW = 0xff1fcf; // same magenta as a selected lot
-
-// ---------- geometry ----------
-
-/** Box (l long along +x, h tall, w wide) with its own colour, centred at (x, y + h/2, z). */
-function box(l, h, w, x, y, color, z = 0) {
-  const g = new THREE.BoxGeometry(l, h, w).toNonIndexed();
-  g.translate(x, y + h / 2, z);
-  return paint(g, color);
-}
-function paint(g, color) {
-  const c = new THREE.Color(color);
-  const n = g.attributes.position.count;
-  const col = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  g.deleteAttribute('uv');
-  return g;
-}
-function trucks(len) {
-  const t = 0x26282b;
-  return [box(3, 1, 2.6, -len / 2 + 2.6, 0, t), box(3, 1, 2.6, len / 2 - 2.6, 0, t)];
-}
-
-function carGeometry(type, len) {
-  const parts = trucks(len);
-  if (type === 'loco') {
-    parts.push(box(len - 0.6, 3.2, 3.1, 0, 1, 0x7d2a22));
-    parts.push(box(4, 0.9, 3.1, len / 2 - 3.6, 4.2, 0x7d2a22)); // cab roof
-    parts.push(box(0.2, 0.9, 2.6, len / 2 - 1.55, 3.3, 0x1b2430)); // windscreen
-    parts.push(box(len - 0.6, 0.35, 3.15, 0, 2.2, 0xe0b43a)); // stripe
-  } else if (type === 'tank') {
-    const c = new THREE.CylinderGeometry(1.5, 1.5, len - 1, 12).toNonIndexed();
-    c.rotateZ(Math.PI / 2);
-    c.translate(0, 2.7, 0);
-    parts.push(paint(c, 0x34373c));
-  } else if (type === 'box') {
-    parts.push(box(len - 0.4, 3.4, 3.1, 0, 1, 0x7a4a32));
-  } else if (type === 'well') {
-    // container well car: white here, tinted per car with instance colours
-    parts.push(box(len - 0.4, 0.8, 3, 0, 0.9, 0x55585c));
-    parts.push(box(len - 1.6, 2.6, 2.5, 0, 1.4, 0xffffff));
-    parts.push(box(len - 1.6, 2.6, 2.5, 0, 4.0, 0xe8e8e8));
-  } else {
-    parts.push(box(len - 0.4, 3.1, 3.2, 0, 1, 0xa9a397)); // covered hopper (potash, grain)
-    parts.push(box(len - 1.4, 0.5, 2.2, 0, 4.1, 0x8f897d));
-  }
-  return mergeGeometries(parts);
-}
-
-/** Simple low-poly ships, bow towards +x. */
-function shipGeometry(kind, L, B) {
-  const p = [];
-  const bow = (h, color, y = 0) => {
-    // a narrower block at the bow, so the hull reads as a ship from above
-    p.push(box(L * 0.12, h, B * 0.62, L / 2 - L * 0.06, y, color));
-  };
-  if (kind === 'ferry') {
-    p.push(box(L * 0.88, 4, B, -L * 0.06, 0, 0x1d2c4a), box(L * 0.86, 4, B, -L * 0.07, 4, 0xf2f2f0));
-    bow(8, 0xf2f2f0);
-    p.push(box(L * 0.58, 7, B * 0.9, -L * 0.11, 8, 0xf4f4f2));
-    p.push(box(L * 0.13, 3.5, B, L * 0.13, 15, 0xe9e9e6), box(L * 0.126, 1.1, B * 0.98, L * 0.131, 16.4, 0x1b2430));
-    p.push(box(6, 7, 5, -L * 0.23, 15, 0x34373c));
-    return mergeGeometries(p);
-  }
-  if (kind === 'tug') {
-    p.push(box(L * 0.85, 3, B, -L * 0.07, 0, 0x2b2b2b), box(L * 0.85, 1.2, B, -L * 0.07, 3, 0xb3261e));
-    bow(4.2, 0xb3261e);
-    p.push(box(L * 0.35, 4, B * 0.7, L * 0.05, 4.2, 0xf2f2f0), box(L * 0.36, 1, B * 0.72, L * 0.05, 6.4, 0x1b2430));
-    return mergeGeometries(p);
-  }
-  if (kind === 'cruise') {
-    p.push(box(L * 0.88, 6, B, -L * 0.06, 0, 0x1d2c4a), box(L * 0.88, 8, B, -L * 0.06, 6, 0xf7f7f5));
-    bow(12, 0xf7f7f5);
-    for (let d = 0; d < 4; d++) p.push(box(L * (0.72 - d * 0.08), 4, B * (0.92 - d * 0.06), -L * 0.08, 14 + d * 4, d % 2 ? 0xeaeaea : 0xffffff));
-    p.push(box(L * 0.7, 1, B * 0.95, -L * 0.08, 16, 0x2f4b6e)); // windows band
-    p.push(box(12, 8, 8, -L * 0.3, 30, 0xb3261e));
-    return mergeGeometries(p);
-  }
-  const hull = { container: 0x23395b, bulk: 0x6b2622, tanker: 0x7a2420, cargo: 0x2e5a43 }[kind] || 0x333333;
-  p.push(box(L * 0.88, 8, B, -L * 0.06, 0, hull), box(L * 0.88, 1.4, B, -L * 0.06, 8, 0x2b2b2b));
-  bow(9.4, hull);
-  // bridge and funnel at the stern
-  p.push(box(L * 0.09, 14, B * 0.92, -L * 0.42, 9.4, 0xf2f2f0), box(L * 0.092, 1.4, B * 0.94, -L * 0.42, 20, 0x1b2430));
-  p.push(box(5, 6, 5, -L * 0.47, 23.4, 0x3a3d42));
-  if (kind === 'container') {
-    const colours = [0xb3261e, 0x1f6feb, 0x2e8b57, 0xe0b43a, 0x7a4a32, 0x6b6f76, 0xd9822b, 0x14417a];
-    const bays = Math.floor((L * 0.72) / 13);
-    for (let i = 0; i < bays; i++) {
-      const x = -L * 0.34 + 10 + i * 13;
-      const h = 5 + ((i * 7) % 4) * 2.6;
-      p.push(box(12, h, B * 0.9, x, 9.4, colours[(i * 5) % colours.length]));
-    }
-  } else if (kind === 'bulk' || kind === 'cargo') {
-    const n = kind === 'bulk' ? 7 : 4;
-    for (let i = 0; i < n; i++) p.push(box(L * 0.06, 1.6, B * 0.6, -L * 0.3 + i * (L * 0.68) / n + 8, 9.4, 0x8a8f96));
-    if (kind === 'cargo') for (let i = 0; i < 3; i++) p.push(box(2, 14, 2, -L * 0.22 + i * L * 0.2, 9.4, 0xe0b43a));
-  } else if (kind === 'tanker') {
-    p.push(box(L * 0.7, 1.2, 2, -L * 0.02, 9.4, 0x8a8f96)); // pipe deck
-    p.push(box(L * 0.05, 6, 3, L * 0.05, 9.4, 0x8a8f96)); // manifold crane
-  }
-  return mergeGeometries(p);
-}
-
-let glowTex = null;
-function glowTexture() {
-  if (glowTex) return glowTex;
-  const c = document.createElement('canvas');
-  c.width = c.height = 64;
-  const g = c.getContext('2d');
-  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.45, 'rgba(255,255,255,0.55)');
-  grad.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
-  glowTex = new THREE.CanvasTexture(c);
-  return glowTex;
-}
-const glowMaterial = () => new THREE.MeshBasicMaterial({
-  color: GLOW, map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.9,
-});
-const flatQuad = () => {
-  const g = new THREE.PlaneGeometry(1, 1);
-  g.rotateX(-Math.PI / 2);
-  return g;
-};
-
-/** Flat ribbon along a polyline (mitred joins), for the track bed. */
-function ribbon(pos, flatDm, hw) {
-  const n = flatDm.length / 2;
-  const P = [];
-  for (let i = 0; i < n; i++) P.push([flatDm[2 * i] / 10, -flatDm[2 * i + 1] / 10]);
-  const side = [];
-  for (let i = 0; i < n; i++) {
-    const a = P[Math.max(0, i - 1)];
-    const b = P[Math.min(n - 1, i + 1)];
-    let dx = b[0] - a[0];
-    let dz = b[1] - a[1];
-    const l = Math.hypot(dx, dz) || 1;
-    dx /= l; dz /= l;
-    side.push([-dz * hw, dx * hw]);
-  }
-  for (let i = 1; i < n; i++) {
-    const [ax, az] = P[i - 1];
-    const [bx, bz] = P[i];
-    const [sax, saz] = side[i - 1];
-    const [sbx, sbz] = side[i];
-    pos.push(ax + sax, 0, az + saz, ax - sax, 0, az - saz, bx + sbx, 0, bz + sbz);
-    pos.push(ax - sax, 0, az - saz, bx - sbx, 0, bz - sbz, bx + sbx, 0, bz + sbz);
-  }
-}
-
-const pulse = () => 0.5 + 0.5 * Math.sin(performance.now() / 260);
-const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 
 // ---------- vehicles ----------
 // Each vehicle: update(t), position() -> { x, z, offMap }, points() for tapping,
 // setHighlight(on), name, status(t, fmt).
+
+const bm = new THREE.Matrix4();
+const bt = new THREE.Matrix4();
+const bs = new THREE.Matrix4();
 
 class Train {
   constructor(layer, { name, path, consist, plan, colours, describe }) {
@@ -201,12 +54,22 @@ class Train {
     for (const [type, { len, cars }] of byType) {
       const im = new THREE.InstancedMesh(carGeometry(type, len), this.mat, cars.length);
       im.frustumCulled = false; // the train moves; its bounds would go stale
-      if (type === 'well' && colours) {
-        const c = new THREE.Color();
-        cars.forEach((_, i) => im.setColorAt(i, c.setHex(colours[Math.floor(rand(i, 7) * colours.length)])));
-      }
       layer.group.add(im);
       this.meshes.push({ im, cars });
+    }
+    // boxes on the container well cars, two high, drawn separately so the train can be
+    // loaded and unloaded (plan.at(t).load = 0..1)
+    this.wells = consist.cars.filter((c) => c.type === 'well');
+    if (this.wells.length) {
+      const g = new THREE.BoxGeometry(1, 1, 1);
+      g.translate(0, 0.5, 0);
+      g.deleteAttribute('uv');
+      this.boxes = new THREE.InstancedMesh(g, new THREE.MeshLambertMaterial({ color: 0xffffff }), this.wells.length * 2);
+      this.boxes.frustumCulled = false;
+      const c = new THREE.Color();
+      const list = colours || [0x888888];
+      for (let i = 0; i < this.wells.length * 2; i++) this.boxes.setColorAt(i, c.setHex(list[Math.floor(rand(i, 7) * list.length)]));
+      layer.group.add(this.boxes);
     }
     this.glow = new THREE.InstancedMesh(flatQuad(), glowMaterial(), consist.cars.length);
     this.glow.frustumCulled = false;
@@ -214,6 +77,7 @@ class Train {
     this.glow.renderOrder = 1;
     layer.group.add(this.glow);
     this.centres = consist.cars.map(() => ({ x: 0, z: 0, on: false }));
+    this.wells.forEach((c, i) => { c.wellIndex = i; });
     this.state = { b: 0 };
   }
 
@@ -230,6 +94,7 @@ class Train {
       this.glow.material.opacity = 0.55 + 0.4 * k;
       this.mat.emissive.setRGB(0.35 + 0.25 * k, 0.03, 0.28 + 0.2 * k);
     }
+    const loaded = this.boxes ? Math.round((this.state.load ?? 1) * this.wells.length * 2) : 0;
     for (const { im, cars } of this.meshes) {
       for (let i = 0; i < cars.length; i++) {
         const c = cars[i];
@@ -255,9 +120,19 @@ class Train {
           if (glowOn) this.glow.setMatrixAt(c.index, ZERO);
         }
         im.setMatrixAt(i, m);
+        if (c.type === 'well' && this.boxes) {
+          // two boxes per car; the front cars are loaded first
+          const w = c.wellIndex;
+          for (let k = 0; k < 2; k++) {
+            const on = ctr.on && w * 2 + k < loaded;
+            if (on) bm.copy(m).multiply(bt.makeTranslation(0, 1.4 + k * 2.65, 0)).multiply(bs.makeScale(c.len - 4, 2.6, 2.5));
+            this.boxes.setMatrixAt(w * 2 + k, on ? bm : ZERO);
+          }
+        }
       }
       im.instanceMatrix.needsUpdate = true;
     }
+    if (this.boxes) this.boxes.instanceMatrix.needsUpdate = true;
     if (glowOn) this.glow.instanceMatrix.needsUpdate = true;
   }
 
@@ -403,6 +278,8 @@ export class TrafficLayer {
     const harbour = this.buildHarbour(data.harbour, settings.harbour);
     this.buildContainerTrain(data.routes?.find((r) => r.name === 'container'), settings.harbour, harbour);
     this.buildFerry(data.ferry, settings.ferry);
+    this.buildTerminal(data.harbour, settings.harbour, harbour);
+    this.buildYards(data.yards, settings.yards);
   }
 
   buildMainTrain(route, cfg = {}) {
@@ -444,9 +321,27 @@ export class TrafficLayer {
         if (st.where === 'out') return `Carrying boxes from ${berth} inland`;
         if (st.where === 'in') return `Bringing boxes to ${berth} · arrives ${fmt(st.next)}`;
         if (st.where === 'away') return `Inland, back ${fmt(st.next)}`;
-        return `Loading at ${berth}${st.next ? ` · leaves ${fmt(st.next)}` : ''}`;
+        const boxes = `${Math.round((st.load ?? 0) * n * 2)} of ${n * 2} boxes on`;
+        if (st.next) return `Loading at ${berth} · ${boxes} · leaves ${fmt(st.next)}`;
+        return `Unloading at ${berth} · ${boxes}`;
       },
     }));
+  }
+
+  buildTerminal(h, cfg, harbour) {
+    const t = h?.terminal;
+    const sched = harbour?.schedules?.get(t?.berth);
+    const berth = h?.berths?.find((b) => b.id === t?.berth);
+    if (!t || !sched || !berth) return;
+    this.terminal = new Terminal(this, { berth, t, schedule: sched, shipType: cfg.ships?.[berth.ships] || {}, cfg: cfg.terminal || {} });
+    this.terminal.name = t.name || 'Container terminal';
+    this.vehicles.push(this.terminal);
+  }
+
+  buildYards(yards, cfg) {
+    if (!yards?.length) return;
+    this.yardSet = new YardSet(this.group, yards, cfg || {});
+    this.vehicles.push(...this.yardSet.yards);
   }
 
   buildHarbour(h, cfg) {
@@ -620,6 +515,7 @@ export class TrafficLayer {
     if (!this.loaded || !this.group.visible) return;
     const t = localSeconds(this.now());
     for (const v of this.vehicles) v.update(t);
+    this.yardSet?.flush();
   }
 
   onMap(x, z) {

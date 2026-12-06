@@ -227,6 +227,15 @@ export function berthSchedule(index, type, transit) {
       }
       return null;
     },
+    /** Every call that overlaps the time from a to b. */
+    around(a, b) {
+      const out = [];
+      for (let k = Math.floor(a / P) - 1; k <= Math.floor(b / P) + 1; k++) {
+        const c = call(k);
+        if (c && c.end > a && c.start < b) out.push(c);
+      }
+      return out;
+    },
   };
 }
 
@@ -261,6 +270,11 @@ export function realSchedule(calls, transit) {
     latest(t) { return list[last(t)] || null; },
     /** The next call that starts after t, or null. */
     next(t) { return list[last(t) + 1] || null; },
+    around(a, b) {
+      const out = [];
+      for (let k = last(b); k >= 0 && list[k].end > a - 7 * 86400; k--) if (list[k].end > a) out.push(list[k]);
+      return out.reverse();
+    },
     /** True if a ship of this schedule is in the berth or its lane at any time between a and b. */
     busy(a, b) {
       const i = last(b);
@@ -284,6 +298,7 @@ export function avoiding(sched, real, margin = 3600) {
       }
       return null;
     },
+    around(a, b) { return sched.around(a, b).filter(ok); },
   };
 }
 
@@ -316,6 +331,7 @@ export function liveCallsFor(live, berthId, nowMs, maxAgeHours = 6) {
 /** Whichever of several schedules had the most recent call begin by t (for the tugs). */
 export function latestOf(scheds) {
   return {
+    around(a, b) { return scheds.flatMap((s) => (s?.around ? s.around(a, b) : [])); },
     latest(t) {
       let best = null;
       for (const s of scheds) { const c = s?.latest(t); if (c && (!best || c.start > best.start)) best = c; }
@@ -340,17 +356,215 @@ export function containerTrainPlan(schedule, routeLen, trainLen, cfg = {}) {
     const back = Math.max(out + 2 * leg.T + 600, c.depart - before);
     return { out, back };
   };
+  // boxes on the train (0..1): loaded over the hours before it leaves, carried out and back
+  // (export boxes come in for the next ship), then lifted off over a couple of hours
+  const loadH = (cfg.loadHours ?? 3) * 3600;
+  const unloadH = (cfg.unloadHours ?? 2) * 3600;
+  const ramp = (x) => Math.min(1, Math.max(0, x));
   return {
     D, legTime: leg.T,
     at(t) {
       const c = schedule.latest(t);
-      if (!c) return { b: 0, dir: 1, moving: false, where: 'terminal' };
+      if (!c) return { b: 0, dir: 1, moving: false, where: 'terminal', load: 0 };
       const { out, back } = times(c);
-      if (t < out) return { b: 0, dir: 1, moving: false, where: 'terminal', next: out };
-      if (t < out + leg.T) return { b: leg.at(t - out), dir: 1, moving: true, where: 'out' };
-      if (t < back - leg.T) return { b: D, dir: -1, moving: false, where: 'away', next: back - leg.T };
-      if (t < back) return { b: D - leg.at(t - (back - leg.T)), dir: -1, moving: true, where: 'in', next: back };
-      return { b: 0, dir: 1, moving: false, where: 'terminal' };
+      if (t < out) {
+        // still unloading what it brought last time, then loading for this trip
+        const prev = schedule.latest(c.start - 1);
+        const pb = prev ? times(prev).back : -Infinity;
+        const unload = t < pb + unloadH ? 1 - ramp((t - pb) / unloadH) : 0;
+        return { b: 0, dir: 1, moving: false, where: 'terminal', next: out, load: Math.max(unload, ramp(1 - (out - t) / loadH)) };
+      }
+      if (t < out + leg.T) return { b: leg.at(t - out), dir: 1, moving: true, where: 'out', load: 1 };
+      if (t < back - leg.T) return { b: D, dir: -1, moving: false, where: 'away', next: back - leg.T, load: 1 };
+      if (t < back) return { b: D - leg.at(t - (back - leg.T)), dir: -1, moving: true, where: 'in', next: back, load: 1 };
+      return { b: 0, dir: 1, moving: false, where: 'terminal', load: 1 - ramp((t - back) / unloadH) };
     },
   };
+}
+
+// ---------- rail yards ----------
+
+const clamp01 = (x) => Math.min(1, Math.max(0, x));
+
+/**
+ * Cars stored in a yard, as a pure function of the clock. Every `E` seconds the yard switcher
+ * works one track (bigger tracks more often), setting it to a new number of cars around the
+ * yard's usual fill (with a gentle daily swing). The count on a track is whatever the latest
+ * move on it left, found by looking back through the moves, so any moment has one answer and
+ * scrubbing the clock back and forth always shows the same yard.
+ * tracks: [{ cap }]; opts: { fill, everySec, seed, lookback }.
+ */
+export function yardPlan(tracks, opts = {}) {
+  const n = tracks.length;
+  const seed = opts.seed | 0;
+  const fill = opts.fill ?? 0.5;
+  // few tracks = fewer moves (a one-track spur isn't switched every 20 minutes)
+  const E = (opts.everySec || 1200) * Math.min(6, Math.max(1, 20 / Math.max(1, n)));
+  const off = rand(seed, 991) * E;
+  const lookback = opts.lookback || 1500;
+  const cum = [];
+  let total = 0;
+  for (const t of tracks) { total += t.cap; cum.push(total); }
+  const pickTrack = (m) => {
+    const r = rand(m, seed + 17) * total;
+    let lo = 0; let hi = n - 1;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] > r) hi = mid; else lo = mid + 1; }
+    return lo;
+  };
+  const usual = (t) => fill + 0.08 * Math.sin((2 * Math.PI * t) / 86400 + seed);
+  const start = (m) => off + m * E;
+  const target = (m, i) => Math.round(tracks[i].cap * clamp01(usual(start(m)) + (rand(m, seed + 29) - 0.5) * 0.7));
+  const initial = (i) => Math.round(tracks[i].cap * clamp01(fill + (rand(i, seed + 3) - 0.5) * 0.6));
+  /** Cars on every track once move m (and all before it) is done. */
+  const after = (m) => {
+    const counts = new Int16Array(n);
+    const set = new Uint8Array(n);
+    let left = n;
+    for (let k = m; k > m - lookback && left; k--) {
+      const i = pickTrack(k);
+      if (!set[i]) { set[i] = 1; counts[i] = target(k, i); left--; }
+    }
+    if (left) for (let i = 0; i < n; i++) if (!set[i]) counts[i] = initial(i);
+    return counts;
+  };
+  /** Cars on track i just before move m. */
+  const before = (m, i) => {
+    for (let k = m - 1; k > m - lookback; k--) if (pickTrack(k) === i) return target(k, i);
+    return initial(i);
+  };
+  return {
+    E, n, start, after, before,
+    index: (t) => Math.floor((t - off) / E),
+    move(m) {
+      const track = pickTrack(m);
+      return { m, start: start(m), track, from: before(m, track), to: target(m, track) };
+    },
+  };
+}
+
+/**
+ * One switching move, as distances along the switcher's path (the way in from the yard throat,
+ * then the track to its far end). Car k on a track sits k cars in from the far end.
+ * Adding cars: the switcher shoves the cut in until it couples to the cars already there, leaves
+ * it, and runs back light. Taking cars: it runs in light, couples, and pulls the cut back out.
+ * Returns { T, at(u) } where at gives the switcher's front, the cut's far end (or null when
+ * no cut is moving) and how many cars to draw parked.
+ */
+export function shuntMotion(move, A, L, o = {}) {
+  const p = o.pitch || 19;
+  const loco = o.locoLen || 18;
+  const v = o.speed || 3.3;
+  const dwell = o.dwell ?? 60;
+  const c0 = move.from;
+  const c1 = move.to;
+  const n = Math.abs(c1 - c0);
+  const edge = (c) => A + L - 4 - c * p; // lead-side end of c cars parked from the far end
+  if (!n) return { T: 0, at: () => ({ front: loco, cut: null, parked: c1, moving: false }) };
+  const fit = (D) => {
+    // keep the whole move inside the time it has
+    const speed = Math.max(v, (2 * D) / Math.max(60, (o.maxT || 1e9) - dwell - 60));
+    return trapezoid(Math.max(0.1, D), speed, o.accel || 0.3);
+  };
+  if (c1 > c0) {
+    const f0 = loco + n * p;
+    const f1 = Math.max(f0, edge(c0));
+    const leg = fit(f1 - f0);
+    const T = 2 * leg.T + dwell;
+    return {
+      T, n, adding: true,
+      at(u) {
+        if (u < leg.T) { const f = f0 + leg.at(u); return { front: f - n * p, cut: f, parked: c0, moving: true }; }
+        if (u < leg.T + dwell) return { front: f1 - n * p, cut: f1, parked: c0, moving: false };
+        if (u < T) return { front: f1 - n * p - leg.at(u - leg.T - dwell), cut: null, parked: c1, moving: true };
+        return { front: loco, cut: null, parked: c1, moving: false };
+      },
+    };
+  }
+  const f1 = Math.max(loco, edge(c0));
+  const leg = fit(f1 - loco);
+  const T = 2 * leg.T + dwell;
+  return {
+    T, n, adding: false,
+    at(u) {
+      if (u < leg.T) return { front: loco + leg.at(u), cut: null, parked: c0, moving: true };
+      if (u < leg.T + dwell) return { front: f1, cut: null, parked: c0, moving: false };
+      if (u < T) { const back = leg.at(u - leg.T - dwell); return { front: f1 - back, cut: f1 - back + n * p, parked: c1, moving: true }; }
+      return { front: loco, cut: null, parked: c1, moving: false };
+    },
+  };
+}
+
+// ---------- container terminal ----------
+
+/**
+ * Boxes in the terminal's stacks and what the ship-to-shore cranes are doing, from the
+ * container ship calls. Per call (estimates): export boxes arrive by truck and train over the
+ * days before the ship, cranes lift the import boxes off and then load the exports, and the
+ * imports leave over the days after.
+ * cfg: { baseBoxes, movesPerCall, cranes, movesPerCranePerHour, gateDays }
+ */
+export function terminalPlan(schedule, cfg = {}) {
+  const base = cfg.baseBoxes ?? 700;
+  const moves = cfg.movesPerCall ?? 880;
+  const half = moves / 2;
+  const gate = (cfg.gateDays ?? 3) * 86400;
+  const cranes = cfg.cranes ?? 3;
+  const rate = cfg.movesPerCranePerHour ?? 25;
+  const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
+  const work = (c) => {
+    // cranes start half an hour after the ship is tied up and finish half an hour before it sails
+    const a = c.arrive + 1800;
+    const b = Math.max(a + 3600, c.depart - 1800);
+    const need = moves / (cranes * rate) * 3600; // hours of crane work for this call
+    const end = Math.min(b, a + need);
+    return { a, mid: (a + end) / 2, end };
+  };
+  return {
+    work,
+    /** Boxes in the stacks at time t. */
+    boxes(t) {
+      let n = base;
+      for (const c of schedule.around(t - gate - 86400, t + gate + 86400)) {
+        const w = work(c);
+        n += half * smooth((t - (w.a - gate)) / gate); // exports trucked and railed in
+        n += half * clamp01((t - w.a) / (w.mid - w.a)); // imports lifted off the ship
+        n -= half * clamp01((t - w.mid) / (w.end - w.mid)); // exports loaded on
+        n -= half * smooth((t - w.end) / gate); // imports leave
+      }
+      return Math.max(0, Math.round(n));
+    },
+    /** What the cranes are doing: null, or { c, discharging, progress 0..1, since } */
+    cranes(t) {
+      for (const c of schedule.around(t - 86400, t + 1)) {
+        const w = work(c);
+        if (t >= w.a && t < w.end) {
+          const discharging = t < w.mid;
+          return { c, discharging, since: discharging ? w.a : w.mid, until: discharging ? w.mid : w.end, w };
+        }
+      }
+      return null;
+    },
+  };
+}
+
+/**
+ * Where one crane's spreader is during a lift cycle (u = 0..1 through the cycle).
+ * Returns { s: 0 = over the ship slot .. 1 = over the quay, h: 0 = down .. 1 = up high, box }.
+ * Discharging: lower onto the ship, hoist, run to the quay, lower, let go, run back empty.
+ * Loading: the same with the box carried the other way.
+ */
+export function liftCycle(u, discharging) {
+  const k = (a, b) => clamp01((u - a) / (b - a));
+  const e = (x) => x * x * (3 - 2 * x);
+  let s; let h; let carried;
+  if (u < 0.12) { s = 0; h = 1 - e(k(0, 0.12)); carried = false; }
+  else if (u < 0.2) { s = 0; h = 0; carried = u >= 0.16; }
+  else if (u < 0.32) { s = 0; h = e(k(0.2, 0.32)); carried = true; }
+  else if (u < 0.55) { s = e(k(0.32, 0.55)); h = 1; carried = true; }
+  else if (u < 0.67) { s = 1; h = 1 - e(k(0.55, 0.67)); carried = true; }
+  else if (u < 0.75) { s = 1; h = 0; carried = u < 0.71; }
+  else if (u < 0.85) { s = 1; h = e(k(0.75, 0.85)); carried = false; }
+  else { s = 1 - e(k(0.85, 1)); h = 1; carried = false; }
+  if (!discharging) { s = 1 - s; }
+  return { s, h, box: carried };
 }

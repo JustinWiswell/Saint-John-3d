@@ -34,10 +34,12 @@
       {
         "id": "rodney",
         "name": "Rodney Container Terminal",
-        "lat": 45.2596,
-        "lon": -66.064,
+        "lat": 45.2645,
+        "lon": -66.0645,
         "ships": "container",
-        "containerTrain": true
+        "containerTrain": true,
+        "note": "Moved Dec 6 to where the ship-to-shore cranes stand in the 2020 GeoNB aerial photo (cranes at about 45.2640, -66.0652; ships lie on the river side).",
+        "alongside": true
       },
       {
         "id": "potash",
@@ -84,8 +86,9 @@
         "label": "Container ship",
         "length": 200,
         "beam": 30,
-        "everyHours": 30,
-        "dwellHours": 14
+        "everyHours": 56,
+        "dwellHours": 14,
+        "comment": "About 3 container ship calls a week (estimate from 239,364 TEU in 2025, ~880 box moves per call)."
       },
       "bulk": {
         "label": "Potash bulk carrier",
@@ -131,7 +134,9 @@
       "cars": 24,
       "maxSpeedKmh": 25,
       "leavesHoursAfterShip": 4,
-      "arrivesHoursBeforeShipLeaves": 3
+      "arrivesHoursBeforeShipLeaves": 3,
+      "loadHours": 3,
+      "unloadHours": 2
     },
     "realCalls": {
       "file": "cruise-schedule.csv",
@@ -142,6 +147,115 @@
         "LW": "longwharf"
       },
       "note": "Real cruise calls replace the simulated cruise ships; at other berths they take the place of any simulated call that would overlap."
+    },
+    "terminal": {
+      "comment": "Estimates. 239,364 TEU in 2025 (DP World, Mar 2026) = about 137,000 boxes a year at 1.75 TEU per box, about 3 calls a week, so about 880 box moves per call. 4 ship-to-shore cranes (2 in the 2020 GeoNB photo + 2 delivered in 2023), 3 working a ship at about 25 moves an hour each. The 2020 GeoNB photo shows about 250 boxes in the stacks, about 2 days of that year's volume; at today's volume that is about 500 to 1,200 boxes through a ship cycle (baseBoxes = long-stay and empty boxes on top of the boxes for each call). The stacking area is the paved yard in that photo (the 2026 terminal is larger after the West Side Modernization).",
+      "name": "Container terminal (DP World Saint John)",
+      "berth": "rodney",
+      "baseBoxes": 50,
+      "movesPerCall": 880,
+      "cranesOnQuay": 4,
+      "cranes": 3,
+      "movesPerCranePerHour": 25,
+      "gateDays": 3,
+      "stacks": {
+        "lat": 45.262881,
+        "lon": -66.066625,
+        "headingDeg": -53.8,
+        "blocks": 5,
+        "rows": 6,
+        "bays": 17,
+        "tiers": 4
+      }
     }
+  },
+  "yards": {
+    "comment": "Stored rail cars and yard switching. Track comes from OpenStreetMap (railway=rail with service=yard/siding/spur). Each track goes to the nearest anchor below within its radius. fill = share of the yard's room that is usually taken: Island Yard's comes from the 2020 GeoNB aerial photo; the others are estimates. Car counts and switching moves are simulated.",
+    "carPitch": 19,
+    "maxCarsPerTrack": 70,
+    "minYardCars": 20,
+    "shuntEveryMinutes": 20,
+    "switcherKmh": 12,
+    "otherName": "Rail spur",
+    "otherKind": "industrial",
+    "otherFill": 0.3,
+    "anchors": [
+      {
+        "name": "Island Yard",
+        "operator": "CN",
+        "lat": 45.2906,
+        "lon": -66.0465,
+        "radiusKm": 1.6,
+        "kind": "freight",
+        "fill": 0.6,
+        "note": "About 60% full in the 2020 GeoNB aerial photo"
+      },
+      {
+        "name": "Dever Road Yard",
+        "operator": "NB Southern Railway",
+        "lat": 45.2566,
+        "lon": -66.1162,
+        "radiusKm": 1.6,
+        "kind": "freight",
+        "fill": 0.45
+      },
+      {
+        "name": "Bayshore Yard",
+        "operator": "NB Southern Railway",
+        "lat": 45.248,
+        "lon": -66.0683,
+        "radiusKm": 0.8,
+        "kind": "mixed",
+        "fill": 0.5
+      },
+      {
+        "name": "Container terminal rail tracks",
+        "operator": "DP World / NB Southern Railway",
+        "lat": 45.262,
+        "lon": -66.069,
+        "radiusKm": 0.45,
+        "kind": "intermodal",
+        "fill": 0.5,
+        "note": "On-dock rail at the West Side container terminal"
+      },
+      {
+        "name": "West Side port tracks",
+        "operator": "Port Saint John",
+        "lat": 45.2585,
+        "lon": -66.0645,
+        "radiusKm": 0.35,
+        "kind": "mixed",
+        "fill": 0.35
+      },
+      {
+        "name": "Barrack Point potash tracks",
+        "operator": "CN",
+        "lat": 45.269,
+        "lon": -66.0575,
+        "radiusKm": 1.0,
+        "kind": "potash",
+        "fill": 0.5,
+        "note": "Track down to the potash terminal at Lower Cove"
+      },
+      {
+        "name": "East Saint John industrial spurs",
+        "operator": "CN",
+        "lat": 45.279,
+        "lon": -66.033,
+        "radiusKm": 1.5,
+        "kind": "industrial",
+        "fill": 0.4,
+        "note": "Refinery, paper mill and terminal sidings"
+      },
+      {
+        "name": "Pulp mill sidings",
+        "operator": "NB Southern Railway",
+        "lat": 45.2605,
+        "lon": -66.096,
+        "radiusKm": 0.6,
+        "kind": "industrial",
+        "fill": 0.45
+      }
+    ]
   }
 }
