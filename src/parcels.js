@@ -101,7 +101,7 @@ export class ParcelLayer {
     const fill = new THREE.BufferGeometry();
     fill.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     this.highlight.add(new THREE.Mesh(fill, new THREE.MeshBasicMaterial({
-      color: 0x2f8cff, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
+      color: 0xff2bd6, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
     })));
     this.ring = shape;
     this.glowWidth = 0; // rebuilt for the current zoom in update()
@@ -172,7 +172,7 @@ export class ParcelLayer {
       pos[i * 3 + 1] = 0.2 + p.life * rise;
       pos[i * 3 + 2] = a.y + (b.y - a.y) * t + p.jz * w * 0.4;
       const fade = Math.sin(Math.PI * p.life); // fade in, then out
-      col[i * 4] = 0.35 - p.life * 0.25; col[i * 4 + 1] = 0.7 - p.life * 0.2; col[i * 4 + 2] = 1; col[i * 4 + 3] = fade;
+      col[i * 4] = 1; col[i * 4 + 1] = 0.45 - p.life * 0.35; col[i * 4 + 2] = 0.9 - p.life * 0.1; col[i * 4 + 3] = fade;
     });
     pts.geometry.attributes.position.needsUpdate = true;
     pts.geometry.attributes.color.needsUpdate = true;
@@ -206,8 +206,8 @@ function sparkTexture() {
   const g = c.getContext('2d');
   const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
   grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.25, 'rgba(160,215,255,0.8)');
-  grad.addColorStop(1, 'rgba(30,120,255,0)');
+  grad.addColorStop(0.25, 'rgba(255,150,235,0.8)');
+  grad.addColorStop(1, 'rgba(255,30,210,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, 64, 64);
   sparkTex = new THREE.CanvasTexture(c);
@@ -223,8 +223,8 @@ function glowBand(ring, w) {
   const pos = [];
   const col = [];
   const idx = [];
-  const glow = new THREE.Color(0x1e7bff);
-  const core = new THREE.Color(0xc9e6ff);
+  const glow = new THREE.Color(0xff1fcf);
+  const core = new THREE.Color(0xffd6f6);
   for (let i = 0; i < n; i++) {
     const p = ring[i];
     const a = ring[(i + n - 1) % n];
