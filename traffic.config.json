@@ -140,11 +140,12 @@
     },
     "pilotBerths": {
       "comment": "Berth text on the Atlantic Pilotage Authority board (regex, case-insensitive) -> our berth id. skip = outside the map. Unrecognised berth numbers are placed by ship type; add them here as we learn them.",
-      "CANAPORT|MISPEC|MONOBUOY|LNG|ANCHOR": "skip",
+      "^ANCH": "anchor",
+      "CANAPORT|^CANA$|MISPEC|MONOBUOY|LNG": "skip",
       "REFINERY|IRVING|COURTENAY|^CB ?\\d": "refinery",
       "POTASH|BARRACK": "potash",
       "LONG WHARF": "longwharf",
-      "RODNEY|NAVY ISLAND|CONTAINER|DP WORLD|\\bBERTH 8\\b": "rodney",
+      "RODNEY|NAVY ISLAND|CONTAINER|DP WORLD|\\bBERTH 8\\b|^B ?8$": "rodney",
       "MARCO POLO|PUGSLEY|JUBILEE|CRUISE": "cruise"
     },
     "realCalls": {

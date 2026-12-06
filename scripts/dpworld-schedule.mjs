@@ -79,7 +79,7 @@ export function mergeWithPilot(dpCalls, pilotCalls, now) {
       arrive: p.pilotArrival ? p.arrive : c.arrive,
       depart: p.open ? Math.max(c.depart, p.arrive + HOUR) : p.depart,
       pilot: true,
-      how: p.open ? 'DP World berth schedule + pilot board' : 'pilot board + DP World berth schedule',
+      how: `${c.how} + pilot board`,
     };
   });
   return { calls, rest };

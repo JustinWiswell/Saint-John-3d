@@ -413,6 +413,15 @@ export class TrafficLayer {
       describe: (st, t, fmt) => {
         if (!st) return 'At sea';
         const c = st.c;
+        if (c.live && c.report) {
+          // Port Saint John's daily vessel report (who and where), with times from DP World or the pilot board
+          const src = ['Port report', c.dpworld && 'DP World', c.pilot && 'pilot board'].filter(Boolean).join(' + ');
+          const what = c.cargo ? ` · ${c.cargo.replace(/ (from|for|to and from) Foreign Ports/i, '').toLowerCase()}` : '';
+          const sails = c.open ? 'sailing not booked yet' : `sails ${fmt(c.depart)}`;
+          if (st.phase === 'in') return `${src}${what} · arriving at ${b.name}, alongside ${fmt(c.arrive)}`;
+          if (st.phase === 'berth') return `${src}${what} · alongside at ${b.name} · ${sails}`;
+          return `${src} · leaving for the Bay of Fundy`;
+        }
         if (c.live && c.dpworld) {
           // the container terminal's own schedule (credit: DP World Saint John)
           const st8 = c.status ? ` · ${c.status}` : '';

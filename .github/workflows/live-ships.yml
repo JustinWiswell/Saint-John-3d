@@ -1,6 +1,7 @@
 name: Live ships
 
-# Every 3 hours it also reads DP World Saint John's public vessel & berth schedule in a
+# Every 3 hours it also reads Port Saint John's daily vessel report and DP World Saint John's
+# public vessel & berth schedule in a
 # headless browser (container ships about two weeks ahead; credit DP World).
 # Every 15 minutes: read the Atlantic Pilotage Authority's public board, ask the free Open Waters AIS feed (no key, no account) which ships it hears
 # around the Bay of Fundy, remember them, work out which are in Port Saint John
@@ -19,6 +20,7 @@ on:
       - scripts/live-ships.mjs
       - scripts/pilot-calls.mjs
       - scripts/dpworld-schedule.mjs
+      - scripts/port-report.mjs
       - .github/workflows/live-ships.yml
 
 permissions:
@@ -47,7 +49,7 @@ jobs:
             echo '{}' > prev.json
           fi
 
-      - name: DP World berth schedule (every 3 hours)
+      - name: DP World berth schedule and the port's daily report (every 3 hours)
         id: dpw
         run: |
           # On the schedule, only in the first run of every third hour; always on manual and PR runs.
@@ -56,16 +58,18 @@ jobs:
           fi
           mkdir -p /tmp/dpw && cd /tmp/dpw && npm init -y >/dev/null && npm i --silent --no-audit --no-fund playwright@1 >/dev/null 2>&1 \
             && npx playwright install --with-deps chromium >/dev/null 2>&1 || { echo "Playwright install failed"; exit 0; }
-          cd "$GITHUB_WORKSPACE" && cp scripts/dpworld-schedule.mjs scripts/pilot-calls.mjs /tmp/dpw/ && node /tmp/dpw/dpworld-schedule.mjs dpw.json || true
+          cd "$GITHUB_WORKSPACE" && cp scripts/dpworld-schedule.mjs scripts/pilot-calls.mjs scripts/port-report.mjs /tmp/dpw/
+          node /tmp/dpw/dpworld-schedule.mjs dpw.json || true
+          node /tmp/dpw/port-report.mjs report.json || true
         continue-on-error: true
 
       - name: Work out ships in port
-        run: node scripts/live-ships.mjs prev.json out/ships.json dpw.json
+        run: node scripts/live-ships.mjs prev.json out/ships.json dpw.json report.json
 
       - name: Publish to the live-data branch
         run: |
           cd out
-          printf 'Live ship data for the Saint John map, rewritten every 15 minutes by .github/workflows/live-ships.yml.\nSources: DP World Saint John vessel & berth schedule (dpworld.com), Atlantic Pilotage Authority current assignments (atlanticpilotage.com), Open Waters AIS (openwaters.io/ais). Personal, non-commercial use.\n' > README.md
+          printf 'Live ship data for the Saint John map, rewritten every 15 minutes by .github/workflows/live-ships.yml.\nSources: Port Saint John daily vessel report (sjport.com), DP World Saint John vessel & berth schedule (dpworld.com), Atlantic Pilotage Authority current assignments (atlanticpilotage.com), Open Waters AIS (openwaters.io/ais). Personal, non-commercial use.\n' > README.md
           git init -q -b live-data
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
