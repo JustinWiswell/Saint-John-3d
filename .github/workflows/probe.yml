@@ -1,0 +1,21 @@
+name: Probe port vessel board (temporary)
+on:
+  push:
+    branches: ['claude/project-thread-9hy12w']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          B=https://vessels.sjport.com/webx
+          UA='Mozilla/5.0 (compatible; saint-john-3d build)'
+          curl -sSL -A "$UA" -c jar -b jar "$B/" -o index.html -w 'index: %{http_code} %{url_effective}\n' || true
+          echo "--- index.html ($(wc -c < index.html) bytes)"; head -c 8000 index.html; echo
+          echo "--- references"; grep -oE '(src|href|action)="[^"]+"' index.html | sort -u
+          for s in $(grep -oE 'src="[^"]+"' index.html | sed 's/src="//;s/"$//' | grep -E '\.js'); do
+            case "$s" in http*) u="$s";; /*) u="https://vessels.sjport.com$s";; *) u="$B/$s";; esac
+            echo "=== $u"; curl -sSL -A "$UA" -b jar "$u" -o js.txt; wc -c < js.txt
+            grep -oE "[\"'][^\"' ]{0,80}(api|service|rest|odata|json|ajax|vessel|Vessel|visit|Visit|expected|Expected|inport|InPort)[^\"' ]{0,80}[\"']" js.txt | sort -u | head -200
+          done
