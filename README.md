@@ -7,7 +7,7 @@ A 3D model of Saint John, New Brunswick that runs in a phone browser. Look aroun
 ## How it works
 
 - **Map data:** [OpenStreetMap](https://www.openstreetmap.org/copyright) roads, building footprints, water, coastline and parks, downloaded at build time from the free Overpass API. No accounts, keys or tokens.
-- **Buildings:** footprints pushed up to their OSM height or `building:levels`. Where OSM has neither, the height is a guess by building type (house ≈ 7 m, apartments ≈ 13 m, and so on).
+- **Buildings:** outlines and measured heights from [GeoNB's lidar buildings](https://www.gnb.ca/fr/campagne/geonb/catalogue-donnees/batiments.html) (2015–2018), height = roof elevation − ground elevation. Buildings GeoNB doesn't have (mostly newer ones) come from OpenStreetMap, using OSM height or `building:levels`, else a guess by building type. If GeoNB is unreachable at build time, all buildings come from OSM.
 - **Ground:** flat for now. Hills from New Brunswick lidar are a planned next step.
 - **3D engine:** [three.js](https://threejs.org), bundled with Vite.
 - **Hosting:** GitHub Pages from the `gh-pages` branch, written by GitHub Actions. Free for a public repository.
@@ -52,3 +52,5 @@ npm test
 ## Credits
 
 Map data © OpenStreetMap contributors, available under the Open Database License (ODbL).
+
+Building data from GeoNB. Contains information licensed under the [Open Government Licence – New Brunswick](https://www.gnb.ca/en/campaign/geonb/open-government-license.html).
