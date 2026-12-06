@@ -50,9 +50,9 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .osm-cache
-          key: osm-${{ hashFiles('map.config.json', 'scripts/osm-query.overpassql') }}-${{ steps.stamp.outputs.month }}
+          key: osm-${{ hashFiles('map.config.json', 'scripts/osm-query.overpassql', 'scripts/geonb-buildings.mjs') }}-${{ steps.stamp.outputs.month }}
           restore-keys: |
-            osm-${{ hashFiles('map.config.json', 'scripts/osm-query.overpassql') }}-
+            osm-${{ hashFiles('map.config.json', 'scripts/osm-query.overpassql', 'scripts/geonb-buildings.mjs') }}-
 
       - name: Download and convert OpenStreetMap data
         run: node scripts/fetch-osm.mjs ${{ inputs.refresh && '--refresh' || '' }}

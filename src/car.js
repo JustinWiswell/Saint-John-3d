@@ -71,7 +71,10 @@ export class Car {
 
     const nx = this.x + this.fx * v * dt;
     const nz = this.z + this.fz * v * dt;
-    if (this.world.hitsBuilding(nx, nz, RADIUS)) {
+    // Streets always stay drivable: lidar outlines often overhang the road edge.
+    const nextRoad = this.world.nearestRoad(nx, nz, 25);
+    const staysOnRoad = nextRoad && nextRoad.dist < nextRoad.road.w / 2 + 0.5;
+    if (!staysOnRoad && this.world.hitsBuilding(nx, nz, RADIUS)) {
       this.bump = Math.min(1, Math.abs(v) / 10);
       v = -v * 0.25;
     } else {

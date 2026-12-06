@@ -7,6 +7,7 @@ import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { processOverpass } from './osm-process.mjs';
+import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const config = JSON.parse(await readFile(join(root, 'map.config.json'), 'utf8'));
@@ -25,13 +26,13 @@ const ENDPOINTS = [
   'https://overpass.kumi.systems/api/interpreter',
 ];
 
-async function cachedRaw() {
+async function cachedRaw(file = cacheFile) {
   try {
-    const s = await stat(cacheFile);
+    const s = await stat(file);
     const ageDays = (Date.now() - s.mtimeMs) / 86400000;
     if (process.argv.includes('--refresh') || ageDays > MAX_AGE_DAYS) return null;
     console.log(`Using cached OSM download (${ageDays.toFixed(1)} days old)`);
-    return JSON.parse(await readFile(cacheFile, 'utf8'));
+    return JSON.parse(await readFile(file, 'utf8'));
   } catch {
     return null;
   }
@@ -73,6 +74,28 @@ if (!raw) {
 }
 
 const map = processOverpass(raw, config);
+
+// Swap in GeoNB lidar buildings (measured heights). If GeoNB is down, keep the OSM ones.
+const geonbCache = join(root, '.osm-cache/geonb-buildings.json');
+try {
+  let features = await cachedRaw(geonbCache);
+  if (!features) {
+    console.log('Downloading GeoNB buildings…');
+    features = await downloadGeonbBuildings(config.bbox);
+    await writeFile(geonbCache, JSON.stringify(features));
+  }
+  const geonb = geonbToBuildings(features, config.bbox);
+  const merged = mergeBuildings(geonb, map.buildings);
+  const { buildings, lifted, dropped } = liftOverRoads(merged.buildings, map.roads);
+  console.log(`GeoNB: ${geonb.length} buildings, plus ${merged.osmAdded} OSM-only buildings kept; ` +
+    `${lifted} raised over streets (pedways, overpasses), ${dropped} low canopies over streets dropped`);
+  map.buildings = buildings;
+  map.attribution = `${map.attribution}; ${GEONB_ATTRIBUTION}`;
+  map.sources = ['osm', 'geonb'];
+} catch (err) {
+  console.warn(`GeoNB buildings unavailable, using OpenStreetMap buildings: ${err.message}`);
+  map.sources = ['osm'];
+}
 await mkdir(dirname(outFile), { recursive: true });
 const text = JSON.stringify(map);
 await writeFile(outFile, text);

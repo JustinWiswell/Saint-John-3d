@@ -226,7 +226,8 @@ export class World {
 
   addRoad(road) {
     const f = road.f || 0;
-    if (f & 4) return; // tunnels are not drawn
+    // Tunnels are drawn as normal streets: the ground is flat, and in the city they
+    // are short covered stretches under buildings (which are raised over them).
     const all = toXZ(road.p);
     if (all.length < 2) return;
     if (!(f & 8)) this.indexRoad(road, all);
