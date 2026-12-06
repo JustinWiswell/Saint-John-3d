@@ -102,3 +102,19 @@ test('a ship bound for CASJB on a lane bending toward the port counts as inbound
   // the same track with no destination is still not enough
   assert.equal(inferCall({ ...v, dest: '' }, now), null);
 });
+
+test('second berths: two tankers at Courtenay Bay Pier 1 and 2, two container ships side by side at Rodney', () => {
+  const real = [
+    { id: 'rodney', ships: 'container' }, { id: 'rodney2', ships: 'container', liveOnly: true },
+    { id: 'refinery', ships: 'tanker' }, { id: 'refinery2', ships: 'tanker', liveOnly: true },
+    { id: 'potash', ships: 'bulk' }, { id: 'longwharf', ships: 'cargo' },
+  ];
+  const calls = [
+    { mmsi: 1, kind: 'tanker', berth: 'refinery', arrive: now - 5 * H, depart: now + 30 * H },
+    { mmsi: 2, kind: 'tanker', berth: 'refinery2', arrive: now - 2 * H, depart: now + 30 * H },
+    { mmsi: 3, kind: 'container', berth: 'rodney', arrive: now, depart: now + 15 * H },
+    { mmsi: 4, kind: 'container', berth: 'rodney', arrive: now + H, depart: now + 15 * H },
+  ];
+  const out = assignBerths(calls, real);
+  assert.deepEqual(out.map((c) => [c.mmsi, c.berth]).sort(), [[1, 'refinery'], [2, 'refinery2'], [3, 'rodney'], [4, 'rodney2']]);
+});

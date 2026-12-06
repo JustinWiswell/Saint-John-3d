@@ -42,6 +42,16 @@
         "alongside": true
       },
       {
+        "id": "rodney2",
+        "name": "Rodney Container Terminal, second berth",
+        "lat": 45.2619,
+        "lon": -66.0622,
+        "ships": "container",
+        "alongside": true,
+        "liveOnly": true,
+        "note": "Dec 6: further along the same river face as the first berth (2020 GeoNB photo); the modernised quay takes two container ships. Real ships only (no simulated calls)."
+      },
+      {
         "id": "potash",
         "name": "Barrack Point Potash Terminal",
         "lat": 45.263,
@@ -51,10 +61,20 @@
       },
       {
         "id": "refinery",
-        "name": "Courtenay Bay tanker berth (approximate)",
-        "lat": 45.2741,
-        "lon": -66.0382,
-        "ships": "tanker"
+        "name": "Courtenay Bay Pier 1 (Irving Oil)",
+        "lat": 45.2735,
+        "lon": -66.0397,
+        "ships": "tanker",
+        "note": "Dec 6: where a tanker lies alongside the southern jetty in the 2020 GeoNB photo. Which jetty is Pier 1 vs 2 is a guess (south = 1)."
+      },
+      {
+        "id": "refinery2",
+        "name": "Courtenay Bay Pier 2 (Irving Oil)",
+        "lat": 45.276,
+        "lon": -66.0407,
+        "ships": "tanker",
+        "liveOnly": true,
+        "note": "Dec 6: the northern jetty by the tank farm in the 2020 GeoNB photo. Real ships only (no simulated calls)."
       },
       {
         "id": "longwharf",
@@ -142,6 +162,8 @@
       "comment": "Berth text on the Atlantic Pilotage Authority board (regex, case-insensitive) -> our berth id. skip = outside the map. Unrecognised berth numbers are placed by ship type; add them here as we learn them.",
       "^ANCH": "anchor",
       "CANAPORT|^CANA$|MISPEC|MONOBUOY|LNG": "skip",
+      "CB ?0?2\\b|PIER 2": "refinery2",
+      "CB ?0?1\\b|PIER 1": "refinery",
       "REFINERY|IRVING|COURTENAY|^CB ?\\d": "refinery",
       "POTASH|BARRACK": "potash",
       "LONG WHARF": "longwharf",

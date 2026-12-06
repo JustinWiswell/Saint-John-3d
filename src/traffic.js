@@ -384,7 +384,7 @@ export class TrafficLayer {
         this.liveCalls.push(...liveSched.calls);
         ships.push({ sched: liveSched, type, kind: b.ships });
       }
-      if (type && !realKinds.has(b.ships)) {
+      if (type && !b.liveOnly && !realKinds.has(b.ships)) {
         const sched = avoiding(berthSchedule(index, type, trip.T), together(realSched, liveSched));
         schedules.set(b.id, liveSched ? latestOf([sched, liveSched]) : sched);
         ships.push({ sched, type, kind: b.ships });

@@ -41,7 +41,7 @@ test('report -> calls: anchorage and Canaport left off; in-port ships stay past 
   assert.deepEqual(Object.keys(by).sort(), ['CMA CGM SURABAYA', 'FEDERAL KIBUNE', 'JAKARTA EXPRESS', 'NEW ENGLAND', 'PALEISGRACHT']);
   assert.equal(by['JAKARTA EXPRESS'].berth, 'rodney');
   assert.ok(by['JAKARTA EXPRESS'].arrive < now && by['JAKARTA EXPRESS'].depart > now);
-  assert.equal(by['NEW ENGLAND'].berth, 'refinery');
+  assert.equal(by['NEW ENGLAND'].berth, 'refinery2');
   assert.equal(by['FEDERAL KIBUNE'].kind, 'bulk');
   assert.ok(by.PALEISGRACHT.arrive > now, 'expected (late): not in yet');
 });
@@ -63,7 +63,7 @@ test('live ships job: the report puts the real in-port ships at berths; kept 12 
   const s1 = buildState({}, [], berths, now, true, { jobs: [], mapping }, null, report);
   const at = Object.fromEntries(s1.calls.map((c) => [c.name, c.berth]));
   assert.equal(at['JAKARTA EXPRESS'], 'rodney');
-  assert.equal(at['NEW ENGLAND'], 'refinery');
+  assert.equal(at['NEW ENGLAND'], 'refinery2');
   assert.ok(!('AREТI' in at) && !('ADVANTAGE ANGEL' in at));
   const s2 = buildState(s1, [], berths, now + 3 * H, true, { jobs: [], mapping }, null, null);
   assert.ok(s2.calls.some((c) => c.name === 'JAKARTA EXPRESS'));
