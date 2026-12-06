@@ -8,7 +8,22 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   Path, trainPlan, ferryPlan, makeConsist, localSeconds, extendFlat,
   trapezoid, timedTrip, berthSchedule, containerTrainPlan, rand, realSchedule, avoiding, latestOf,
+  together, liveCallsFor,
 } from './traffic-sim.js';
+
+// Live ship calls worked out from the free Open Waters AIS feed every 15 minutes by a GitHub
+// Action (scripts/live-ships.mjs), kept on the repo's live-data branch. Public data, no key.
+export const LIVE_URL = 'https://raw.githubusercontent.com/JustinWiswell/Saint-John-3d/live-data/ships.json';
+
+/** The live data, or null if it can't be had quickly (the layer then runs on simulation alone). */
+async function fetchLive(url) {
+  try {
+    const res = await fetch(url, { cache: 'no-cache', signal: AbortSignal.timeout(5000) });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
+}
 
 const TRACK_COLOR = 0x5d544c;
 const TRACK_ORDER = -3.5; // above roads, below road markings (see LAYERS in world.js)
@@ -354,11 +369,12 @@ export class TrafficLayer {
     this.vehicles = [];
   }
 
-  async load(url) {
+  async load(url, liveUrl = LIVE_URL) {
     // 'no-cache' = check with the server for a newer copy (cheap if unchanged), so an update to the
     // data shows up straight away instead of after GitHub Pages' 10-minute browser cache.
-    const res = await fetch(url, { cache: 'no-cache' });
+    const [res, live] = await Promise.all([fetch(url, { cache: 'no-cache' }), liveUrl ? fetchLive(liveUrl) : null]);
     if (!res.ok) throw new Error(`Traffic data not found (${res.status})`);
+    this.live = live;
     this.build(await res.json());
     this.loaded = true;
   }
@@ -447,6 +463,7 @@ export class TrafficLayer {
     // where there are published cruise calls, they replace the made-up cruise ships everywhere
     const realKinds = new Set((h.calls || []).map((c) => c.kind));
     this.realCalls = [];
+    this.liveCalls = [];
     h.berths.forEach((b, index) => {
       names.set(b.id, b.name);
       // the lane starts near the harbour mouth: carry it back out past the edge of the map
@@ -461,9 +478,17 @@ export class TrafficLayer {
         ships.push({ sched: realSched, type, kind: real.get(b.id)[0].kind });
       }
       const type = cfg.ships?.[b.ships];
+      // live AIS calls at this berth; none (or stale data) = simulated ships only
+      const liveCalls = type ? liveCallsFor(this.live, b.id, Date.now()) : [];
+      let liveSched = null;
+      if (liveCalls.length) {
+        liveSched = realSchedule(liveCalls, trip.T);
+        this.liveCalls.push(...liveSched.calls);
+        ships.push({ sched: liveSched, type, kind: b.ships });
+      }
       if (type && !realKinds.has(b.ships)) {
-        const sched = avoiding(berthSchedule(index, type, trip.T), realSched);
-        schedules.set(b.id, sched);
+        const sched = avoiding(berthSchedule(index, type, trip.T), together(realSched, liveSched));
+        schedules.set(b.id, liveSched ? latestOf([sched, liveSched]) : sched);
         ships.push({ sched, type, kind: b.ships });
       }
       for (const sh of ships) this.addBerthShip(b, path, trip, sh);
@@ -490,6 +515,12 @@ export class TrafficLayer {
       describe: (st, t, fmt) => {
         if (!st) return 'At sea';
         const c = st.c;
+        if (c.live) {
+          const how = c.heardIn ? 'Live AIS: heard in the harbour' : `Live AIS: ${c.left ? 'heard coming and going' : 'heard heading here'}, berth is a guess`;
+          if (st.phase === 'in') return `${how} · due alongside about ${fmt(c.arrive)}`;
+          if (st.phase === 'berth') return `${how} · in port, likely sails around ${fmt(c.depart)}`;
+          return `${how} · leaving for the Bay of Fundy`;
+        }
         const who = c.real ? `${c.line ? `${c.line} · ` : ''}${c.pax ? `${c.pax.toLocaleString('en-CA')} passengers · ` : ''}on the port's cruise schedule` : 'Simulated call';
         if (st.phase === 'in') return `${who} · inbound to ${b.name} · alongside ${fmt(c.arrive)}`;
         if (st.phase === 'berth') return `${who} · alongside at ${b.name} · sails ${fmt(c.depart)}`;

@@ -1,0 +1,93 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { destination, kindOf, inferCall, assignBerths, buildState, nm, PORT } from './live-ships.mjs';
+
+const H = 3600e3;
+const now = Date.parse('2026-12-06T18:00:00Z');
+const berths = [
+  { id: 'rodney', ships: 'container' }, { id: 'potash', ships: 'bulk' },
+  { id: 'refinery', ships: 'tanker' }, { id: 'longwharf', ships: 'cargo' }, { id: 'cruise', ships: 'cruise' },
+];
+
+test('destinations: Saint John yes, St. John\'s Newfoundland and elsewhere no', () => {
+  assert.equal(destination('CA SJB'), 'yes');
+  assert.equal(destination('SAINT JOHN NB'), 'yes');
+  assert.equal(destination('ST.JOHN'), 'yes');
+  assert.equal(destination("ST. JOHN'S"), 'no');
+  assert.equal(destination('CASJF'), 'no');
+  assert.equal(destination('BOSTON'), 'no');
+  assert.equal(destination(''), '');
+});
+
+test('only cargo ships and tankers', () => {
+  assert.equal(kindOf(70), 'cargo');
+  assert.equal(kindOf(84), 'tanker');
+  assert.equal(kindOf(52), null); // tug
+  assert.equal(kindOf(60), null); // passenger: the cruise schedule covers those
+});
+
+test('PALEISGRACHT: heard 35 h ago coming up the bay, then silent -> in port now', () => {
+  const t = now - 35 * H;
+  const { brg } = nm([44.35, -66.52], PORT);
+  const v = { mmsi: 1, name: 'PALEISGRACHT', type: 70, fixes: [[t, 44.35, -66.52, 11, brg]] };
+  const c = inferCall(v, now);
+  assert.ok(c);
+  assert.ok(c.arrive > t && c.arrive < t + 12 * H, 'arrives some hours later');
+  assert.ok(c.arrive < now && c.depart > now, 'in port now');
+});
+
+test('a ship heading somewhere else is ignored', () => {
+  const { brg } = nm([44.35, -66.52], PORT);
+  assert.equal(inferCall({ mmsi: 2, type: 70, dest: 'BOSTON', fixes: [[now - H, 44.35, -66.52, 11, brg]] }, now), null);
+  // heading away from Saint John, no destination
+  assert.equal(inferCall({ mmsi: 3, type: 70, fixes: [[now - H, 44.35, -66.52, 11, (brg + 180) % 360]] }, now), null);
+});
+
+test('heard leaving after it arrived ends the call', () => {
+  const { brg } = nm([44.8, -66.4], PORT);
+  const inb = [now - 30 * H, 44.8, -66.4, 12, brg];
+  const out = [now - 2 * H, 44.8, -66.4, 12, (brg + 180) % 360];
+  const c = inferCall({ mmsi: 4, type: 80, fixes: [inb, out] }, now);
+  assert.ok(c.left);
+  assert.ok(c.depart < now - 2 * H && c.depart > c.arrive);
+});
+
+test('a ship heard stopped in the harbour is in port', () => {
+  const c = inferCall({ mmsi: 5, type: 79, fixes: [[now - H, 45.26, -66.06, 0, 0]] }, now);
+  assert.ok(c.heardIn && c.arrive <= now && c.depart > now);
+});
+
+test('berths: one ship at a time, tankers to the tanker berth, cargo to the first free one', () => {
+  const calls = [
+    { mmsi: 1, kind: 'cargo', arrive: now - 5 * H, depart: now + 30 * H },
+    { mmsi: 2, kind: 'cargo', arrive: now - 2 * H, depart: now + 30 * H },
+    { mmsi: 3, kind: 'tanker', arrive: now, depart: now + 20 * H },
+    { mmsi: 4, kind: 'tanker', arrive: now + H, depart: now + 20 * H },
+  ];
+  const out = assignBerths(calls, berths);
+  assert.deepEqual(out.map((c) => [c.mmsi, c.berth]), [[1, 'longwharf'], [2, 'potash'], [3, 'refinery']]);
+});
+
+test('feed down: previous vessels kept, updated time unchanged (the app then falls back to simulation)', () => {
+  const prev = { updated: '2026-12-06T10:00:00.000Z', vessels: { 9: { mmsi: 9, type: 70, fixes: [[now - H, 45.26, -66.06, 0, 0]] } } };
+  const s = buildState(prev, [], berths, now, false);
+  assert.equal(s.updated, prev.updated);
+  assert.equal(s.feedOk, false);
+  assert.equal(s.calls.length, 1);
+});
+
+test('feed snapshot is merged into memory', () => {
+  const f = { type: 'Feature', id: 7, geometry: { type: 'Point', coordinates: [-66.06, 45.26] }, properties: { mmsi: 7, name: 'TEST ', type: 71, sog: 0, cog: 10, seen: new Date(now - H).toISOString(), source: 'aishub' } };
+  const s = buildState({}, [f], berths, now, true);
+  assert.equal(s.vessels[7].name, 'TEST');
+  assert.equal(s.calls[0].berth, 'longwharf');
+});
+
+test('app side: stale or missing live data means no live calls (simulation takes over)', async () => {
+  const { liveCallsFor } = await import('../src/traffic-sim.js');
+  const live = { updated: new Date(now - H).toISOString(), calls: [{ berth: 'longwharf', name: 'X', arrive: new Date(now - H).toISOString(), depart: new Date(now + H).toISOString() }] };
+  assert.equal(liveCallsFor(live, 'longwharf', now).length, 1);
+  assert.equal(liveCallsFor(live, 'rodney', now).length, 0);
+  assert.equal(liveCallsFor({ ...live, updated: new Date(now - 7 * H).toISOString() }, 'longwharf', now).length, 0);
+  assert.equal(liveCallsFor(null, 'longwharf', now).length, 0);
+});

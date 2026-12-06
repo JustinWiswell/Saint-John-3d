@@ -1,0 +1,183 @@
+// Live ship calls for Port Saint John, worked out from the free Open Waters AIS feed.
+//
+// The free feed has no receiver in Saint John itself (Dec 2026): it hears ships out in the
+// Bay of Fundy and the Gulf of Maine, then loses them as they come in. So this keeps a memory
+// of what it has heard (run every 15 minutes by .github/workflows/live-ships.yml) and applies
+// a simple rule: a cargo ship or tanker heard heading for Saint John that then goes quiet is
+// assumed to be in port, at a likely berth for its type, until it is heard leaving again or
+// its usual stay is up. If a receiver in the harbour ever joins the feed, ships heard there
+// count as in port directly.
+//
+// Usage: node scripts/live-ships.mjs <previous ships.json> <output ships.json>
+// No key or account is needed. If the feed can't be reached, the previous state is kept and
+// the app falls back to simulated ships once the data is more than a few hours old.
+
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+export const PORT = [45.255, -66.06];                 // Saint John harbour, by Partridge Island
+export const AREA = [43.6, -68.0, 45.6, -64.4];       // minLat, minLon, maxLat, maxLon (7.2 sq°)
+const FEED = 'https://ais.openwaters.io/v1/vessels';
+const HOUR = 3600e3;
+const KEEP_DAYS = 10;   // forget a ship this long after we last heard it
+const MAX_FIXES = 24;
+
+/** Distance in nautical miles and bearing in degrees from a to b ([lat, lon]). */
+export function nm(a, b) {
+  const k = Math.cos(((a[0] + b[0]) / 2) * Math.PI / 180);
+  const dy = (b[0] - a[0]) * 60;
+  const dx = (b[1] - a[1]) * 60 * k;
+  return { d: Math.hypot(dx, dy), brg: (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360 };
+}
+const angle = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
+
+/** 'yes' if the AIS destination is Saint John, 'no' if it names somewhere else, '' if blank. */
+export function destination(text) {
+  const t = String(text || '').toUpperCase().replace(/['’]/g, '').replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  if (/\bJOHNS\b|\bNL\b|NEWFOUNDLAND|CASJF|CA SJF/.test(t)) return 'no'; // St. John's, Newfoundland
+  if (/SAINT ?JOHN|\bST ?JOHN\b|\bSJB\b|CASJB|\bSJ\b|\bSJNB\b/.test(t)) return 'yes';
+  return 'no';
+}
+
+/** cargo (ITU 70-79) or tanker (80-89); anything else (tugs, fishing, ferries, yachts) is skipped. */
+export function kindOf(type) {
+  const n = Number(type);
+  if (n >= 70 && n <= 79) return 'cargo';
+  if (n >= 80 && n <= 89) return 'tanker';
+  return null;
+}
+
+const DWELL_H = { cargo: 40, tanker: 30 };
+
+/**
+ * One vessel's fixes -> its Saint John call, or null.
+ * fixes: [[ms, lat, lon, sog, cog], ...] sorted by time.
+ */
+export function inferCall(v, now) {
+  const kind = kindOf(v.type);
+  if (!kind || !v.fixes?.length) return null;
+  const dest = destination(v.dest);
+  let call = null;
+  for (const [t, lat, lon, sog, cog] of v.fixes) {
+    const { d, brg } = nm([lat, lon], PORT);
+    const moving = sog >= 3 && cog != null;
+    if (d < 5 && sog < 2) {
+      // heard in the harbour, stopped: in port now
+      if (!call || call.depart < t) call = { arrive: t, depart: t, how: 'heard in the harbour' };
+      call.depart = Math.max(call.depart, t + 6 * HOUR);
+      call.heardIn = true;
+      continue;
+    }
+    if (moving && d < 160 && dest !== 'no' && angle(cog, brg) <= 35
+      && (!call || t >= call.depart || (!call.heardIn && t < call.arrive))) {
+      // (a later fix on the way in refines the estimate; one after it has arrived doesn't)
+      // heading for Saint John: due in after the rest of the run plus about an hour of pilotage
+      const arrive = t + (d / Math.max(sog, 6)) * HOUR + HOUR;
+      call = { arrive, depart: arrive + DWELL_H[kind] * HOUR, how: 'heard heading for Saint John', heardAt: [lat, lon], heard: t };
+      continue;
+    }
+    if (call && moving && d < 80 && t > call.arrive - HOUR && angle(cog, (brg + 180) % 360) <= 50) {
+      // heard leaving: it sailed about when it would have left the harbour
+      call.depart = Math.max(call.arrive + HOUR, t - (d / Math.max(sog, 6)) * HOUR);
+      call.left = true;
+    }
+  }
+  if (!call) return null;
+  if (call.depart < now - 6 * HOUR || call.arrive > now + 24 * HOUR) return null; // long gone, or not close yet
+  if (call.arrive < now - 7 * 24 * HOUR) return null;
+  return { mmsi: v.mmsi, name: v.name || `MMSI ${v.mmsi}`, kind, dest: v.dest || '', ...call };
+}
+
+/**
+ * Put calls at berths: tankers at a tanker berth, cargo at the first free cargo, bulk or
+ * container berth. One ship per berth at a time (with a 2-hour gap); a call that fits nowhere is left out.
+ */
+export function assignBerths(calls, berths) {
+  const order = { tanker: ['tanker'], cargo: ['cargo', 'bulk', 'container'] };
+  const taken = new Map();
+  const out = [];
+  for (const c of [...calls].sort((a, b) => a.arrive - b.arrive)) {
+    const ids = order[c.kind].flatMap((k) => berths.filter((b) => b.ships === k).map((b) => b.id));
+    const gap = 2 * HOUR;
+    const id = ids.find((b) => !(taken.get(b) || []).some((o) => c.arrive < o.depart + gap && o.arrive < c.depart + gap));
+    if (!id) continue;
+    if (!taken.has(id)) taken.set(id, []);
+    taken.get(id).push(c);
+    out.push({ ...c, berth: id });
+  }
+  return out;
+}
+
+/** Fold a feed snapshot (GeoJSON features) into the remembered vessels. */
+export function merge(vessels, features, now) {
+  for (const f of features) {
+    const p = f.properties || {};
+    const mmsi = p.mmsi || f.id;
+    const [lon, lat] = f.geometry?.coordinates || [];
+    if (!mmsi || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const v = vessels[mmsi] || (vessels[mmsi] = { mmsi, fixes: [] });
+    for (const [k, key] of [['name', 'name'], ['type', 'type'], ['dest', 'destination'], ['source', 'source']]) {
+      if (p[key] != null && p[key] !== '' && p[key] !== 0) v[k] = typeof p[key] === 'string' ? p[key].trim() : p[key];
+    }
+    const t = Date.parse(p.seen) || now;
+    if (!v.fixes.some((x) => x[0] === t)) {
+      v.fixes.push([t, +lat.toFixed(5), +lon.toFixed(5), p.sog ?? null, p.cog ?? null]);
+      v.fixes.sort((a, b) => a[0] - b[0]);
+      if (v.fixes.length > MAX_FIXES) v.fixes.splice(0, v.fixes.length - MAX_FIXES);
+    }
+  }
+  for (const [id, v] of Object.entries(vessels)) {
+    if (!v.fixes.length || v.fixes[v.fixes.length - 1][0] < now - KEEP_DAYS * 24 * HOUR) delete vessels[id];
+  }
+  return vessels;
+}
+
+export function buildState(prev, features, berths, now, ok = true) {
+  const vessels = merge({ ...(prev.vessels || {}) }, ok ? features : [], now);
+  const calls = assignBerths(
+    Object.values(vessels).map((v) => inferCall(v, now)).filter(Boolean),
+    berths,
+  ).map((c) => ({
+    ...c,
+    arrive: new Date(c.arrive).toISOString(),
+    depart: new Date(c.depart).toISOString(),
+    heard: c.heard ? new Date(c.heard).toISOString() : undefined,
+  }));
+  return {
+    v: 1,
+    updated: ok ? new Date(now).toISOString() : prev.updated || null,
+    checked: new Date(now).toISOString(),
+    feedOk: ok,
+    source: 'Open Waters AIS (openwaters.io/ais) and its contributing sources',
+    note: 'Berths and in-port times are estimates: the free feed does not hear ships inside the harbour.',
+    calls,
+    vessels,
+  };
+}
+
+async function main([prevFile, outFile]) {
+  const prev = prevFile && existsSync(prevFile) ? JSON.parse(readFileSync(prevFile, 'utf8') || '{}') : {};
+  const cfg = JSON.parse(readFileSync(new URL('../traffic.config.json', import.meta.url), 'utf8'));
+  const berths = cfg.harbour.berths;
+  let features = [];
+  let ok = true;
+  try {
+    const res = await fetch(`${FEED}?bbox=${AREA.join(',')}`, { signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    features = (await res.json()).features || [];
+  } catch (err) {
+    ok = false;
+    console.log(`Feed not reachable (${err.message}); keeping the previous state.`);
+  }
+  const state = buildState(prev, features, berths, Date.now(), ok);
+  mkdirSync(dirname(outFile), { recursive: true });
+  writeFileSync(outFile, JSON.stringify(state));
+  const sources = {};
+  for (const f of features) { const s = String(f.properties?.source || '?').split(/[:/]/)[0]; sources[s] = (sources[s] || 0) + 1; }
+  console.log(`Heard ${features.length} vessels now (${JSON.stringify(sources)}), remembering ${Object.keys(state.vessels).length}.`);
+  for (const c of state.calls) console.log(`  ${c.name} (${c.kind}) at ${c.berth}: ${c.arrive} -> ${c.depart} · ${c.how}`);
+  if (!state.calls.length) console.log('  No ships worked out to be in port; the app shows simulated ships.');
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) main(process.argv.slice(2));

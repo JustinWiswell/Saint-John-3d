@@ -181,7 +181,9 @@ async function setTraffic(on) {
     $('btn-traffic').textContent = '🚆 Traffic';
     show('btn-cruise', traffic.realCalls?.length > 0);
     const n = traffic.vehicles.length;
-    toast(n ? 'Simulated trains and ships on the real tracks and harbour lanes. Tap one to follow it, or tap 🔍.'
+    const live = traffic.liveCalls?.length || 0;
+    const liveNote = live ? ` ${live} real ship${live > 1 ? 's' : ''} from live AIS.` : '';
+    toast(n ? `Simulated trains and ships on the real tracks and harbour lanes.${liveNote} Tap one to follow it, or tap 🔍.`
       : 'No railway, port or ferry found in the map area.', 4500);
   }
   trafficOn = on;
