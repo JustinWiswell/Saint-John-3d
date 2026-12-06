@@ -109,7 +109,73 @@ export class ParcelLayer {
       vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     }));
     this.highlight.add(this.glow);
+    this.makeSparks(shape);
     this.highlight.visible = true;
+  }
+
+  /** Sparkles that rise from the property line and fade, drifting along it. */
+  makeSparks(shape) {
+    const n = shape.length;
+    const cum = [0];
+    for (let i = 0; i < n; i++) {
+      const a = shape[i];
+      const b = shape[(i + 1) % n];
+      cum.push(cum[i] + Math.hypot(b.x - a.x, b.y - a.y));
+    }
+    const perimeter = cum[n] || 1;
+    const count = Math.max(40, Math.min(220, Math.round(perimeter / 2)));
+    this.sparkRing = { shape, cum, perimeter };
+    this.sparks = Array.from({ length: count }, () => ({
+      s: Math.random() * perimeter, // position along the outline
+      life: Math.random(), // 0..1, staggered so they don't pulse together
+      speed: 0.35 + Math.random() * 0.4,
+      drift: (Math.random() - 0.5) * 2,
+      jx: (Math.random() - 0.5), jz: (Math.random() - 0.5),
+    }));
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(count * 3), 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(count * 4), 4));
+    this.sparkPoints = new THREE.Points(geo, new THREE.PointsMaterial({
+      map: sparkTexture(), size: 2, sizeAttenuation: true, vertexColors: true, transparent: true,
+      depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    this.sparkPoints.frustumCulled = false;
+    this.highlight.add(this.sparkPoints);
+  }
+
+  updateSparks(dt, w) {
+    const pts = this.sparkPoints;
+    if (!pts) return;
+    const { shape, cum, perimeter } = this.sparkRing;
+    const pos = pts.geometry.attributes.position.array;
+    const col = pts.geometry.attributes.color.array;
+    const rise = w * 2.2; // how high a spark climbs before it fades out
+    pts.material.size = w * 0.8;
+    let seg = 0;
+    this.sparks.forEach((p, i) => {
+      p.life += dt * p.speed;
+      if (p.life >= 1) {
+        p.life -= 1;
+        p.s = Math.random() * perimeter;
+        p.jx = Math.random() - 0.5; p.jz = Math.random() - 0.5;
+      }
+      p.s = (p.s + p.drift * w * 0.3 * dt + perimeter) % perimeter;
+      // find the segment containing s (binary search)
+      let lo = 0; let hi = shape.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (cum[mid] <= p.s) lo = mid; else hi = mid - 1; }
+      seg = lo;
+      const a = shape[seg];
+      const b = shape[(seg + 1) % shape.length];
+      const len = cum[seg + 1] - cum[seg] || 1;
+      const t = (p.s - cum[seg]) / len;
+      pos[i * 3] = a.x + (b.x - a.x) * t + p.jx * w * 0.4;
+      pos[i * 3 + 1] = 0.2 + p.life * rise;
+      pos[i * 3 + 2] = a.y + (b.y - a.y) * t + p.jz * w * 0.4;
+      const fade = Math.sin(Math.PI * p.life); // fade in, then out
+      col[i * 4] = 1; col[i * 4 + 1] = 0.82 - p.life * 0.25; col[i * 4 + 2] = 0.35 - p.life * 0.2; col[i * 4 + 3] = fade;
+    });
+    pts.geometry.attributes.position.needsUpdate = true;
+    pts.geometry.attributes.color.needsUpdate = true;
   }
 
   /** Keep the glow a similar size on screen at any zoom, and make it pulse gently. */
@@ -121,12 +187,31 @@ export class ParcelLayer {
       this.glow.geometry = glowBand(this.ring, w);
       this.glowWidth = w;
     }
-    this.glow.material.opacity = 0.8 + 0.2 * Math.sin(time * 3);
+    this.glow.material.opacity = 0.55 + 0.15 * Math.sin(time * 3);
+    const dt = Math.min(0.05, time - (this.lastTime ?? time));
+    this.lastTime = time;
+    this.updateSparks(dt, w);
   }
 
   clearHighlight() {
     if (this.highlight) this.highlight.visible = false;
   }
+}
+
+let sparkTex = null;
+function sparkTexture() {
+  if (sparkTex) return sparkTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.25, 'rgba(255,230,150,0.8)');
+  grad.addColorStop(1, 'rgba(255,180,0,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  sparkTex = new THREE.CanvasTexture(c);
+  return sparkTex;
 }
 
 /**
