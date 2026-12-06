@@ -141,7 +141,7 @@ try {
   await writeFile(join(root, 'public/data/traffic.json'), ttext);
   const km = (traffic.routes[0]?.len || 0) / 1000;
   console.log(`Wrote traffic.json: ${(ttext.length / 1e3).toFixed(0)} kB, ${traffic.rail.length} track pieces, ` +
-    `train route ${km.toFixed(1)} km, ferry ${traffic.ferry ? `${(traffic.ferry.osmLen / 1000).toFixed(1)} km in OSM` : 'not found'}`);
+    `train route ${km.toFixed(1)} km (leaves the map at ${['start', 'end'].filter((_, i) => traffic.routes[0]?.[`e${i}`]).join(' and ') || 'neither end'}), ferry ${traffic.ferry ? `${(traffic.ferry.osmLen / 1000).toFixed(1)} km in OSM` : 'not found'}`);
 } catch (err) {
   console.warn(`Traffic data unavailable, the Traffic layer will be hidden: ${err.message}`);
 }
