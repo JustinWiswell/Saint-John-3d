@@ -5,6 +5,7 @@
 // Pure functions only, so they can be tested without the network.
 // Coordinates are local metres around the map centre, stored as integer decimetres (x = east, y = north).
 import { makeProjection, clipPolyline } from './osm-process.mjs';
+import { harbourLanes } from './harbour.mjs';
 
 const q = (v) => Math.round(v * 10);
 const flat = (pts) => pts.flatMap(([x, y]) => [q(x), q(y)]);
@@ -146,6 +147,67 @@ export function farthestFrom(graph, start) {
   return { end: far.v, len: far.len, nodes };
 }
 
+/**
+ * Cheapest train-like route from a node to wherever the track leaves the map
+ * (used for the container train: terminal -> main line -> off the map).
+ */
+export function routeToExit(graph, start) {
+  const { pos, adj, exits } = graph;
+  const best = new Map();
+  const heap = new Heap();
+  for (const e of adj.get(start) || []) {
+    const k = `${start}>${e.to}`;
+    best.set(k, { cost: e.cost, len: e.len, prev: null, u: start, v: e.to });
+    heap.push([e.cost, k]);
+  }
+  while (heap.size) {
+    const [cost, k] = heap.pop();
+    const s = best.get(k);
+    if (cost > s.cost) continue;
+    if (exits.has(s.v)) {
+      const nodes = [s.v];
+      for (let t = s; t; t = t.prev ? best.get(t.prev) : null) nodes.push(t.u);
+      nodes.reverse();
+      return { len: s.len, nodes, pts: nodes.map((id) => pos.get(id)) };
+    }
+    const a = pos.get(s.u);
+    const b = pos.get(s.v);
+    for (const e of adj.get(s.v) || []) {
+      if (e.to === s.u) continue;
+      if (turn(a, b, pos.get(e.to)) > MAX_TURN) continue;
+      const nk = `${s.v}>${e.to}`;
+      const nc = s.cost + e.cost;
+      const old = best.get(nk);
+      if (!old || nc < old.cost) {
+        best.set(nk, { cost: nc, len: s.len + e.len, prev: k, u: s.v, v: e.to });
+        heap.push([nc, nk]);
+      }
+    }
+  }
+  return null;
+}
+
+/** The graph node nearest to (x, y), within maxM metres. */
+export function nearestNode(graph, x, y, maxM = 800) {
+  let best = null;
+  let bd = maxM;
+  for (const id of graph.adj.keys()) {
+    const p = graph.pos.get(id);
+    const d = Math.hypot(p[0] - x, p[1] - y);
+    if (d < bd) { bd = d; best = id; }
+  }
+  return best;
+}
+
+/** Centre of an OSM element (from "out center", a node, or its geometry). */
+function elementCentre(el) {
+  if (el.center) return [el.center.lat, el.center.lon];
+  if (el.lat != null) return [el.lat, el.lon];
+  const g = (el.geometry || []).filter(Boolean);
+  if (!g.length) return null;
+  return [g.reduce((t, p) => t + p.lat, 0) / g.length, g.reduce((t, p) => t + p.lon, 0) / g.length];
+}
+
 /** The longest sensible run through the network, found with two "farthest point" sweeps. */
 export function longestRoute(graph) {
   let bestRoute = null;
@@ -202,7 +264,7 @@ export function joinWays(ways) {
   return chains.map((c) => c.geom);
 }
 
-export function processTraffic(raw, config, settings = {}) {
+export function processTraffic(raw, config, settings = {}, map = null) {
   const proj = makeProjection(config.bbox);
   const r = proj.rect;
   const toXY = (geom) => geom.filter(Boolean).map((g) => proj.project(g.lat, g.lon));
@@ -240,6 +302,44 @@ export function processTraffic(raw, config, settings = {}) {
     routes.push(route);
   }
 
+  // Harbour: berths (moved onto the matching named OpenStreetMap feature when there is one),
+  // water-only lanes from the harbour mouth, and a container train route from the terminal.
+  let harbour = null;
+  const hc = settings.harbour;
+  if (hc && map) {
+    const named = (raw.elements || []).filter((el) => el.tags?.name);
+    const found = [];
+    const berths = hc.berths.map((b) => {
+      let ll = [b.lat, b.lon];
+      if (b.osmName) {
+        const re = new RegExp(b.osmName, 'i');
+        const hits = named.filter((el) => re.test(el.tags.name)).map(elementCentre).filter(Boolean);
+        if (hits.length) {
+          // the match closest to the configured spot (names can repeat, e.g. a street and a terminal)
+          hits.sort((p, q2) => Math.hypot(p[0] - b.lat, p[1] - b.lon) - Math.hypot(q2[0] - b.lat, q2[1] - b.lon));
+          if (Math.hypot((hits[0][0] - b.lat) * 111, (hits[0][1] - b.lon) * 78) < 2) { ll = hits[0]; found.push(b.id); }
+        }
+      }
+      const [x, y] = proj.project(ll[0], ll[1]);
+      return { id: b.id, name: b.name, ships: b.ships, x, y };
+    });
+    const { berths: laid, problems } = harbourLanes(map, {
+      entrance: proj.project(...hc.entrance),
+      tugBase: hc.tugBase ? proj.project(...hc.tugBase) : null,
+      berths,
+    });
+    harbour = { berths: laid, osmMatched: found, problems };
+    // container train: from the rail nearest the container terminal to where the track leaves the map
+    const ct = hc.berths.find((b) => b.containerTrain);
+    if (ct) {
+      const cb = berths.find((b) => b.id === ct.id);
+      const start = cb && nearestNode(graph, cb.x, cb.y, 1200);
+      const run = start != null ? routeToExit(graph, start) : null;
+      if (run && run.len > 800) routes.push({ name: 'container', berth: ct.id, len: Math.round(run.len), p: flat(run.pts), e1: 1 });
+      else problems.push('container train: no track from the terminal to the edge of the map');
+    }
+  }
+
   // The ferry: the longest joined route with one end inside the map, starting from that end.
   let ferry = null;
   for (const geom of joinWays(ferryWays)) {
@@ -263,5 +363,6 @@ export function processTraffic(raw, config, settings = {}) {
     rail,
     routes,
     ferry: ferry ? { p: flat(ferry.pts), osmLen: Math.round(ferry.osmLen) } : null,
+    harbour,
   };
 }

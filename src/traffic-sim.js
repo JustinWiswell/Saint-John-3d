@@ -180,3 +180,83 @@ export function makeConsist(cars = 30) {
   }
   return { cars: list, len: off - GAP };
 }
+
+// ---------- harbour ----------
+
+/** Repeatable pseudo-random number in [0, 1) from integers (same answer on every phone). */
+export function rand(a, b = 0) {
+  let h = (Math.imul(a | 0, 0x27d4eb2d) ^ Math.imul((b | 0) + 0x165667b1, 0x9e3779b1)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/**
+ * Ship calls at one berth. Each call: sail in along the lane (transit seconds), lie alongside
+ * for the dwell, sail out. Calls repeat about every `everyHours` with a repeatable random delay,
+ * and never overlap, so one berth has at most one ship. Cruise ships keep to their season and
+ * arrive in the morning.
+ */
+export function berthSchedule(index, type, transit) {
+  const dwell = (type.dwellHours || 12) * 3600;
+  const busy = 2 * transit + dwell;
+  let P = Math.max((type.everyHours || 24) * 3600, busy + 3600);
+  if (type.arriveHour != null) P = Math.ceil(P / 86400) * 86400; // whole days, so arrivals keep their hour
+  const call = (k) => {
+    let start;
+    if (type.arriveHour != null) start = k * P + type.arriveHour * 3600 - transit + rand(k, index) * 1800;
+    else start = k * P + rand(k, index + 101) * (P - busy - 1800);
+    if (type.months) {
+      const month = new Date(start * 1000).getUTCMonth() + 1; // local seconds, so UTC getters give local dates
+      if (!type.months.includes(month)) return null;
+    }
+    return { k, start, arrive: start + transit, depart: start + transit + dwell, end: start + busy };
+  };
+  return {
+    P, transit, dwell, call,
+    /** The call that covers time t (local seconds), or null when the berth is empty. */
+    at(t) {
+      const c = call(Math.floor(t / P));
+      return c && t >= c.start && t < c.end ? c : null;
+    },
+    /** The latest call that has begun by time t (searching back a few cycles). */
+    latest(t) {
+      for (let k = Math.floor(t / P); k > Math.floor(t / P) - 6; k--) {
+        const c = call(k);
+        if (c && c.start <= t) return c;
+      }
+      return null;
+    },
+  };
+}
+
+/**
+ * Container train tied to the container ship calls: leaves the terminal loaded a few hours
+ * after a ship berths, and comes back a few hours before the ship sails.
+ * Returns b = distance of the train's back end along its route (0 = at the terminal).
+ */
+export function containerTrainPlan(schedule, routeLen, trainLen, cfg = {}) {
+  const D = routeLen - trainLen - 20;
+  if (D < 200) return null;
+  const leg = trapezoid(D, (cfg.maxSpeedKmh || 35) / 3.6, 0.2);
+  const after = (cfg.leavesHoursAfterShip ?? 4) * 3600;
+  const before = (cfg.arrivesHoursBeforeShipLeaves ?? 3) * 3600;
+  const times = (c) => {
+    const out = c.arrive + after;
+    const back = Math.max(out + 2 * leg.T + 600, c.depart - before);
+    return { out, back };
+  };
+  return {
+    D, legTime: leg.T,
+    at(t) {
+      const c = schedule.latest(t);
+      if (!c) return { b: 0, dir: 1, moving: false, where: 'terminal' };
+      const { out, back } = times(c);
+      if (t < out) return { b: 0, dir: 1, moving: false, where: 'terminal', next: out };
+      if (t < out + leg.T) return { b: leg.at(t - out), dir: 1, moving: true, where: 'out' };
+      if (t < back - leg.T) return { b: D, dir: -1, moving: false, where: 'away', next: back - leg.T };
+      if (t < back) return { b: D - leg.at(t - (back - leg.T)), dir: -1, moving: true, where: 'in', next: back };
+      return { b: 0, dir: 1, moving: false, where: 'terminal' };
+    },
+  };
+}

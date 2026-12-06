@@ -165,8 +165,9 @@ async function setTraffic(on) {
       return;
     }
     $('btn-traffic').textContent = '🚆 Traffic';
-    const what = [traffic.plan && 'a simulated freight train on the real tracks', traffic.ferry && 'the Digby ferry on its timetable'].filter(Boolean);
-    toast(what.length ? `Showing ${what.join(' and ')}.` : 'No railway or ferry found in the map area.', 4000);
+    const n = traffic.vehicles.length;
+    toast(n ? 'Simulated trains and ships on the real tracks and harbour lanes. Tap one to follow it, or tap 🔍.'
+      : 'No railway, port or ferry found in the map area.', 4500);
   }
   trafficOn = on;
   traffic.setVisible(on);
@@ -183,52 +184,70 @@ document.querySelectorAll('#traffic-bar [data-speed]').forEach((b) => {
     document.querySelectorAll('#traffic-bar [data-speed]').forEach((o) => o.classList.toggle('on', o === b));
   });
 });
-// 🔍 follows the train: the camera glides along with it at the train's own pace.
-// Pinch to zoom and twist to rotate while following; drag the map to stop.
-function setFollowing(on) {
+// Following: tap a train or ship (or 🔍) and the view paces it, with a magenta glow and a small
+// card saying what it is. Drag, pinch or twist to look around: it stays selected and the view
+// keeps pace from wherever you put it. 🔍 re-centres, then moves on to the next one; ✕ stops.
+let followed = null;
+function setFollowing(on, vehicle = null) {
+  if (followed && followed !== vehicle) followed.setHighlight(false);
   following = on;
+  followed = on ? vehicle : null;
+  if (followed) followed.setHighlight(true);
   $('btn-find-train').classList.toggle('on', on);
   controls.zoomToCursor = !on; // zoom towards the middle while following, not towards a finger
-  traffic.setHighlight(on);
+  show('veh-card', on);
+  if (on) updateCard(true);
+  show('prop-hint', mode === 'map' && propertyOn && !on);
 }
-$('btn-find-train').addEventListener('click', () => {
-  if (following) {
-    // first tap after looking around: centre on the train again; next tap: stop following
-    const p = clampToMap(traffic.trainPosition() || controls.target);
-    if (Math.hypot(controls.target.x - p.x, controls.target.z - p.z) > 20) {
-      followDelta.set(p.x - controls.target.x, 0, p.z - controls.target.z);
-      controls.target.add(followDelta);
-      camera.position.add(followDelta);
-      lastFollow.set(p.x, 0, p.z);
-      return;
-    }
-    setFollowing(false);
-    return;
-  }
-  const p = traffic.trainPosition();
-  if (!p) { toast('No train on this map.'); return; }
-  const off = camera.position.clone().sub(controls.target).setLength(Math.min(700, camera.position.distanceTo(controls.target)));
+function follow(v, quiet = false) {
+  const p = v.position();
   const c = clampToMap(p);
+  const off = camera.position.clone().sub(controls.target).setLength(Math.min(700, camera.position.distanceTo(controls.target)));
   controls.target.set(c.x, 0, c.z);
   camera.position.copy(controls.target).add(off);
   controls.update();
-  lastFollow.set(c.x, 0, c.z); // where the train was last frame
-  setFollowing(true);
-  toast(p.offMap ? 'Following the train. It is off the map right now and will be back here soon (try 60×).'
-    : 'Following the train. Drag, pinch or twist to look around; tap 🔍 to re-centre, and again to stop.', 3500);
+  lastFollow.set(c.x, 0, c.z); // where it was last frame
+  setFollowing(true, v);
+  if (!quiet && p.offMap) toast(`The ${v.name.toLowerCase()} is off the map right now; the view will wait here for it.`, 3500);
+}
+function centred() {
+  const p = clampToMap(followed.position());
+  return Math.hypot(controls.target.x - p.x, controls.target.z - p.z) < 20;
+}
+$('btn-find-train').addEventListener('click', () => {
+  const list = traffic.vehicles;
+  if (!list.length) { toast('Nothing moving on this map.'); return; }
+  if (following && !centred()) { follow(followed, true); return; } // looked around: re-centre
+  // next vehicle that is on the map right now (trains first, then ships), or the first one
+  const start = following ? list.indexOf(followed) + 1 : 0;
+  for (let k = 0; k < list.length; k++) {
+    const v = list[(start + k) % list.length];
+    if (v.visible) { follow(v); return; }
+  }
+  follow(list[0]);
 });
+$('veh-close').addEventListener('click', () => setFollowing(false));
+let cardText = '';
+function updateCard(force = false) {
+  if (!followed) return;
+  const txt = traffic.statusOf(followed);
+  if (force || txt !== cardText) {
+    $('veh-name').textContent = followed.name;
+    $('veh-status').textContent = txt;
+    cardText = txt;
+  }
+}
 function clampToMap(p) {
   const r = traffic.rect;
   if (!r) return p;
   return { x: Math.min(Math.max(p.x, r.minX), r.maxX), z: Math.min(Math.max(p.z, r.minZ), r.maxZ) };
 }
 const followDelta = new THREE.Vector3();
-function followTrain() {
-  const p = traffic.trainPosition();
-  if (!p) { setFollowing(false); return; }
-  const c = clampToMap(p); // when the train runs off the map, wait at the edge where it left
-  // Move the view by however far the train moved since last frame. If the person dragged the
-  // map to look around, that offset is kept: the view still paces the train, and it stays selected.
+function followVehicle() {
+  if (!followed) { setFollowing(false); return; }
+  const c = clampToMap(followed.position()); // off the map: wait at the edge where it left
+  // Move the view by however far the vehicle moved since last frame. If the person dragged the
+  // map to look around, that offset is kept: the view still paces it, and it stays selected.
   followDelta.set(c.x - lastFollow.x, 0, c.z - lastFollow.z);
   controls.target.add(followDelta);
   camera.position.add(followDelta);
@@ -306,6 +325,14 @@ function showProperty(x, z) {
   $('prop-card').scrollTop = 0;
 }
 
+function tapVehicle(x, y, r) {
+  const v = traffic.pick(camera, x, y, r.width, r.height, 36);
+  if (!v) return false;
+  closeCard();
+  follow(v, true);
+  return true;
+}
+
 const raycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 function groundPoint(ndcX, ndcY) {
@@ -346,7 +373,7 @@ canvas.addEventListener('pointerdown', (e) => {
   down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
 });
 canvas.addEventListener('pointerup', (e) => {
-  const tapMode = mode === 'place' || (mode === 'map' && propertyOn && parcels.loaded);
+  const tapMode = mode === 'place' || (mode === 'map' && ((propertyOn && parcels.loaded) || trafficOn));
   if (!tapMode || !down || down.id !== e.pointerId) return;
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
   if (moved < 10 && performance.now() - down.t < 600) {
@@ -356,7 +383,9 @@ canvas.addEventListener('pointerup', (e) => {
     if (mode === 'place') {
       const p = groundPoint(nx, ny);
       if (p) tryPlace(p.x, p.z);
-    } else {
+    } else if (trafficOn && tapVehicle(e.clientX - r.left, e.clientY - r.top, r)) {
+      // tapped a train or ship: follow it
+    } else if (propertyOn && parcels.loaded) {
       // a tap on a roof means the lot under that roof
       raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
       const hits = raycaster.intersectObjects(world.buildingMeshes.filter((m) => m.visible), false);
@@ -477,8 +506,8 @@ renderer.setAnimationLoop(() => {
   }
   if (trafficOn) {
     traffic.update();
-    if (following && mode === 'map') followTrain();
-    if (frame % 10 === 0) updateTrafficClock();
+    if (following && mode === 'map') followVehicle();
+    if (frame % 10 === 0) { updateTrafficClock(); updateCard(); }
   }
   renderer.render(scene, camera);
 });
