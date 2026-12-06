@@ -128,12 +128,22 @@ try {
 // cached in .traffic-cache). If it fails, the app simply hides the Traffic button.
 try {
   const trafficCache = join(root, '.traffic-cache/overpass-traffic.json');
-  let traw = await cachedRaw(trafficCache);
+  // In CI an older copy restored from a looser cache key is kept only as a fallback
+  const stale = process.env.CI && process.env.TRAFFIC_CACHE_EXACT !== 'true';
+  let traw = stale ? null : await cachedRaw(trafficCache);
   if (!traw) {
     const tq = (await readFile(join(root, 'scripts/traffic-query.overpassql'), 'utf8')).replaceAll('{{bbox}}', `${south},${west},${north},${east}`);
-    traw = await download(tq);
-    await mkdir(dirname(trafficCache), { recursive: true });
-    await writeFile(trafficCache, JSON.stringify(traw));
+    try {
+      traw = await download(tq);
+      await mkdir(dirname(trafficCache), { recursive: true });
+      await writeFile(trafficCache, JSON.stringify(traw));
+    } catch (err) {
+      // The free Overpass servers are sometimes all down at once. Railway track hardly ever
+      // changes, so an older download (any age, even from an older query) beats no traffic.
+      traw = await readFile(trafficCache, 'utf8').then(JSON.parse).catch(() => null);
+      if (!traw) throw err;
+      console.warn(`Overpass failed (${err.message}); using the older cached railway download instead`);
+    }
   }
   const settings = JSON.parse(await readFile(join(root, 'traffic.config.json'), 'utf8'));
   const callsFile = settings.harbour?.realCalls?.file;

@@ -56,13 +56,20 @@ jobs:
 
       # Railway track and ferry route for the traffic layer, cached separately the same way.
       - uses: actions/cache@v4
+        id: traffic-cache
         with:
           path: .traffic-cache
           key: traffic-${{ hashFiles('map.config.json', 'scripts/traffic-query.overpassql') }}-${{ steps.stamp.outputs.month }}
+          # last resort: any older railway download (if Overpass is down, old track beats none)
           restore-keys: |
             traffic-${{ hashFiles('map.config.json', 'scripts/traffic-query.overpassql') }}-
+            traffic-
 
       - name: Download and convert OpenStreetMap data
+        env:
+          # 'true' only when the railway download matches this month and query exactly; otherwise
+          # it is downloaded again, and an older cached copy is used only if Overpass is down
+          TRAFFIC_CACHE_EXACT: ${{ steps.traffic-cache.outputs.cache-hit }}
         run: node scripts/fetch-osm.mjs ${{ inputs.refresh && '--refresh' || '' }}
 
       - run: npm run build
