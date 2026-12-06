@@ -188,26 +188,23 @@ document.querySelectorAll('#traffic-bar [data-speed]').forEach((b) => {
 function setFollowing(on) {
   following = on;
   $('btn-find-train').classList.toggle('on', on);
-  // While following, the map can't be panned (so a pinch that starts with one finger, or a
-  // zoom towards a finger, can't pull the view off the train). Zoom and rotate still work.
-  controls.zoomToCursor = !on;
-  controls.enablePan = !on;
+  controls.zoomToCursor = !on; // zoom towards the middle while following, not towards a finger
   traffic.setHighlight(on);
 }
-// A clear one-finger (or mouse) drag means "I want the map back": stop following.
-const dragPointers = new Map();
-canvas.addEventListener('pointerdown', (e) => dragPointers.set(e.pointerId, { x: e.clientX, y: e.clientY, multi: dragPointers.size > 0 }));
-canvas.addEventListener('pointermove', (e) => {
-  const d = dragPointers.get(e.pointerId);
-  if (!d || !following) return;
-  if (dragPointers.size > 1) { for (const v of dragPointers.values()) v.multi = true; return; }
-  if (!d.multi && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 30) setFollowing(false);
-});
-const dropPointer = (e) => dragPointers.delete(e.pointerId);
-canvas.addEventListener('pointerup', dropPointer);
-canvas.addEventListener('pointercancel', dropPointer);
 $('btn-find-train').addEventListener('click', () => {
-  if (following) { setFollowing(false); return; }
+  if (following) {
+    // first tap after looking around: centre on the train again; next tap: stop following
+    const p = clampToMap(traffic.trainPosition() || controls.target);
+    if (Math.hypot(controls.target.x - p.x, controls.target.z - p.z) > 20) {
+      followDelta.set(p.x - controls.target.x, 0, p.z - controls.target.z);
+      controls.target.add(followDelta);
+      camera.position.add(followDelta);
+      lastFollow.set(p.x, 0, p.z);
+      return;
+    }
+    setFollowing(false);
+    return;
+  }
   const p = traffic.trainPosition();
   if (!p) { toast('No train on this map.'); return; }
   const off = camera.position.clone().sub(controls.target).setLength(Math.min(700, camera.position.distanceTo(controls.target)));
@@ -215,10 +212,10 @@ $('btn-find-train').addEventListener('click', () => {
   controls.target.set(c.x, 0, c.z);
   camera.position.copy(controls.target).add(off);
   controls.update();
-  lastFollow.copy(controls.target);
+  lastFollow.set(c.x, 0, c.z); // where the train was last frame
   setFollowing(true);
   toast(p.offMap ? 'Following the train. It is off the map right now and will be back here soon (try 60×).'
-    : 'Following the train. Pinch to zoom, twist to turn. Drag with one finger to stop.', 3500);
+    : 'Following the train. Drag, pinch or twist to look around; tap 🔍 to re-centre, and again to stop.', 3500);
 });
 function clampToMap(p) {
   const r = traffic.rect;
@@ -230,10 +227,12 @@ function followTrain() {
   const p = traffic.trainPosition();
   if (!p) { setFollowing(false); return; }
   const c = clampToMap(p); // when the train runs off the map, wait at the edge where it left
-  followDelta.set(c.x - controls.target.x, 0, c.z - controls.target.z);
+  // Move the view by however far the train moved since last frame. If the person dragged the
+  // map to look around, that offset is kept: the view still paces the train, and it stays selected.
+  followDelta.set(c.x - lastFollow.x, 0, c.z - lastFollow.z);
   controls.target.add(followDelta);
   camera.position.add(followDelta);
-  lastFollow.copy(controls.target);
+  lastFollow.set(c.x, 0, c.z);
 }
 let lastClock = '';
 function updateTrafficClock() {
