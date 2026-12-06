@@ -102,3 +102,31 @@ test('a ship bound for CASJB on a lane bending toward the port counts as inbound
   // the same track with no destination is still not enough
   assert.equal(inferCall({ ...v, dest: '' }, now), null);
 });
+
+test('second berths: two tankers at Courtenay Bay Pier 1 and 2, two container ships side by side at Rodney', () => {
+  const real = [
+    { id: 'rodney', ships: 'container' }, { id: 'rodney2', ships: 'container', liveOnly: true },
+    { id: 'refinery', ships: 'tanker' }, { id: 'refinery2', ships: 'tanker', liveOnly: true },
+    { id: 'potash', ships: 'bulk' }, { id: 'longwharf', ships: 'cargo' },
+  ];
+  const calls = [
+    { mmsi: 1, kind: 'tanker', berth: 'refinery', arrive: now - 5 * H, depart: now + 30 * H },
+    { mmsi: 2, kind: 'tanker', berth: 'refinery2', arrive: now - 2 * H, depart: now + 30 * H },
+    { mmsi: 3, kind: 'container', berth: 'rodney', arrive: now, depart: now + 15 * H },
+    { mmsi: 4, kind: 'container', berth: 'rodney', arrive: now + H, depart: now + 15 * H },
+  ];
+  const out = assignBerths(calls, real);
+  assert.deepEqual(out.map((c) => [c.mmsi, c.berth]).sort(), [[1, 'refinery'], [2, 'refinery2'], [3, 'rodney'], [4, 'rodney2']]);
+});
+
+test('ships to look up: unknown sizes listed and remembered, known ones dropped', async () => {
+  const { sizesToLookUp } = await import('./live-ships.mjs');
+  const known = { 'MSC ZONDA': { length: 231, beam: 32 } };
+  const calls = [{ name: 'MSC ZONDA 111', kind: 'container' }, { name: 'NEW ENGLAND', kind: 'tanker', grt: 11000 }];
+  const a = sizesToLookUp([], calls, known, now);
+  assert.deepEqual(a.map((n) => n.name), ['NEW ENGLAND']);
+  // a day later it has sailed but stays on the list; once added to the table it drops off
+  const b = sizesToLookUp(a, [], known, now + 24 * H);
+  assert.equal(b.length, 1);
+  assert.equal(sizesToLookUp(b, [], { ...known, 'NEW ENGLAND': { length: 139, beam: 23 } }, now + 25 * H).length, 0);
+});

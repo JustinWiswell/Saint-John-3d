@@ -3,7 +3,7 @@
 // harbour tugs, and the Saint John - Digby ferry on its timetable.
 // Every position comes from the clock (see traffic-sim.js), never from frame-by-frame nudging,
 // so movement stays smooth at any frame rate and at 10x or 60x.
-import { shipFacts, kindLabel } from './ship-info.js';
+import { shipFacts, kindLabel, shipSize } from './ship-info.js';
 import * as THREE from 'three';
 import {
   carGeometry, shipGeometry, glowMaterial, flatQuad, ribbon, pulse, ZERO,
@@ -159,9 +159,11 @@ class Train {
   status(t, fmt) { return this.describe(this.state, t, fmt); }
 }
 
+const SCALE = new THREE.Matrix4();
+
 class Ship {
   constructor(layer, { name, kind, length, beam, solve, describe, facts }) {
-    Object.assign(this, { layer, name, kind, solve, describe, facts, length });
+    Object.assign(this, { layer, name, kind, solve, describe, facts, length, beam });
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.mesh = new THREE.Mesh(shipGeometry(kind, length, beam), this.mat);
     this.mesh.matrixAutoUpdate = false;
@@ -206,13 +208,29 @@ class Ship {
       const e = st.swing * st.swing * (3 - 2 * st.swing);
       ang = berth + diff * (1 - e);
     }
-    this.mesh.matrix.makeRotationY(ang).setPosition(p.x, 0, p.z);
+    // live calls carry the real ship's size (see shipSize): stretch the model to it, and keep a
+    // wider ship's near side on the quay by moving it out by the extra half-beam
+    const z = st.c?.size;
+    let px = p.x;
+    let pz = p.z;
+    if (z && (z.length !== this.length || z.beam !== this.beam)) {
+      const sx = z.length / this.length;
+      const sz = z.beam / this.beam;
+      const sy = Math.min(1.6, Math.max(0.7, Math.sqrt(sx * sz)));
+      if (st.bh != null && st.swing > 0) {
+        const e = st.swing * st.swing * (3 - 2 * st.swing);
+        const off = ((z.beam - this.beam) / 2) * e;
+        px -= Math.cos(st.bh + Math.PI / 2) * off;
+        pz += Math.sin(st.bh + Math.PI / 2) * off;
+      }
+      this.mesh.matrix.makeRotationY(ang).multiply(SCALE.makeScale(sx, sy, sz)).setPosition(px, 0, pz);
+    } else this.mesh.matrix.makeRotationY(ang).setPosition(px, 0, pz);
     this.mesh.matrixWorldNeedsUpdate = true;
     if (this.highlight) {
       const k = pulse();
       this.glow.material.opacity = 0.55 + 0.4 * k;
       this.mat.emissive.setRGB(0.3 + 0.2 * k, 0.02, 0.24 + 0.18 * k);
-      this.glow.matrix.makeRotationY(ang).multiply(this.glowScale).setPosition(p.x, 0.3, p.z);
+      this.glow.matrix.makeRotationY(ang).multiply(this.glowScale).setPosition(px, 0.3, pz);
       this.glow.matrixWorldNeedsUpdate = true;
     }
   }
@@ -336,9 +354,13 @@ export class TrafficLayer {
     const sched = harbour?.schedules?.get(t?.berth);
     const berth = h?.berths?.find((b) => b.id === t?.berth);
     if (!t || !sched || !berth) return;
-    this.terminal = new Terminal(this, { berth, t, schedule: sched, shipType: cfg.ships?.[berth.ships] || {}, cfg: cfg.terminal || {} });
+    // the second container berth (real ships only), worked by the same cranes when a ship is there
+    const id2 = cfg.terminal?.secondBerth;
+    const berth2 = h.berths.find((b) => b.id === id2);
+    const schedule2 = harbour.schedules.get(id2);
+    this.terminal = new Terminal(this, { berth, berth2, t, schedule: sched, schedule2, shipType: cfg.ships?.[berth.ships] || {}, cfg: cfg.terminal || {} });
     this.terminal.name = t.name || 'Container terminal';
-    this.vehicles.push(this.terminal);
+    this.vehicles.push(this.terminal, ...(this.terminal.units || []));
   }
 
   buildYards(yards, cfg) {
@@ -378,17 +400,18 @@ export class TrafficLayer {
       const type = cfg.ships?.[b.ships];
       // live AIS calls at this berth; none (or stale data) = simulated ships only
       const liveCalls = type ? liveCallsFor(this.live, b.id, Date.now()) : [];
+      for (const c of liveCalls) c.size = shipSize(c, b.ships, cfg.shipSizes || {}, type);
       let liveSched = null;
       if (liveCalls.length) {
         liveSched = realSchedule(liveCalls, trip.T);
         this.liveCalls.push(...liveSched.calls);
         ships.push({ sched: liveSched, type, kind: b.ships });
       }
-      if (type && !realKinds.has(b.ships)) {
+      if (type && !b.liveOnly && !realKinds.has(b.ships)) {
         const sched = avoiding(berthSchedule(index, type, trip.T), together(realSched, liveSched));
         schedules.set(b.id, liveSched ? latestOf([sched, liveSched]) : sched);
         ships.push({ sched, type, kind: b.ships });
-      }
+      } else if (b.liveOnly && liveSched) schedules.set(b.id, liveSched);
       for (const sh of ships) this.addBerthShip(b, path, trip, sh);
       if (b.tug && ships.length) this.addTugs(b, latestOf(ships.map((sh) => sh.sched)), ships[0].type);
     });
@@ -413,6 +436,23 @@ export class TrafficLayer {
       describe: (st, t, fmt) => {
         if (!st) return 'At sea';
         const c = st.c;
+        if (c.live && c.report) {
+          // Port Saint John's daily vessel report (who and where), with times from DP World or the pilot board
+          const src = ['Port report', c.dpworld && 'DP World', c.pilot && 'pilot board'].filter(Boolean).join(' + ');
+          const what = c.cargo ? ` · ${c.cargo.replace(/ (from|for|to and from) Foreign Ports/i, '').toLowerCase()}` : '';
+          const sails = c.open ? 'sailing not booked yet' : `sails ${fmt(c.depart)}`;
+          if (st.phase === 'in') return `${src}${what} · arriving at ${b.name}, alongside ${fmt(c.arrive)}`;
+          if (st.phase === 'berth') return `${src}${what} · alongside at ${b.name} · ${sails}`;
+          return `${src} · leaving for the Bay of Fundy`;
+        }
+        if (c.live && c.dpworld) {
+          // the container terminal's own schedule (credit: DP World Saint John)
+          const st8 = c.status ? ` · ${c.status}` : '';
+          const src = c.pilot ? 'DP World schedule + pilot board' : 'DP World berth schedule';
+          if (st.phase === 'in') return `${src} · arriving, alongside ${fmt(c.arrive)}${st8}`;
+          if (st.phase === 'berth') return `${src} · alongside at ${b.name} · sails ${fmt(c.depart)}${st8}`;
+          return `${src} · leaving for the Bay of Fundy`;
+        }
         if (c.live && c.pilot) {
           // real times from the Atlantic Pilotage Authority's board
           const where = c.where ? ` (${c.where}${b.name && !c.where.toUpperCase().includes(b.name.split(' ')[0].toUpperCase()) ? `, shown at ${b.name}` : ''})` : '';
@@ -560,7 +600,7 @@ export class TrafficLayer {
     let bd = maxPx;
     for (const v of this.vehicles) {
       for (const q of v.points()) {
-        p.set(q.x, 4, q.z).project(camera);
+        p.set(q.x, q.y ?? 4, q.z).project(camera);
         if (p.z > 1) continue; // behind the camera
         const d = Math.hypot(((p.x + 1) / 2) * width - sx, ((1 - p.y) / 2) * height - sy);
         if (d < bd) { bd = d; best = v; }

@@ -21,7 +21,12 @@ export function atlanticTime(s) {
   const y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
   const mo = MONTHS[m[2].toUpperCase()];
   if (mo == null) return NaN;
-  const wall = Date.UTC(y, mo, +m[1], +m[4], +m[5]);
+  return atlanticWall(y, mo, +m[1], +m[4], +m[5]);
+}
+
+/** A wall-clock time in Saint John (Atlantic, with daylight saving) -> ms since 1970. */
+export function atlanticWall(y, mo, d, h, mi) {
+  const wall = Date.UTC(y, mo, d, h, mi);
   // find the UTC moment whose Moncton wall-clock time is `wall` (offset is -4 h or -3 h)
   for (const off of [4, 3]) {
     const t = wall + off * HOUR;

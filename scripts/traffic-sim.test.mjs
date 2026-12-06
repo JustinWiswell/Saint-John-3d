@@ -95,3 +95,17 @@ test('berth calls never overlap, and cruise ships keep to their season', async (
     prev = b;
   }
 });
+
+test('cranes: one rail, two ships, three cranes each, nobody passes anybody', async () => {
+  const { craneLayout } = await import('../src/traffic-sim.js');
+  const homes = [-290, -240, -190, -140, -90, -40]; // second berth at -325, main berth at 0
+  const one = craneLayout(homes, [{ centre: 0, n: 3, f: 1 }]);
+  assert.deepEqual(one.map((c) => c.job), [-1, -1, -1, 0, 0, 0]);
+  assert.deepEqual(one.slice(3).map((c) => c.x), [-45, 0, 45]);
+  const two = craneLayout(homes, [{ centre: 0, n: 3, f: 1 }, { centre: -325, n: 3, f: 1 }]);
+  assert.deepEqual(two.map((c) => c.job), [1, 1, 1, 0, 0, 0]);
+  for (const L of [one, two]) for (let i = 1; i < L.length; i++) assert.ok(L[i].x - L[i - 1].x >= 27, `gap ${i}`);
+  // halfway there
+  const half = craneLayout(homes, [{ centre: 0, n: 3, f: 0.5 }]);
+  assert.equal(half[5].x, (-40 + 45) / 2);
+});

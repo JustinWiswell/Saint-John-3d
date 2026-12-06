@@ -15,6 +15,9 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { PAGE, parseAssignments, rememberJobs, callsFromJobs } from './pilot-calls.mjs';
+import { callsFromTable, mergeWithPilot, sameShip } from './dpworld-schedule.mjs';
+import { shipSize } from '../src/ship-info.js';
+import { callsFromReport, mergeReport } from './port-report.mjs';
 
 export const PORT = [45.255, -66.06];                 // Saint John harbour, by Partridge Island
 export const AREA = [43.6, -68.0, 45.6, -64.4];       // minLat, minLon, maxLat, maxLon (7.2 sq°)
@@ -98,7 +101,7 @@ export function inferCall(v, now) {
  * container berth. One ship per berth at a time (with a 2-hour gap); a call that fits nowhere is left out.
  */
 export function assignBerths(calls, berths) {
-  const order = { tanker: ['tanker'], cargo: ['cargo', 'bulk', 'container'], container: ['container', 'cargo', 'bulk'] };
+  const order = { tanker: ['tanker'], cargo: ['cargo', 'bulk', 'container'], container: ['container', 'cargo', 'bulk'], bulk: ['bulk', 'cargo'] };
   const taken = new Map();
   const out = [];
   // calls with a known berth first (pilot jobs), then the rest by arrival time
@@ -146,21 +149,33 @@ export function merge(vessels, features, now) {
  * pilot: { jobs: parsed page rows, or null if the page couldn't be read; mapping: berth text -> id }.
  * Pilot jobs win: a ship on the pilot board isn't also placed from the AIS guess.
  */
-export function buildState(prev, features, berths, now, ok = true, pilot = {}) {
+export function buildState(prev, features, berths, now, ok = true, pilot = {}, dp = null, report = null) {
   const vessels = merge({ ...(prev.vessels || {}) }, ok ? features : [], now);
   const pilotOk = Array.isArray(pilot.jobs);
   const jobs = rememberJobs(prev.pilotJobs || [], pilotOk ? pilot.jobs : [], now);
   const kinds = {};
   for (const v of Object.values(vessels)) if (v.name && kindOf(v.type)) kinds[String(v.name).toUpperCase()] = kindOf(v.type);
-  const pilotCalls = callsFromJobs(jobs, now, { mapping: pilot.mapping || {}, kinds });
-  const onBoard = new Set(pilotCalls.map((c) => c.name));
+  // DP World's container schedule: read every few hours, so keep the last good copy (up to 2 days)
+  const dpworld = dp?.rows ? dp : prev.dpworld || null;
+  const dpFresh = dpworld && now - Date.parse(dpworld.fetched) < 48 * HOUR;
+  // the port's daily report: who is in port and where (kept up to 12 h if a read fails)
+  const portReport = report?.current ? report : prev.portReport || null;
+  const reportFresh = portReport && now - Date.parse(portReport.fetched) < 12 * HOUR;
+  const { calls: dpCalls, rest: pilotCalls } = mergeWithPilot(
+    mergeReport(reportFresh ? callsFromReport(portReport, now, pilot.mapping || {}) : [], dpFresh ? callsFromTable(dpworld.rows) : []),
+    callsFromJobs(jobs, now, { mapping: pilot.mapping || {}, kinds }),
+    now,
+  );
+  const known = [...dpCalls, ...pilotCalls].map((c) => c.name);
   const aisCalls = Object.values(vessels).map((v) => inferCall(v, now))
-    .filter((c) => c && !onBoard.has(String(c.name).toUpperCase()));
-  const calls = assignBerths([...pilotCalls, ...aisCalls], berths).map((c) => ({
+    .filter((c) => c && !known.some((n) => sameShip(n, c.name)));
+  const calls = assignBerths([...dpCalls, ...pilotCalls, ...aisCalls], berths).map((c) => ({
     ...c,
     arrive: new Date(c.arrive).toISOString(),
     depart: new Date(c.depart).toISOString(),
     heard: c.heard ? new Date(c.heard).toISOString() : undefined,
+    // gross tonnage from the pilot board, so the app can size ships it has no dimensions for
+    grt: c.grt || jobs.find((j) => j.grt && sameShip(j.name, c.name))?.grt || undefined,
   }));
   return {
     v: 1,
@@ -168,15 +183,39 @@ export function buildState(prev, features, berths, now, ok = true, pilot = {}) {
     checked: new Date(now).toISOString(),
     feedOk: ok,
     pilotOk,
-    source: 'Atlantic Pilotage Authority current assignments (atlanticpilotage.com) and Open Waters AIS (openwaters.io/ais)',
+    dpworldFetched: dpworld?.fetched || null,
+    reportFetched: portReport?.fetched || null,
+    source: 'Port Saint John daily vessel report (sjport.com), DP World Saint John vessel & berth schedule (dpworld.com), Atlantic Pilotage Authority current assignments (atlanticpilotage.com) and Open Waters AIS (openwaters.io/ais)',
     note: 'Pilot times are real; berths for unrecognised berth numbers, and AIS-only in-port times, are estimates.',
     calls,
     pilotJobs: jobs,
+    dpworld,
+    portReport,
     vessels,
   };
 }
 
-async function main([prevFile, outFile]) {
+/**
+ * Ships the app has to size from tonnage or a default, because traffic.config.json's
+ * harbour.shipSizes doesn't list them yet: a to-do list for adding their real length and beam.
+ * Remembered for 60 days after last seen; dropped as soon as the table has them.
+ */
+export function sizesToLookUp(prevList = [], calls, known = {}, now = Date.now()) {
+  const out = new Map();
+  for (const n of prevList) {
+    if (now - Date.parse(n.lastSeen) < 60 * 24 * HOUR && shipSize({ ship: n.name }, n.kind, known).from !== 'known') out.set(n.name, n);
+  }
+  for (const c of calls) {
+    if (!c.name || shipSize({ ship: c.name }, c.kind, known).from === 'known') continue;
+    const was = [...out.values()].find((n) => sameShip(n.name, c.name));
+    const name = was?.name && was.name.length >= c.name.length ? was.name : c.name;
+    if (was) out.delete(was.name);
+    out.set(name, { name, kind: c.kind, grt: c.grt || was?.grt, firstSeen: was?.firstSeen || new Date(now).toISOString(), lastSeen: new Date(now).toISOString() });
+  }
+  return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function main([prevFile, outFile, dpFile, reportFile]) {
   const prev = prevFile && existsSync(prevFile) ? JSON.parse(readFileSync(prevFile, 'utf8') || '{}') : {};
   const cfg = JSON.parse(readFileSync(new URL('../traffic.config.json', import.meta.url), 'utf8'));
   const berths = cfg.harbour.berths;
@@ -202,7 +241,17 @@ async function main([prevFile, outFile]) {
     jobs = null;
     console.log(`Pilot board not readable (${err.message}); keeping the remembered jobs.`);
   }
-  const state = buildState(prev, features, berths, Date.now(), ok, { jobs, mapping: cfg.harbour.pilotBerths || {} });
+  let dp = null;
+  if (dpFile && existsSync(dpFile)) {
+    try { dp = JSON.parse(readFileSync(dpFile, 'utf8')); } catch { dp = null; }
+  }
+  let report = null;
+  if (reportFile && existsSync(reportFile)) {
+    try { report = JSON.parse(readFileSync(reportFile, 'utf8')); } catch { report = null; }
+  }
+  const state = buildState(prev, features, berths, Date.now(), ok, { jobs, mapping: cfg.harbour.pilotBerths || {} }, dp, report);
+  state.needsSize = sizesToLookUp(prev.needsSize, state.calls, cfg.harbour.shipSizes || {});
+  if (state.needsSize.length) console.log(`Ships to look up (no real size in harbour.shipSizes yet): ${state.needsSize.map((n) => n.name).join(', ')}`);
   mkdirSync(dirname(outFile), { recursive: true });
   writeFileSync(outFile, JSON.stringify(state));
   const sources = {};

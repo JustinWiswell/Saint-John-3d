@@ -534,10 +534,10 @@ export function terminalPlan(schedule, cfg = {}) {
       return Math.max(0, Math.round(n));
     },
     /** What the cranes are doing: null, or { c, discharging, progress 0..1, since } */
-    cranes(t) {
-      for (const c of schedule.around(t - 86400, t + 1)) {
+    cranes(t, pad = 0) {
+      for (const c of schedule.around(t - 86400, t + pad + 1)) {
         const w = work(c);
-        if (t >= w.a && t < w.end) {
+        if (t >= w.a - pad && t < w.end + pad) {
           const discharging = t < w.mid;
           return { c, discharging, since: discharging ? w.a : w.mid, until: discharging ? w.mid : w.end, w };
         }
@@ -553,6 +553,46 @@ export function terminalPlan(schedule, cfg = {}) {
  * Discharging: lower onto the ship, hoist, run to the quay, lower, let go, run back empty.
  * Loading: the same with the box carried the other way.
  */
+/**
+ * Where each ship-to-shore crane stands along one shared rail. homes: each crane's parking spot
+ * (metres along the quay, in rail order); jobs: ships being worked, { centre, n cranes, f 0..1 =
+ * how far the cranes have travelled from home to the ship }. Each job takes the n free cranes in
+ * a row whose homes are closest to it; cranes can't pass each other, so idle ones are nudged
+ * out of the way, keeping at least `gap` metres between neighbours.
+ * Returns [{ x, job }] per crane (job = index into jobs, or -1 when idle).
+ */
+export function craneLayout(homes, jobs, { spacing = 45, gap = 30 } = {}) {
+  const N = homes.length;
+  const out = homes.map((x) => ({ x, job: -1 }));
+  const order = jobs.map((j, i) => i).sort((a, b) => jobs[a].centre - jobs[b].centre);
+  let from = 0;
+  order.forEach((ji, k) => {
+    const j = jobs[ji];
+    const left = order.slice(k + 1).reduce((s, q) => s + Math.min(jobs[q].n, N), 0);
+    const n = Math.max(0, Math.min(j.n, N - from - left));
+    if (!n) return;
+    // best window of n cranes starting at or after `from`, leaving room for the jobs further on
+    let best = from;
+    let bestCost = Infinity;
+    for (let s = from; s + n <= N - left; s++) {
+      let cost = 0;
+      for (let i = 0; i < n; i++) cost += Math.abs(homes[s + i] - (j.centre + (i - (n - 1) / 2) * spacing));
+      if (cost < bestCost) { bestCost = cost; best = s; }
+    }
+    for (let i = 0; i < n; i++) {
+      const target = j.centre + (i - (n - 1) / 2) * spacing;
+      const o = out[best + i];
+      o.x = o.x + (target - o.x) * j.f;
+      o.job = ji;
+    }
+    from = best + n;
+  });
+  // idle cranes give way to their neighbours
+  for (let i = 1; i < N; i++) if (out[i].job < 0) out[i].x = Math.max(out[i].x, out[i - 1].x + gap);
+  for (let i = N - 2; i >= 0; i--) if (out[i].job < 0) out[i].x = Math.min(out[i].x, out[i + 1].x - gap);
+  return out;
+}
+
 export function liftCycle(u, discharging) {
   const k = (a, b) => clamp01((u - a) / (b - a));
   const e = (x) => x * x * (3 - 2 * x);

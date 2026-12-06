@@ -10,7 +10,7 @@ import { processTraffic } from './traffic-process.mjs';
 /** The real harbour settings, with berths moved into the sample map's made-up sea. */
 export function sampleHarbour(h, bbox) {
   const ll = (a, b) => [bbox.south + (bbox.north - bbox.south) * a, bbox.west + (bbox.east - bbox.west) * b];
-  const spots = { rodney: [0.33, 0.28], potash: [0.27, 0.42], refinery: [0.2, 0.62], longwharf: [0.12, 0.85], cruise: [0.3, 0.36], jubilee: [0.29, 0.33] };
+  const spots = { rodney: [0.33, 0.28], rodney2: [0.32, 0.29], potash: [0.27, 0.42], refinery: [0.2, 0.62], refinery2: [0.21, 0.63], longwharf: [0.12, 0.85], cruise: [0.3, 0.36], jubilee: [0.29, 0.33] };
   return {
     ...h,
     entrance: ll(0.01, 0.4),

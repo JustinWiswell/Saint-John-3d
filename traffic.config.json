@@ -42,6 +42,16 @@
         "alongside": true
       },
       {
+        "id": "rodney2",
+        "name": "Rodney Container Terminal, second berth",
+        "lat": 45.2619,
+        "lon": -66.0622,
+        "ships": "container",
+        "alongside": true,
+        "liveOnly": true,
+        "note": "Dec 6: further along the same river face as the first berth (2020 GeoNB photo); the modernised quay takes two container ships. Real ships only (no simulated calls)."
+      },
+      {
         "id": "potash",
         "name": "Barrack Point Potash Terminal",
         "lat": 45.263,
@@ -51,10 +61,20 @@
       },
       {
         "id": "refinery",
-        "name": "Courtenay Bay tanker berth (approximate)",
-        "lat": 45.2741,
-        "lon": -66.0382,
-        "ships": "tanker"
+        "name": "Courtenay Bay Pier 1 (Irving Oil)",
+        "lat": 45.2735,
+        "lon": -66.0397,
+        "ships": "tanker",
+        "note": "Dec 6: where a tanker lies alongside the southern jetty in the 2020 GeoNB photo. Which jetty is Pier 1 vs 2 is a guess (south = 1)."
+      },
+      {
+        "id": "refinery2",
+        "name": "Courtenay Bay Pier 2 (Irving Oil)",
+        "lat": 45.276,
+        "lon": -66.0407,
+        "ships": "tanker",
+        "liveOnly": true,
+        "note": "Dec 6: the northern jetty by the tank farm in the 2020 GeoNB photo. Real ships only (no simulated calls)."
       },
       {
         "id": "longwharf",
@@ -138,13 +158,38 @@
       "loadHours": 3,
       "unloadHours": 2
     },
+    "shipSizes": {
+      "comment": "Real length overall and beam (metres) of ships that call here, by name as the schedules spell it. Looked up Dec 2026 (maritimeoptima.com vessel pages). Ships not listed are sized from the gross tonnage on the pilot board, else the type's default. Add regular callers here: the live ships job lists the ones still missing (needsSize in ships.json, and 'Ships to look up' in its log).",
+      "CMA CGM SURABAYA": { "length": 172, "beam": 27 },
+      "JAKARTA EXPRESS": { "length": 259, "beam": 32 },
+      "MSC ZONDA": { "length": 231, "beam": 32 },
+      "CMA CGM HOMERE": { "length": 170, "beam": 27 },
+      "SFL HAWAII": { "length": 270, "beam": 42 },
+      "MAERSK FLINDERS": { "length": 265, "beam": 38 },
+      "NINGBO EXPRESS": { "length": 320, "beam": 42 },
+      "LIVORNO EXPRESS": { "length": 228, "beam": 37 },
+      "SANTORINI EXPRESS": { "length": 272, "beam": 43 },
+      "GLASGOW EXPRESS": { "length": 281, "beam": 32 },
+      "CMA CGM ARISTOTE": { "length": 170, "beam": 27 },
+      "PALANCA RIO": { "length": 133, "beam": 23 },
+      "PALANCA CADIZ": { "length": 133, "beam": 24 },
+      "NEW ENGLAND": { "length": 182, "beam": 27 },
+      "IVER PROSPERITY": { "length": 184, "beam": 27 },
+      "NOR'EASTER": { "length": 184, "beam": 27 },
+      "ALGOMA EAST COAST": { "length": 184, "beam": 27 },
+      "FEDERAL KIBUNE": { "length": 178, "beam": 29 },
+      "PALEISGRACHT": { "length": 168, "beam": 26 }
+    },
     "pilotBerths": {
       "comment": "Berth text on the Atlantic Pilotage Authority board (regex, case-insensitive) -> our berth id. skip = outside the map. Unrecognised berth numbers are placed by ship type; add them here as we learn them.",
-      "CANAPORT|MISPEC|MONOBUOY|LNG|ANCHOR": "skip",
-      "REFINERY|IRVING|COURTENAY": "refinery",
+      "^ANCH": "anchor",
+      "CANAPORT|^CANA$|MISPEC|MONOBUOY|LNG": "skip",
+      "CB ?0?2\\b|PIER 2": "refinery2",
+      "CB ?0?1\\b|PIER 1": "refinery",
+      "REFINERY|IRVING|COURTENAY|^CB ?\\d": "refinery",
       "POTASH|BARRACK": "potash",
       "LONG WHARF": "longwharf",
-      "RODNEY|NAVY ISLAND|CONTAINER": "rodney",
+      "RODNEY|NAVY ISLAND|CONTAINER|DP WORLD|\\bBERTH 8\\b|^B ?8$": "rodney",
       "MARCO POLO|PUGSLEY|JUBILEE|CRUISE": "cruise"
     },
     "realCalls": {
@@ -158,13 +203,19 @@
       "note": "Real cruise calls replace the simulated cruise ships; at other berths they take the place of any simulated call that would overlap."
     },
     "terminal": {
-      "comment": "Estimates. 239,364 TEU in 2025 (DP World, Mar 2026) = about 137,000 boxes a year at 1.75 TEU per box, about 3 calls a week, so about 880 box moves per call. 4 ship-to-shore cranes (2 in the 2020 GeoNB photo + 2 delivered in 2023), 3 working a ship at about 25 moves an hour each. The 2020 GeoNB photo shows about 250 boxes in the stacks, about 2 days of that year's volume; at today's volume that is about 500 to 1,200 boxes through a ship cycle (baseBoxes = long-stay and empty boxes on top of the boxes for each call). The stacking area is the paved yard in that photo (the 2026 terminal is larger after the West Side Modernization).",
+      "comment": "Estimates. 239,364 TEU in 2025 (DP World, Mar 2026) = about 137,000 boxes a year at 1.75 TEU per box, about 3 calls a week, so about 880 box moves per call. 6 ship-to-shore cranes in three pairs (fleet below; parked as in Justin's satellite view: Virginia (dark) at the north end, then Charleston (light blue), and the two small 2017 cranes on the newer south stretch (per Justin)), 3 working each ship at about 25 moves an hour each. The 2020 GeoNB photo shows about 250 boxes in the stacks, about 2 days of that year's volume; at today's volume that is about 500 to 1,200 boxes through a ship cycle (baseBoxes = long-stay and empty boxes on top of the boxes for each call). The stacking area is the paved yard in that photo (the 2026 terminal is larger after the West Side Modernization).",
       "name": "Container terminal (DP World Saint John)",
       "berth": "rodney",
       "baseBoxes": 50,
       "movesPerCall": 880,
-      "cranesOnQuay": 4,
+      "secondBerth": "rodney2",
+      "cranesOnQuay": 6,
       "cranes": 3,
+      "fleet": [
+        { "name": "2024/25 pair (from the Port of Virginia)", "short": "Virginia pair", "count": 2, "outreach": 65, "rowsWide": 24, "lift": 40.4, "vessel": "super post-Panamax, over 10,000 TEU", "colour": "#2a4f86" },
+        { "name": "2023 pair (from Charleston, SC)", "short": "Charleston pair", "count": 2, "outreach": 57.9, "rowsWide": 21, "lift": 35, "vessel": "post-Panamax, 10,000 to 14,000 TEU", "colour": "#6fa8dc" },
+        { "name": "2017 pair (original DP World cranes)", "short": "2017 pair", "count": 2, "outreach": 44, "rowsWide": 16, "lift": 32, "liftNote": "lift height not published; estimate", "vessel": "Panamax, about 6,500 TEU", "colour": "#2a4f86", "park": "second" }
+      ],
       "movesPerCranePerHour": 25,
       "gateDays": 3,
       "stacks": {

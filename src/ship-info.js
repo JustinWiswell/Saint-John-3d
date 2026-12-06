@@ -94,6 +94,14 @@ export function exampleRoute(kind, k = 0) {
  */
 export function shipFacts(call, kind, berthName, fmtWhen) {
   const rows = [];
+  if (call?.live && !call.mmsi) {
+    // from the port's report, DP World's schedule or the pilot board (no AIS)
+    rows.push(['Type', kindLabel(call.kind || kind)]);
+    if (call.size) rows.push(['Size', sizeText(call.size, call.grt)]);
+    rows.push(['Source', [call.report && 'Port Saint John daily report', call.dpworld && 'DP World schedule', call.pilot && 'pilot board'].filter(Boolean).join(' + ') || 'live data']);
+    if (berthName) rows.push(['Berth', berthName]);
+    return rows;
+  }
   if (call?.live) {
     const flag = flagOf(call.mmsi);
     rows.push(['Type', `${kindLabel(call.kind || kind)}${flag ? ` · ${flag} flag` : ''}`]);
@@ -102,6 +110,7 @@ export function shipFacts(call, kind, berthName, fmtWhen) {
     const to = portName(call.dest);
     rows.push(['To', `${to || 'Saint John, NB'}${call.dest ? ` (its AIS says "${call.dest}")` : ''} · ${berthName} (berth is a guess)`]);
     rows.push(['Next', 'Not broadcast until it sails']);
+    if (call.size) rows.push(['Size', sizeText(call.size, call.grt)]);
     return rows;
   }
   if (call?.real) {
@@ -122,4 +131,52 @@ export function shipFacts(call, kind, berthName, fmtWhen) {
   }
   if (berthName) rows.push(['Berth', berthName]);
   return rows;
+}
+
+// Typical length and beam for a gross tonnage (log-interpolated), from common ship classes:
+// e.g. a 4,600 TEU Panamax box ship is about 49,000 GT, 260-290 m long, 32 m wide.
+const BY_GT = {
+  container: [[5000, 110, 18], [10000, 140, 22], [20000, 175, 27], [30000, 210, 30], [50000, 270, 32], [75000, 300, 40], [100000, 335, 46], [150000, 366, 51]],
+  tanker: [[2000, 85, 14], [5000, 110, 17], [10000, 135, 22], [30000, 185, 32], [60000, 245, 42], [80000, 274, 48]],
+  cargo: [[2000, 85, 13], [5000, 115, 18], [10000, 140, 22], [20000, 180, 28], [35000, 200, 32], [45000, 230, 32], [80000, 290, 45]],
+};
+
+function fromTonnage(gt, kind) {
+  const t = BY_GT[kind === 'bulk' ? 'cargo' : kind] || BY_GT.cargo;
+  const x = Math.log(gt);
+  if (gt <= t[0][0]) return { length: t[0][1], beam: t[0][2] };
+  for (let i = 1; i < t.length; i++) {
+    if (gt <= t[i][0]) {
+      const u = (x - Math.log(t[i - 1][0])) / (Math.log(t[i][0]) - Math.log(t[i - 1][0]));
+      return { length: Math.round(t[i - 1][1] + (t[i][1] - t[i - 1][1]) * u), beam: Math.round(t[i - 1][2] + (t[i][2] - t[i - 1][2]) * u) };
+    }
+  }
+  const z = t[t.length - 1];
+  return { length: z[1], beam: z[2] };
+}
+
+/**
+ * How big to draw a ship: its real length and beam where we know them (the table in
+ * traffic.config.json, matched by name), else estimated from the gross tonnage on the pilot
+ * board, else the model's default for its type.
+ * -> { length, beam, from: 'known' | 'tonnage' | 'default' }
+ */
+export function shipSize(call, kind, known = {}, fallback = {}) {
+  const name = String(call?.ship || call?.name || '').toUpperCase().replace(/\s+/g, ' ').trim();
+  if (name) {
+    for (const [k, v] of Object.entries(known)) {
+      if (k === 'comment') continue;
+      // "CGM SURABAYA" on one list is "CMA CGM SURABAYA" on another; voyage numbers trail some names
+      if (name === k || name.includes(k) || k.includes(name.replace(/ \d+[A-Z]?$/, ''))) {
+        if (v.length && v.beam) return { length: v.length, beam: v.beam, from: 'known' };
+      }
+    }
+  }
+  if (call?.grt > 500) return { ...fromTonnage(call.grt, call.kind || kind), from: 'tonnage' };
+  return { length: fallback.length || 200, beam: fallback.beam || 30, from: 'default' };
+}
+
+function sizeText(z, grt) {
+  const how = z.from === 'known' ? '' : z.from === 'tonnage' ? ` (estimated from ${Math.round(grt).toLocaleString('en-CA')} gross tons)` : ' (model default)';
+  return `${z.length} m long, ${z.beam} m wide${how}`;
 }
