@@ -2,13 +2,13 @@
 const svc = 'https://geonb.snb.ca/arcgis/rest/services/GeoNB_Basemap_Imagery/MapServer';
 try { const info = await (await fetch(`${svc}?f=json`)).json(); console.log('INFO', JSON.stringify({ desc: info.description, copy: info.copyrightText, layers: info.layers, sr: info.spatialReference, tile: !!info.tileInfo, caps: info.capabilities })); } catch (e) { console.log('info failed', e.message); }
 const areas = {
-  terminal: [45.2470, -66.0790, 45.2640, -66.0580],
-  bayshore: [45.2440, -66.0880, 45.2540, -66.0620],
-  island: [45.2780, -66.0560, 45.2960, -66.0380],
-  dever: [45.2510, -66.1250, 45.2620, -66.1060],
+  rodney: [45.2590, -66.0730, 45.2700, -66.0580],
 };
+for (const [n, [la, lo]] of Object.entries({ rodney: [45.262, -66.066], island: [45.29, -66.046], dever: [45.2566, -66.116] })) {
+  try { const r = await (await fetch(`${svc}/0/query?geometry=${lo},${la}&geometryType=esriGeometryPoint&inSR=4326&outFields=*&returnGeometry=false&f=json`)).json(); console.log('YEAR', n, JSON.stringify(r.features?.map((f) => f.attributes))); } catch (e) { console.log('year failed', e.message); }
+}
 for (const [name, [s, w, n, e]] of Object.entries(areas)) {
-  const px = 1400;
+  const px = 1600;
   const h = Math.round(px * ((n - s) * 111132) / ((e - w) * 78500));
   const url = `${svc}/export?bbox=${w},${s},${e},${n}&bboxSR=4326&imageSR=3857&size=${px},${h}&format=jpg&f=image`;
   try {
