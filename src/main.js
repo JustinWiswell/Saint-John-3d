@@ -177,13 +177,43 @@ async function setTraffic(on) {
   show('traffic-bar', mode === 'map' && on);
 }
 $('btn-traffic').addEventListener('click', () => setTraffic(!trafficOn));
-document.querySelectorAll('#traffic-bar [data-speed]').forEach((b) => {
-  b.addEventListener('click', () => {
-    const x = Number(b.dataset.speed);
-    if (x === 1 && (traffic.speed === 1 || offToday())) traffic.resetToNow(); // 1x on another day, or tapped again: back to the real time
-    traffic.setSpeed(x);
-    document.querySelectorAll('#traffic-bar [data-speed]').forEach((o) => o.classList.toggle('on', o === b));
-  });
+// Time scrubbing, like holding fast-forward on a video: hold ⏩ or ⏪ and time runs faster
+// the longer you hold (30x, then 2 min a second, 8 min ... up to 2 hours a second). Let go and it plays
+// on at normal speed from there. Tap the clock to come back to now.
+let scrub = null; // { dir, since }
+function scrubStart(dir, e) {
+  e.preventDefault();
+  scrub = { dir, since: performance.now() };
+  e.currentTarget.classList.add('on');
+  scrubTick();
+}
+function scrubStop() {
+  if (!scrub) return;
+  scrub = null;
+  document.querySelectorAll('#traffic-bar .scrub').forEach((o) => o.classList.remove('on'));
+  traffic.setSpeed(1);
+  lastClock = '';
+  updateTrafficClock();
+}
+function scrubTick() {
+  if (!scrub) return;
+  const held = (performance.now() - scrub.since) / 1000;
+  const x = Math.min(7200, 30 * 4 ** held);
+  if (Math.abs(traffic.speed - scrub.dir * x) > 0.5) traffic.setSpeed(scrub.dir * x);
+}
+const scrubLabel = (x) => (x >= 3600 ? `${(x / 3600).toFixed(x >= 36000 ? 0 : 1)} h/s` : x >= 60 ? `${Math.round(x / 60)} min/s` : `${Math.round(x)}×`);
+for (const [id, dir] of [['btn-rew', -1], ['btn-ffw', 1]]) {
+  const el = $(id);
+  el.addEventListener('pointerdown', (e) => { el.setPointerCapture?.(e.pointerId); scrubStart(dir, e); });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, scrubStop);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+$('traffic-time').addEventListener('click', () => {
+  scrubStop();
+  traffic.setSpeed(1);
+  traffic.resetToNow();
+  lastClock = '';
+  updateTrafficClock();
 });
 // Following: tap a train or ship (or 🔍) and the view paces it, with a magenta glow and a small
 // card saying what it is. Drag, pinch or twist to look around: it stays selected and the view
@@ -265,13 +295,17 @@ $('btn-cruise').addEventListener('click', () => {
   const ship = traffic.vehicles.find((v) => v.state?.c === c);
   if (ship) follow(ship, true);
   const day = new Date(c.arrive * 1000).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-  toast(`${day}: ${c.ship} (${c.line}) on the port's cruise schedule. Tap 🛳 for the next one, 1× to come back to today.`, 5000);
+  toast(`${day}: ${c.ship} (${c.line}) on the port's cruise schedule. Tap 🛳 for the next one, or the clock to come back to now.`, 5000);
 });
 let lastClock = '';
 function updateTrafficClock() {
   const d = new Date(traffic.now());
   let txt = d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
   if (offToday()) txt = `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${txt}`;
+  const live = !scrub && Math.abs(traffic.now() - Date.now()) < 90000;
+  if (scrub) txt = `${scrubLabel(Math.abs(traffic.speed))} · ${offToday() ? `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ` : ''}${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
+  else if (!live) txt = `${txt} ↺`; // not now: tap to come back
+  $('traffic-time').classList.toggle('live', live);
   if (txt !== lastClock) { $('traffic-time').textContent = txt; lastClock = txt; }
 }
 
@@ -522,6 +556,7 @@ renderer.setAnimationLoop(() => {
   if (trafficOn) {
     traffic.update();
     if (following && mode === 'map') followVehicle();
+    scrubTick();
     if (frame % 10 === 0) { updateTrafficClock(); updateCard(); }
   }
   renderer.render(scene, camera);
