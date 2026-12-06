@@ -225,6 +225,50 @@ export function shoreHeading(G, i) {
   return Math.atan2(gx, -gy); // the gradient (gx, gy) turned a quarter turn
 }
 
+/**
+ * The straight quay edge nearest a point in the water: rays are cast towards land (a quarter
+ * turn anticlockwise from heading h) from points spread along the quay, and a line is fitted
+ * through where they hit land. Returns { heading, n (unit, towards land), edge (the point on
+ * the edge level with p), depth (metres of land behind the edge before water again) } or null.
+ */
+export function quayEdge(F, p, h) {
+  const isWater = (x, y) => {
+    const c = Math.floor((x - F.r.minX) / F.cell);
+    const r = Math.floor((y - F.r.minY) / F.cell);
+    return c < 0 || r < 0 || c >= F.w || r >= F.h || F.g[r * F.w + c] === 1;
+  };
+  const along = [Math.cos(h), Math.sin(h)];
+  const n0 = [Math.cos(h + Math.PI / 2), Math.sin(h + Math.PI / 2)];
+  const hits = [];
+  for (let o = -90; o <= 90; o += 10) {
+    const sx = p[0] + along[0] * o;
+    const sy = p[1] + along[1] * o;
+    if (!isWater(sx, sy)) continue;
+    for (let d = 0; d < 300; d += 1) {
+      if (!isWater(sx + n0[0] * d, sy + n0[1] * d)) { hits.push([sx + n0[0] * d, sy + n0[1] * d]); break; }
+    }
+  }
+  if (hits.length < 5) return null;
+  // keep the hits on the main face (drop rays that ran into a slip or round a corner)
+  const dists = hits.map((q) => (q[0] - p[0]) * n0[0] + (q[1] - p[1]) * n0[1]).sort((a, b) => a - b);
+  const med = dists[dists.length >> 1];
+  const face = hits.filter((q) => Math.abs((q[0] - p[0]) * n0[0] + (q[1] - p[1]) * n0[1] - med) < 20);
+  // line through the hits (principal direction)
+  const mx = face.reduce((s, q) => s + q[0], 0) / face.length;
+  const my = face.reduce((s, q) => s + q[1], 0) / face.length;
+  let sxx = 0; let sxy = 0; let syy = 0;
+  for (const q of face) { const dx = q[0] - mx; const dy = q[1] - my; sxx += dx * dx; sxy += dx * dy; syy += dy * dy; }
+  let heading = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  if (Math.cos(heading - h) < 0) heading += Math.PI; // keep the way the old heading ran
+  const n = [Math.cos(heading + Math.PI / 2), Math.sin(heading + Math.PI / 2)];
+  // the edge point level with p, and how deep the land is behind it
+  const t = (p[0] - mx) * Math.cos(heading) + (p[1] - my) * Math.sin(heading);
+  const edge = [mx + Math.cos(heading) * t, my + Math.sin(heading) * t];
+  let depth = 0;
+  while (depth < 200 && !isWater(edge[0] + n[0] * (depth + 2), edge[1] + n[1] * (depth + 2))) depth += 1;
+  return { heading, n, edge, depth: depth + 2 };
+}
+
 const q = (v) => Math.round(v * 10);
 const flat = (pts) => pts.flatMap(([x, y]) => [q(x), q(y)]);
 const len = (pts) => pts.reduce((s, p, i) => (i ? s + Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) : 0), 0);
@@ -252,25 +296,22 @@ export function harbourLanes(map, cfg) {
     const at = nearestWater(G, b.x, b.y, 2, 800);
     const ln = lane(entrance, at, b.id);
     if (!ln || ln.length < 2) continue;
-    const bh = shoreHeading(G, at);
+    let bh = shoreHeading(G, at);
+    let quay = null;
     if (b.pullToQuay) {
-      // the lane ends a cell or two out in open water; bring the ship in alongside the quay
-      // (land is a quarter turn anticlockwise from the quay heading), leaving b.pullToQuay metres
-      // measure the way to the quay on a fine 4 m grid (the lane grid's 25 m cells are too coarse)
+      // The lane ends a cell or two out in open water. Find the real quay edge on a fine 4 m
+      // grid (the lane grid's 25 m cells are too coarse), line the ship up with it, and bring it
+      // in alongside with b.pullToQuay metres from its middle to the edge.
       fine = fine || waterGrid(map, 4);
-      const end = ln[ln.length - 1];
-      const ux = Math.cos(bh + Math.PI / 2);
-      const uy = Math.sin(bh + Math.PI / 2);
-      let qd = 0;
-      for (; qd < 300; qd += 1) {
-        const c = Math.floor((end[0] + ux * qd - fine.r.minX) / fine.cell);
-        const r = Math.floor((end[1] + uy * qd - fine.r.minY) / fine.cell);
-        if (c < 0 || r < 0 || c >= fine.w || r >= fine.h || !fine.g[r * fine.w + c]) break;
-      }
-      const pull = qd < 300 ? Math.max(0, qd - b.pullToQuay) : 0;
-      if (pull > 1) ln.push([end[0] + Math.cos(bh + Math.PI / 2) * pull, end[1] + Math.sin(bh + Math.PI / 2) * pull]);
+      const fit = quayEdge(fine, ln[ln.length - 1], bh);
+      if (fit) {
+        bh = fit.heading;
+        ln.push([fit.edge[0] - fit.n[0] * b.pullToQuay, fit.edge[1] - fit.n[1] * b.pullToQuay]);
+        quay = { depth: Math.round(fit.depth) };
+      } else problems.push(`${b.id}: no quay edge found near the berth`);
     }
     const out = { ...b, lane: flat(ln), laneLen: Math.round(len(ln)), bh: +bh.toFixed(3) };
+    if (quay) out.quayDepth = quay.depth;
     delete out.pullToQuay;
     delete out.x;
     delete out.y;
