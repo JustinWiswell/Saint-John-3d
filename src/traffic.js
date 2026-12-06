@@ -62,6 +62,22 @@ function ferryGeometry() {
   ]);
 }
 
+let glowTex = null;
+function glowTexture() {
+  if (glowTex) return glowTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.45, 'rgba(255,255,255,0.55)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  glowTex = new THREE.CanvasTexture(c);
+  return glowTex;
+}
+
 /** Flat ribbon along a polyline (mitred joins), for the track bed. */
 function ribbon(pos, flatDm, hw) {
   const n = flatDm.length / 2;
@@ -150,12 +166,25 @@ export class TrafficLayer {
           byType.get(c.type).cars.push(c);
         }
         this.carMeshes = [];
+        this.trainMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
         for (const [type, { len, cars }] of byType) {
-          const im = new THREE.InstancedMesh(carGeometry(type, len), mat, cars.length);
+          const im = new THREE.InstancedMesh(carGeometry(type, len), this.trainMat, cars.length);
           im.frustumCulled = false; // the train moves; its bounds would go stale
           this.group.add(im);
           this.carMeshes.push({ im, cars });
         }
+        // Highlight while the camera follows the train: a soft magenta glow on the ground under
+        // each car (one instanced quad per car) plus a pulsing magenta tint on the cars themselves.
+        const glowGeo = new THREE.PlaneGeometry(1, 1);
+        glowGeo.rotateX(-Math.PI / 2);
+        this.glow = new THREE.InstancedMesh(glowGeo, new THREE.MeshBasicMaterial({
+          color: 0xff1fcf, map: glowTexture(), transparent: true, depthWrite: false,
+          blending: THREE.AdditiveBlending, opacity: 0.9,
+        }), consist.cars.length);
+        this.glow.frustumCulled = false;
+        this.glow.visible = false;
+        this.glow.renderOrder = 1;
+        this.group.add(this.glow);
       }
     }
 
@@ -171,6 +200,12 @@ export class TrafficLayer {
   }
 
   setVisible(on) { this.group.visible = on; }
+
+  setHighlight(on) {
+    this.highlight = on;
+    if (this.glow) this.glow.visible = on;
+    if (this.trainMat && !on) this.trainMat.emissive.setHex(0x000000);
+  }
 
   /** Simulated time in ms. Anchored to the real clock, so it stays right even if frames are skipped. */
   now() { return this.anchorSim + (Date.now() - this.anchorReal) * this.speed; }
@@ -197,6 +232,15 @@ export class TrafficLayer {
     const p1 = { x: 0, z: 0 };
     const p2 = { x: 0, z: 0 };
     const m = new THREE.Matrix4();
+    const gm = new THREE.Matrix4();
+    const glowOn = this.highlight && this.glow;
+    let gi = 0;
+    if (glowOn) {
+      // gentle pulse, on the real clock so it looks the same at 1x and 60x
+      const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 260);
+      this.glow.material.opacity = 0.55 + 0.4 * pulse;
+      this.trainMat.emissive.setRGB(0.35 + 0.25 * pulse, 0.03, 0.28 + 0.2 * pulse);
+    }
     for (const { im, cars } of this.carMeshes) {
       for (let i = 0; i < cars.length; i++) {
         const c = cars[i];
@@ -209,13 +253,21 @@ export class TrafficLayer {
         if (this.onMap(cx, cz)) {
           m.makeRotationY(Math.atan2(-(p2.z - p1.z), p2.x - p1.x));
           m.setPosition(cx, 0, cz);
+          if (glowOn) {
+            gm.makeScale(c.len + 16, 1, 22).premultiply(m);
+            gm.elements[13] = 0.3;
+            this.glow.setMatrixAt(gi, gm);
+          }
         } else {
           m.makeScale(0, 0, 0); // past the edge of the map: hidden, car by car
+          if (glowOn) this.glow.setMatrixAt(gi, m);
         }
+        gi++;
         im.setMatrixAt(i, m);
       }
       im.instanceMatrix.needsUpdate = true;
     }
+    if (glowOn) this.glow.instanceMatrix.needsUpdate = true;
   }
 
   updateFerry(t) {

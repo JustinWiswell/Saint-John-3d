@@ -188,8 +188,24 @@ document.querySelectorAll('#traffic-bar [data-speed]').forEach((b) => {
 function setFollowing(on) {
   following = on;
   $('btn-find-train').classList.toggle('on', on);
-  controls.zoomToCursor = !on; // zooming towards a finger would pull the view off the train
+  // While following, the map can't be panned (so a pinch that starts with one finger, or a
+  // zoom towards a finger, can't pull the view off the train). Zoom and rotate still work.
+  controls.zoomToCursor = !on;
+  controls.enablePan = !on;
+  traffic.setHighlight(on);
 }
+// A clear one-finger (or mouse) drag means "I want the map back": stop following.
+const dragPointers = new Map();
+canvas.addEventListener('pointerdown', (e) => dragPointers.set(e.pointerId, { x: e.clientX, y: e.clientY, multi: dragPointers.size > 0 }));
+canvas.addEventListener('pointermove', (e) => {
+  const d = dragPointers.get(e.pointerId);
+  if (!d || !following) return;
+  if (dragPointers.size > 1) { for (const v of dragPointers.values()) v.multi = true; return; }
+  if (!d.multi && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 30) setFollowing(false);
+});
+const dropPointer = (e) => dragPointers.delete(e.pointerId);
+canvas.addEventListener('pointerup', dropPointer);
+canvas.addEventListener('pointercancel', dropPointer);
 $('btn-find-train').addEventListener('click', () => {
   if (following) { setFollowing(false); return; }
   const p = traffic.trainPosition();
@@ -202,7 +218,7 @@ $('btn-find-train').addEventListener('click', () => {
   lastFollow.copy(controls.target);
   setFollowing(true);
   toast(p.offMap ? 'Following the train. It is off the map right now and will be back here soon (try 60×).'
-    : 'Following the train. Drag the map to stop.', 3000);
+    : 'Following the train. Pinch to zoom, twist to turn. Drag with one finger to stop.', 3500);
 });
 function clampToMap(p) {
   const r = traffic.rect;
@@ -211,8 +227,6 @@ function clampToMap(p) {
 }
 const followDelta = new THREE.Vector3();
 function followTrain() {
-  // the person dragged the map: hand the camera back to them
-  if (controls.target.distanceTo(lastFollow) > 0.5) { setFollowing(false); return; }
   const p = traffic.trainPosition();
   if (!p) { setFollowing(false); return; }
   const c = clampToMap(p); // when the train runs off the map, wait at the edge where it left
