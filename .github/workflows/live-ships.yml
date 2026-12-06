@@ -9,7 +9,8 @@ name: Live ships
 
 on:
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    # (edited Dec 6 so GitHub registers the schedule: it was first added before main became default)
+    - cron: '8,23,38,53 * * * *'
   workflow_dispatch:
   pull_request:
     paths:
