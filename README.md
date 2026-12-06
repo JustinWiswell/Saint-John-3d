@@ -1,6 +1,6 @@
 # Saint John 3D
 
-A 3D model of Saint John, New Brunswick that runs in a phone browser. Look around the city, then drop a car on any street and drive it in first person with on-screen buttons.
+A 3D property finder for Saint John, New Brunswick that runs in a phone browser. It opens on a 3D map with every lot outlined: tap a building or lot to see its assessed value, yearly property tax and last sale. As a side feature, you can drop a car on any street and drive it in first person with on-screen buttons.
 
 **Live site:** https://justinwiswell.github.io/saint-john-3d/ (after the first publish, see below)
 
@@ -18,7 +18,8 @@ A 3D model of Saint John, New Brunswick that runs in a phone browser. Look aroun
 | Where | What |
 | --- | --- |
 | Map | Drag to pan, pinch to zoom, two fingers to rotate and tilt |
-| Map | **Drive**, then tap a street (or use the street under the circle) |
+| Map | Tap a building or lot for its assessment and tax |
+| Map | **🚗 Drive** (bottom right), then tap a street (or use the street under the circle) |
 | Driving | ◀ ▶ steer, **GAS** go, hold **BRAKE** to stop then reverse |
 | Driving | 👁 driver view or chase view, ✕ back to the map |
 | Keyboard | Arrow keys or WASD |

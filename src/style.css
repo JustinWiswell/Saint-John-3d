@@ -56,3 +56,6 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #prop-body .src { margin-top: 10px; font-size: 11px; color: #889; }
 @media (min-width: 700px) { #prop-card { left: auto; width: 380px; right: 12px; } }
 #prop-hint { top: calc(env(safe-area-inset-top) + 64px); background: #ffc400; color: #1c2430; }
+
+/* Driving is a secondary feature: a small button in the corner. */
+#btn-drive.secondary { position: fixed; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 34px); padding: 10px 14px; font-size: 15px; }

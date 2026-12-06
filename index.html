@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#a9c8e8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <title>Saint John 3D</title>
+    <title>Saint John Property Finder</title>
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
@@ -14,7 +14,7 @@
 
     <div id="loading">
       <div class="card">
-        <h1>Saint John 3D</h1>
+        <h1>Saint John Property Finder</h1>
         <p id="loading-label">Downloading map…</p>
         <div class="bar"><div id="loading-bar"></div></div>
       </div>
@@ -22,13 +22,10 @@
 
     <div id="map-ui" class="hidden">
       <div class="topbar">
-        <span class="title">Saint John 3D</span>
+        <span class="title">Saint John Property Finder</span>
         <button id="btn-info" class="round" aria-label="About">i</button>
       </div>
-      <div class="bottombar">
-        <button id="btn-drive" class="primary">🚗 Drive</button>
-        <button id="btn-property" class="toggle hidden">🏠 Property info</button>
-      </div>
+      <button id="btn-drive" class="secondary" aria-label="Drive a car">🚗 Drive</button>
     </div>
 
     <div id="place-ui" class="hidden">
@@ -59,7 +56,7 @@
       </div>
     </div>
 
-    <div id="prop-hint" class="hint hidden">Tap a building or lot</div>
+    <div id="prop-hint" class="hint hidden">Tap a building or lot for its tax info</div>
 
     <div id="prop-card" class="hidden">
       <button id="prop-close" class="round" aria-label="Close">✕</button>
@@ -70,8 +67,9 @@
 
     <div id="info" class="hidden">
       <div class="card">
-        <h2>Saint John 3D</h2>
-        <p>Drag to move the map, pinch to zoom, two-finger twist or drag to rotate and tilt. Tap <b>Drive</b>, then tap a street.</p>
+        <h2>Saint John Property Finder</h2>
+        <p>Tap any building or lot to see its assessed value, yearly property tax and last sale. Drag to move the map, pinch to zoom, two-finger twist or drag to rotate and tilt.</p>
+        <p>Want to explore by car? Tap <b>🚗 Drive</b> in the corner, then tap a street.</p>
         <p>While driving: ◀ ▶ steer, GAS to go, hold BRAKE to stop and reverse. 👁 switches between driver view and chase view.</p>
         <p class="small">Ground is flat for now (no hills yet). Building shapes and heights come from GeoNB's lidar survey (2015–2018); newer buildings come from OpenStreetMap, with estimated heights.</p>
         <p class="small">Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>, ODbL. Buildings: GeoNB. Property assessment and tax data: Service New Brunswick. Contains information licensed under the <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">Open Government Licence – New Brunswick</a>. <span id="data-date"></span></p>
