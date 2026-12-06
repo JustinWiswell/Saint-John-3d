@@ -1,9 +1,14 @@
 name: Build and publish
 
+# main          -> https://<owner>.github.io/<repo>/
+# pull request  -> https://<owner>.github.io/<repo>/pr-preview/pr-<number>/
+# Everything is published to the gh-pages branch (Settings > Pages > Deploy from a branch > gh-pages).
+
 on:
   push:
     branches: [main, 'claude/**']
   pull_request:
+    types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
     inputs:
       refresh:
@@ -17,13 +22,13 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: pages-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
+    concurrency:
+      group: build-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v5
 
@@ -54,20 +59,103 @@ jobs:
 
       - run: npm run build
 
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
+          name: site
           path: dist
+          retention-days: 3
 
-  deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+  publish:
     needs: build
+    # main, or a pull request from this repository (not a fork)
+    if: >-
+      (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
+    env:
+      TARGET: ${{ github.event_name == 'pull_request' && format('pr-preview/pr-{0}', github.event.pull_request.number) || '.' }}
     steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: site
+
+      - name: Publish to gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash -e -c "$PUBLISH_SCRIPT"
+
+      - name: Comment preview link
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          owner="${GITHUB_REPOSITORY%%/*}"
+          repo="${GITHUB_REPOSITORY#*/}"
+          url="https://${owner,,}.github.io/${repo}/pr-preview/pr-${PR}/"
+          body="<!-- pr-preview -->
+          📱 **Preview:** ${url}
+
+          Updated for commit ${HEAD_SHA::7}. It can take a minute or two to appear after this comment."
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" --jq '[.[] | select(.body | startswith("<!-- pr-preview -->"))][0].id // empty')
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" > /dev/null
+          fi
+
+  remove-preview:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: gh-pages
+      cancel-in-progress: false
+    env:
+      TARGET: pr-preview/pr-${{ github.event.pull_request.number }}
+      REMOVE: '1'
+    steps:
+      - name: Remove preview from gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash -e -c "$PUBLISH_SCRIPT"
+
+env:
+  PUBLISH_SCRIPT: |
+    git config --global user.name "github-actions[bot]"
+    git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+    remote="${PAGES_REMOTE:-https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git}"
+    if git ls-remote --exit-code --heads "$remote" gh-pages > /dev/null; then
+      git clone --quiet --depth 1 --branch gh-pages "$remote" pages
+    else
+      git init --quiet -b gh-pages pages
+      git -C pages remote add origin "$remote"
+    fi
+    touch pages/.nojekyll
+    if [ "$TARGET" = "." ]; then
+      # main: replace the site but keep the open PR previews
+      find pages -mindepth 1 -maxdepth 1 ! -name .git ! -name pr-preview ! -name .nojekyll -exec rm -rf {} +
+      cp -r site/. pages/
+    elif [ -n "$REMOVE" ]; then
+      rm -rf "pages/$TARGET"
+    else
+      rm -rf "pages/$TARGET"
+      mkdir -p "pages/$TARGET"
+      cp -r site/. "pages/$TARGET/"
+      # first ever publish: also fill the main site so it isn't blank
+      [ -f pages/index.html ] || cp -r site/. pages/
+    fi
+    cd pages
+    git add -A
+    if git diff --cached --quiet; then echo "Nothing to publish"; exit 0; fi
+    git commit --quiet -m "Publish ${TARGET} from ${GITHUB_SHA::7}"
+    git push --quiet origin gh-pages
