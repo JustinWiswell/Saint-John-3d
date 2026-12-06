@@ -342,7 +342,7 @@ export class TrafficLayer {
     const schedule2 = harbour.schedules.get(id2);
     this.terminal = new Terminal(this, { berth, berth2, t, schedule: sched, schedule2, shipType: cfg.ships?.[berth.ships] || {}, cfg: cfg.terminal || {} });
     this.terminal.name = t.name || 'Container terminal';
-    this.vehicles.push(this.terminal);
+    this.vehicles.push(this.terminal, ...(this.terminal.units || []));
   }
 
   buildYards(yards, cfg) {
@@ -581,7 +581,7 @@ export class TrafficLayer {
     let bd = maxPx;
     for (const v of this.vehicles) {
       for (const q of v.points()) {
-        p.set(q.x, 4, q.z).project(camera);
+        p.set(q.x, q.y ?? 4, q.z).project(camera);
         if (p.z > 1) continue; // behind the camera
         const d = Math.hypot(((p.x + 1) / 2) * width - sx, ((1 - p.y) / 2) * height - sy);
         if (d < bd) { bd = d; best = v; }
