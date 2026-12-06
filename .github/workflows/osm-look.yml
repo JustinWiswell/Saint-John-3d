@@ -1,0 +1,25 @@
+name: TEMP pier lookup
+on:
+  push:
+    branches: [claude/project-thread-3h9egx]
+permissions:
+  contents: read
+jobs:
+  look:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: |
+          E=https://geonb.snb.ca/arcgis/rest/services/GeoNB_Basemap_Imagery/MapServer/export
+          curl -sS -m 60 -o cb.jpg "$E?bbox=-66.052,45.262,-66.025,45.284&bboxSR=4326&imageSR=3857&size=1100,1300&format=jpg&f=image" ; file cb.jpg; ls -la cb.jpg
+          curl -sS -m 60 -o ro.jpg "$E?bbox=-66.074,45.256,-66.054,45.272&bboxSR=4326&imageSR=3857&size=1100,1250&format=jpg&f=image" ; file ro.jpg; ls -la ro.jpg
+          echo "===CB"; gzip -c cb.jpg | base64 -w0; echo; echo "===RO"; gzip -c ro.jpg | base64 -w0; echo; echo "===END"
+          Q='[out:json][timeout:60];(way["man_made"~"pier|quay"](45.25,-66.08,45.29,-66.02);node["seamark:type"="berth"](45.25,-66.08,45.29,-66.02););out tags geom;'
+          for h in https://overpass.private.coffee/api/interpreter https://maps.mail.ru/osm/tools/overpass/api/interpreter https://overpass-api.de/api/interpreter; do
+            curl -sS -m 60 --data-urlencode "data=$Q" "$h" -o o.json && python3 -c "import json;json.load(open('o.json'))" 2>/dev/null && { echo "from $h"; python3 -c "
+          import json
+          for e in json.load(open('o.json'))['elements']:
+            t=e.get('tags',{});g=e.get('geometry') or [{'lat':e.get('lat'),'lon':e.get('lon')}]
+            print('OSM',e['type'],e['id'],t.get('name'),t.get('man_made'),t.get('seamark:type'),[(round(p['lat'],5),round(p['lon'],5)) for p in g][:6])
+          "; break; }
+          done
