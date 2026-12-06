@@ -38,7 +38,7 @@ scene.add(car.object);
 const parcels = new ParcelLayer(scene);
 let propertyOn = false;
 const traffic = new TrafficLayer(scene);
-let trafficOn = false;
+let trafficOn = false; // the Traffic controls are open (vehicles themselves always run)
 let following = false; // camera follows the train
 const lastFollow = new THREE.Vector3();
 
@@ -150,6 +150,7 @@ async function load() {
   setMode('map');
   // The property finder is the main view: switch it on straight away.
   startProperty();
+  startTraffic();
 }
 
 load().catch((err) => {
@@ -166,31 +167,48 @@ $('btn-place-centre').addEventListener('click', () => {
   if (p) tryPlace(p.x, p.z);
 });
 
-// ---------- simulated traffic (off by default; the property finder stays the main view) ----------
+// ---------- simulated traffic ----------
+// Trains, ships, tugs and the ferry always run quietly in the background at real-time pace, with
+// no controls showing, so the property finder stays clean but the city feels alive. Taps go to
+// lots and buildings. Tapping 🚆 Traffic opens the controls (scrub, follow, 🛳) and lets a tap on a
+// vehicle follow it; closing them brings the clock back to now.
+let trafficLoading = null;
+function startTraffic() {
+  if (!trafficLoading) {
+    trafficLoading = traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`)
+      .then(() => { traffic.setVisible(true); show('btn-cruise', traffic.realCalls?.length > 0); return true; })
+      .catch((err) => { console.warn('No traffic data', err); trafficLoading = null; return false; });
+  }
+  return trafficLoading;
+}
+let trafficToldOnce = false;
 async function setTraffic(on) {
   if (on && !traffic.loaded) {
     $('btn-traffic').textContent = '🚆 Loading…';
-    try {
-      await traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`);
-    } catch (err) {
-      console.warn('No traffic data', err);
-      $('btn-traffic').textContent = '🚆 Traffic';
-      toast('Traffic data is not available in this version of the map.');
-      return;
-    }
+    const ok = await startTraffic();
     $('btn-traffic').textContent = '🚆 Traffic';
-    show('btn-cruise', traffic.realCalls?.length > 0);
+    if (!ok) { toast('Traffic data is not available in this version of the map.'); return; }
+  }
+  if (on && !trafficToldOnce) {
+    trafficToldOnce = true;
     const n = traffic.vehicles.length;
     const live = traffic.liveCalls?.length || 0;
     const liveNote = live ? ` ${live} real ship${live > 1 ? 's' : ''} from live AIS.` : '';
-    toast(n ? `Simulated trains and ships on the real tracks and harbour lanes.${liveNote} Tap one to follow it, or tap 🔍.`
+    toast(n ? `Simulated trains and ships on the real tracks and harbour lanes.${liveNote} Tap one to follow it, hold ⏪⏩ to change time, or tap 🔍.`
       : 'No railway, port or ferry found in the map area.', 4500);
   }
+  if (!on) {
+    // back to the calm background: real time, now, nothing followed
+    setFollowing(false);
+    scrubStop();
+    traffic.setSpeed(1);
+    traffic.resetToNow();
+    lastClock = '';
+  }
   trafficOn = on;
-  traffic.setVisible(on);
-  if (!on) setFollowing(false);
   $('btn-traffic').classList.toggle('on', on);
   show('traffic-bar', mode === 'map' && on);
+  if (on) updateTrafficClock();
 }
 $('btn-traffic').addEventListener('click', () => setTraffic(!trafficOn));
 // Time scrubbing, like holding fast-forward on a video: hold ⏩ or ⏪ and time runs faster
@@ -670,8 +688,8 @@ renderer.setAnimationLoop(() => {
     parcels.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
   }
+  traffic.update(); // always running (does nothing until loaded)
   if (trafficOn) {
-    traffic.update();
     if (following && mode === 'map') followVehicle();
     scrubTick();
     if (frame % 10 === 0) { updateTrafficClock(); updateCard(); }
