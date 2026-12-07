@@ -468,41 +468,23 @@ export class TrafficLayer {
       describe: (st, t, fmt) => {
         if (!st) return 'At sea';
         const c = st.c;
-        if (c.live && c.report) {
-          // Port Saint John's daily vessel report (who and where), with times from DP World or the pilot board
-          const src = ['Port report', c.dpworld && 'DP World', c.pilot && 'pilot board'].filter(Boolean).join(' + ');
-          const what = c.cargo ? ` · ${c.cargo.replace(/ (from|for|to and from) Foreign Ports/i, '').toLowerCase()}` : '';
+        // Short status only: the source, berth and cargo are rows on the card below.
+        if (c.live && !c.mmsi) {
+          // the port's daily report, DP World's schedule or the pilot board
+          const st8 = c.dpworld && c.status ? ` · ${c.status}` : '';
           const sails = c.open ? 'sailing not booked yet' : `sails ${fmt(c.depart)}`;
-          if (st.phase === 'in') return `${src}${what} · arriving at ${b.name}, alongside ${fmt(c.arrive)}`;
-          if (st.phase === 'berth') return `${src}${what} · alongside at ${b.name} · ${sails}`;
-          return `${src} · leaving for the Bay of Fundy`;
-        }
-        if (c.live && c.dpworld) {
-          // the container terminal's own schedule (credit: DP World Saint John)
-          const st8 = c.status ? ` · ${c.status}` : '';
-          const src = c.pilot ? 'DP World schedule + pilot board' : 'DP World berth schedule';
-          if (st.phase === 'in') return `${src} · arriving, alongside ${fmt(c.arrive)}${st8}`;
-          if (st.phase === 'berth') return `${src} · alongside at ${b.name} · sails ${fmt(c.depart)}${st8}`;
-          return `${src} · leaving for the Bay of Fundy`;
-        }
-        if (c.live && c.pilot) {
-          // real times from the Atlantic Pilotage Authority's board
-          const where = c.where ? ` (${c.where}${b.name && !c.where.toUpperCase().includes(b.name.split(' ')[0].toUpperCase()) ? `, shown at ${b.name}` : ''})` : '';
-          const sails = c.open ? 'no departure booked yet' : `sails ${fmt(c.depart)}`;
-          if (st.phase === 'in') return `Pilot board: arriving${where} · alongside about ${fmt(c.arrive)}`;
-          if (st.phase === 'berth') return `Pilot board: in port${where} · ${sails}`;
-          return 'Pilot board: leaving for the Bay of Fundy';
+          if (st.phase === 'in') return `Arriving · alongside ${fmt(c.arrive)}${st8}`;
+          if (st.phase === 'berth') return `Alongside · ${sails}${st8}`;
+          return 'Leaving for the Bay of Fundy';
         }
         if (c.live) {
-          const how = c.heardIn ? 'Live AIS: heard in the harbour' : `Live AIS: ${c.left ? 'heard coming and going' : 'heard heading here'}, berth is a guess`;
-          if (st.phase === 'in') return `${how} · due alongside about ${fmt(c.arrive)}`;
-          if (st.phase === 'berth') return `${how} · in port, likely sails around ${fmt(c.depart)}`;
-          return `${how} · leaving for the Bay of Fundy`;
+          if (st.phase === 'in') return `Due alongside about ${fmt(c.arrive)}`;
+          if (st.phase === 'berth') return `In port · likely sails around ${fmt(c.depart)}`;
+          return 'Leaving for the Bay of Fundy';
         }
-        const who = c.real ? `${c.line ? `${c.line} · ` : ''}${c.pax ? `${c.pax.toLocaleString('en-CA')} passengers · ` : ''}on the port's cruise schedule` : 'Simulated call';
-        if (st.phase === 'in') return `${who} · inbound to ${b.name} · alongside ${fmt(c.arrive)}`;
-        if (st.phase === 'berth') return `${who} · alongside at ${b.name} · sails ${fmt(c.depart)}`;
-        return `${who} · leaving ${b.name} for the Bay of Fundy`;
+        if (st.phase === 'in') return `Arriving · alongside ${fmt(c.arrive)}`;
+        if (st.phase === 'berth') return `Alongside · sails ${fmt(c.depart)}`;
+        return 'Leaving for the Bay of Fundy';
       },
       facts: (st, fmtMs) => shipFacts(st?.c, kind, b.name, fmtMs),
     });

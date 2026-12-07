@@ -309,7 +309,16 @@ function updateCard(force = false) {
     const box = $('veh-facts');
     box.replaceChildren(...rows.flatMap(([k, v]) => {
       const dt = document.createElement('dt'); dt.textContent = k;
-      const dd = document.createElement('dd'); dd.textContent = v;
+      const dd = document.createElement('dd');
+      if (Array.isArray(v)) {
+        // a list of sources, each a link to its page
+        v.forEach((l, i) => {
+          if (i) dd.append(' + ');
+          const a = document.createElement('a');
+          a.href = l.href; a.textContent = l.text; a.target = '_blank'; a.rel = 'noopener';
+          dd.append(a);
+        });
+      } else dd.textContent = v;
       return [dt, dd];
     }));
     box.classList.toggle('hidden', !rows.length);
