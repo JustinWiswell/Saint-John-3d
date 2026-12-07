@@ -739,3 +739,179 @@ export function obstacleTest(lines, rings, { trackClear = 2.6, buildingClear = 1
     return false;
   };
 }
+
+// ---------- port trucks ----------
+
+/**
+ * A route with a speed on each stretch: where a truck is t seconds after it set off.
+ * flatDm: [x, y, ...] decimetres (y = north); kmh[i]: speed from point i to point i + 1.
+ */
+export class TimedPath extends Path {
+  constructor(flatDm, kmh = []) {
+    super(flatDm);
+    const n = this.s.length;
+    this.t = new Float64Array(n);
+    for (let i = 1; i < n; i++) this.t[i] = this.t[i - 1] + (this.s[i] - this.s[i - 1]) / ((kmh[i - 1] || 30) / 3.6);
+    this.T = n ? this.t[n - 1] : 0;
+  }
+  /** Distance along the route after `sec` seconds of driving. */
+  sAt(sec) {
+    const T = this.t;
+    const n = T.length;
+    if (sec <= 0) return 0;
+    if (sec >= this.T) return this.len;
+    let lo = 0;
+    let hi = n - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (T[mid] <= sec) lo = mid; else hi = mid;
+    }
+    return this.s[lo] + (this.s[hi] - this.s[lo]) * ((sec - T[lo]) / (T[hi] - T[lo] || 1));
+  }
+}
+
+/** Day of the week (0 = Sunday) and hour of a moment in local seconds. */
+const dayHour = (t) => {
+  const d = new Date(t * 1000); // local seconds: the UTC getters give the local wall clock
+  return [d.getUTCDay(), d.getUTCHours() + d.getUTCMinutes() / 60];
+};
+
+/**
+ * How busy the terminal gate is (0..1) at a moment: open on weekdays and Saturday mornings,
+ * easing up and down over the first and last hour. hours: { weekday: [6, 22], saturday: [7, 15],
+ * saturdayWeight, sunday: null | [a, b] }.
+ */
+export function gateOpen(t, hours = {}) {
+  const [day, h] = dayHour(t);
+  let span = hours.weekday || [6, 22];
+  let w = 1;
+  if (day === 6) { span = hours.saturday; w = hours.saturdayWeight ?? 0.4; }
+  if (day === 0) { span = hours.sunday; w = hours.sundayWeight ?? 0.2; }
+  if (!span) return 0;
+  const [a, b] = span;
+  const ramp = Math.min(1, (b - a) / 4);
+  return w * clamp01(Math.min(h - a, b - h) / ramp);
+}
+
+/**
+ * Container trucks through the terminal gate, as a pure function of the clock (estimate).
+ * Boxes by road follow the same crane plan as the stacks (terminalPlan): export boxes trucked in
+ * over the days before each ship and import boxes trucked out over the days after, times the
+ * road share. Some trucks drop an export and take an import in one visit (dualShare). On top,
+ * a few trucks a weekday for empties and other work (baseTrucksPerWeekday). The day's trucks
+ * arrive in gate hours.
+ *   schedule - container ship calls ({ around(a, b) })
+ *   cfg      - settings.trucks; terminal: settings.harbour.terminal
+ *   exits    - [{ share, inT, outT }]: seconds from the map edge to the gate and back out
+ *   slots    - [{ inT, outT }]: seconds from the gate to a spot in the stacks and back
+ * trips(t) lists every truck on the move or in the yard at t:
+ *   { id, phase: 'in' | 'yard' | 'out' | 'park', u: seconds into that phase, e, e2, s, ... }
+ */
+export function truckPlan(schedule, cfg = {}, terminal = {}, exits = [], slots = []) {
+  const tp = terminalPlan(schedule, terminal);
+  const half = (terminal.movesPerCall ?? 880) / 2;
+  const gate = (terminal.gateDays ?? 3) * 86400;
+  const road = cfg.roadShare ?? 0.6;
+  const dual = cfg.dualShare ?? 0.25;
+  const hours = cfg.hours || {};
+  const [d0, d1] = cfg.dwellMinutes || [20, 50];
+  const bump = (x) => (x > 0 && x < 1 ? 6 * x * (1 - x) : 0); // rate of the smooth step in terminalPlan
+  // average gate opening over a week, so the profile moves trucks to gate hours without changing the total
+  let open = 0;
+  let weekdayOpen = 0;
+  for (let m = 0; m < 7 * 1440; m++) {
+    const g = gateOpen(4 * 86400 + m * 60, hours); // 1970-01-04 was a Sunday
+    open += g;
+    if (m >= 1440 && m < 2 * 1440) weekdayOpen += g;
+  }
+  const norm = open / (7 * 1440) || 1;
+  // base trucks: baseTrucksPerWeekday on a weekday, spread by the same profile
+  const baseRate = (cfg.baseTrucksPerWeekday ?? 40) / (weekdayOpen * 60 / norm);
+  /** Boxes a second by road (before gate hours): exports in, imports out. */
+  const boxes = (t) => {
+    let exp = 0;
+    let imp = 0;
+    for (const c of schedule.around(t - gate - 86400, t + gate + 86400)) {
+      const w = tp.work(c);
+      exp += (half / gate) * bump((t - (w.a - gate)) / gate);
+      imp += (half / gate) * bump((t - w.end) / gate);
+    }
+    return { exp: exp * road, imp: imp * road };
+  };
+  const cache = new Map();
+  /** Expected trucks arriving at the gate in minute m, and the share bringing an export. */
+  const minute = (m) => {
+    let v = cache.get(m);
+    if (v) return v;
+    if (cache.size > 4000) cache.clear();
+    const t = m * 60 + 30;
+    const g = gateOpen(t, hours) / norm;
+    const { exp, imp } = boxes(t);
+    const visits = (exp + imp) / (1 + dual) + baseRate;
+    v = { n: visits * g * 60, expShare: exp + imp > 0 ? exp / (exp + imp) : 0.5 };
+    cache.set(m, v);
+    return v;
+  };
+  const cum = [];
+  let tot = 0;
+  for (const e of exits) { tot += e.share ?? 1; cum.push(tot); }
+  const pickExit = (r) => { const x = r * tot; for (let i = 0; i < cum.length; i++) if (x < cum[i]) return i; return cum.length - 1; };
+  const maxIn = Math.max(0, ...exits.map((e) => e.inT));
+  const maxOut = Math.max(0, ...exits.map((e) => e.outT));
+  const maxSlot = Math.max(0, ...slots.map((s) => s.inT + s.outT));
+  const span = maxSlot + d1 * 60 + maxOut;
+
+  /** Trip k of minute m (or null if that truck doesn't exist). */
+  const trip = (m, k) => {
+    const v = minute(m);
+    if (!(rand(m, 7001 + k * 13) < v.n - k)) return null;
+    const r = (j) => rand(m, 7002 + k * 13 + j);
+    const e = pickExit(r(1));
+    const e2 = rand(m, 7100 + k) < 0.75 ? e : pickExit(r(2)); // most go back the way they came
+    const s = slots.length ? (m + k * 17) % slots.length : 0; // neighbours in time take different spots
+    const sl = slots[s] || { inT: 0, outT: 0 };
+    const gateAt = m * 60 + r(3) * 60;
+    const dwell = (d0 + r(4) * (d1 - d0)) * 60;
+    const exp = r(5) < v.expShare;
+    // what it carries: an export box in (or an empty chassis to collect an import), and out
+    const loadedIn = exp || r(6) < dual;
+    const loadedOut = !exp || r(7) < dual;
+    const start = gateAt - exits[e].inT;
+    const parked = gateAt + sl.inT;
+    const leave = parked + dwell;
+    const end = leave + sl.outT + exits[e2].outT;
+    return { id: `${m}:${k}`, m, k, e, e2, s, start, gateAt, parked, leave, end, loadedIn, loadedOut, boxColour: r(8), cabColour: r(9) };
+  };
+  /** Where trip `tr` is at t: { phase, u } or null outside its time. */
+  const phaseOf = (tr, t) => {
+    if (!tr || t < tr.start || t >= tr.end) return null;
+    if (t < tr.gateAt) return { phase: 'in', u: t - tr.start };
+    if (t < tr.parked) return { phase: 'yard', u: t - tr.gateAt };
+    if (t < tr.leave) return { phase: 'park', u: t - tr.parked };
+    const sl = slots[tr.s] || { outT: 0 };
+    if (t < tr.leave + sl.outT) return { phase: 'yardOut', u: t - tr.leave };
+    return { phase: 'out', u: t - tr.leave - sl.outT };
+  };
+  return {
+    minute, boxes, trip, phaseOf,
+    /** Every truck on the map side of its trip at t. */
+    trips(t) {
+      const out = [];
+      for (let m = Math.floor((t - span) / 60); m <= Math.floor((t + maxIn) / 60); m++) {
+        for (let k = 0; ; k++) {
+          const tr = trip(m, k);
+          if (!tr) break;
+          const ph = phaseOf(tr, t);
+          if (ph) { tr.phase = ph.phase; tr.u = ph.u; out.push(tr); }
+        }
+      }
+      return out;
+    },
+    /** Trucks through the gate between a and b (local seconds), for checking the totals. */
+    count(a, b) {
+      let n = 0;
+      for (let m = Math.floor(a / 60); m < Math.floor(b / 60); m++) n += minute(m).n;
+      return n;
+    },
+  };
+}

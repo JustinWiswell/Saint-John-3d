@@ -202,7 +202,7 @@ async function setTraffic(on) {
     if (!ok) { toast('Traffic data is not available in this version of the map.'); return; }
   }
   if (on) {
-    if (traffic.vehicles.length) showHint(mode === 'map', false, 'Tap a train or ship to follow it');
+    if (traffic.vehicles.length) showHint(mode === 'map', false, 'Tap a train, ship or truck to follow it');
     else toast('No railway, port or ferry found in the map area.');
   } else {
     showHint(false);
@@ -385,6 +385,12 @@ function backTo(where, msg) {
 function followVehicle() {
   if (!followed) { setFollowing(false); return; }
   // a ship that sails out of the map has left Saint John: nothing real to show about it at sea
+  // a truck that drives off the edge of the map: stop following and leave the view where it is
+  if (followed.isTruck && followed.position().offMap) {
+    setFollowing(false);
+    showHint(true, false, 'The truck has driven off the map');
+    return;
+  }
   if (followed.isShip && followed.position().offMap) {
     const still = lastStill?.vehicle === followed ? lastStill.at : null;
     backTo(still || CITY_CENTRE, `${followed.name} has left Saint John`);

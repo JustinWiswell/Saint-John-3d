@@ -8,6 +8,7 @@ import { makeProjection, clipPolyline } from './osm-process.mjs';
 import { harbourLanes } from './harbour.mjs';
 import { parseCallsCsv, callsFromRows } from './port-calls.mjs';
 import { findYards } from './yards.mjs';
+import { truckRoutes, yardSlots } from './trucks.mjs';
 
 const q = (v) => Math.round(v * 10);
 const flat = (pts) => pts.flatMap(([x, y]) => [q(x), q(y)]);
@@ -383,6 +384,22 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
     }
   }
 
+  // Container trucks: real streets from the terminal gate to where the main roads leave the map,
+  // and drives across the yard to spots beside the stacks
+  let trucks = null;
+  let truckProblems = [];
+  const tc = settings.trucks;
+  if (tc && map?.roads && harbour?.terminal) {
+    const exits = (tc.exits || []).map((e) => { const [x, y] = proj.project(e.lat, e.lon); return { ...e, x, y }; });
+    const found = truckRoutes(map.roads, { gate: proj.project(tc.gate.lat, tc.gate.lon), exits, rect: r });
+    if (found.exits?.length) {
+      const t = harbour.terminal;
+      const slots = yardSlots(found.gate, [t, ...(t.more || [])]);
+      trucks = { exits: found.exits.map(({ name, to, share, in: i, out: o }) => ({ name, to, share, in: i, out: o })), slots };
+    }
+    truckProblems = found.problems || [];
+  }
+
   // The ferry: the longest joined route with one end inside the map, starting from that end.
   let ferry = null;
   for (const geom of joinWays(ferryWays)) {
@@ -409,5 +426,7 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
     harbour,
     yards,
     yardProblems,
+    trucks,
+    truckProblems,
   };
 }
