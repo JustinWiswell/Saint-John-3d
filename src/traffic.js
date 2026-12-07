@@ -211,7 +211,7 @@ class Ship {
     this.ang = ang;
     // live calls carry the real ship's size (see shipSize): stretch the model to it, and keep a
     // wider ship's near side on the quay by moving it out by the extra half-beam
-    const z = st.c?.size;
+    const z = this.kind === 'tug' ? null : st.c?.size; // tugs carry the ship's call, not its size
     let px = p.x;
     let pz = p.z;
     if (z && (z.length !== this.length || z.beam !== this.beam)) {
@@ -259,7 +259,7 @@ class Ship {
   footprint() {
     if (!this.mesh.visible) return { rings: this.rings || [] };
     const h = this.hull || { x: this.pos.x, z: this.pos.z, ang: 0, length: this.length };
-    const z = this.state?.c?.size;
+    const z = this.kind === 'tug' ? null : this.state?.c?.size;
     const L = (z?.length || this.length) / 2 + 3;
     const B = (z?.beam || this.beam) / 2 + 3;
     if (!this.rings || this.ringL !== L) {

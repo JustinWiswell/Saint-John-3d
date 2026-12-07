@@ -70,9 +70,25 @@ export function shipGeometry(kind, L, B) {
     return mergeGeometries(p);
   }
   if (kind === 'tug') {
-    p.push(box(L * 0.85, 3, B, -L * 0.07, 0, 0x2b2b2b), box(L * 0.85, 1.2, B, -L * 0.07, 3, 0xb3261e));
-    bow(4.2, 0xb3261e);
-    p.push(box(L * 0.35, 4, B * 0.7, L * 0.05, 4.2, 0xf2f2f0), box(L * 0.36, 1, B * 0.72, L * 0.05, 6.4, 0x1b2430));
+    // A harbour ASD tug like Saint John's (about 30 m x 11 m): black hull with a red sheer
+    // strake and a thick black fender all round, a two-level white house forward of midships
+    // with the wheelhouse on top (windows all round), a mast, twin exhausts and a bow winch.
+    const red = 0xb3261e;
+    p.push(box(L * 0.8, 2.6, B, -L * 0.08, 0, 0x1f1f1f)); // hull
+    p.push(box(L * 0.16, 2.6, B * 0.72, L * 0.38, 0, 0x1f1f1f)); // bow shoulders
+    p.push(box(L * 0.08, 2.6, B * 0.4, L * 0.47, 0, 0x1f1f1f)); // round bow
+    p.push(box(L * 0.8, 1.1, B * 1.04, -L * 0.08, 2.6, red)); // sheer strake / bulwark
+    p.push(box(L * 0.16, 1.1, B * 0.76, L * 0.38, 2.6, red));
+    p.push(box(L * 0.82, 0.9, B * 1.1, -L * 0.08, 1.6, 0x111111)); // fender band
+    p.push(box(L * 0.17, 1.6, B * 0.8, L * 0.4, 1.4, 0x111111)); // bow fender
+    p.push(box(L * 0.4, 2.6, B * 0.72, L * 0.04, 3.7, 0xf2f2f0)); // lower house
+    p.push(box(L * 0.24, 2.4, B * 0.62, L * 0.08, 6.3, 0xf2f2f0)); // wheelhouse
+    p.push(box(L * 0.245, 0.9, B * 0.63, L * 0.08, 7.3, 0x1b2430)); // windows all round
+    p.push(box(L * 0.26, 0.35, B * 0.66, L * 0.08, 8.7, 0x3a3d42)); // roof
+    p.push(box(0.5, 4.2, 0.5, L * 0.06, 9, 0xe9e9e6)); // mast
+    for (const z of [-B * 0.18, B * 0.18]) p.push(box(1.1, 3.4, 1.1, -L * 0.12, 6.3, red, z)); // exhausts
+    p.push(box(L * 0.08, 1.4, B * 0.36, L * 0.3, 3.7, 0x6b6f76)); // bow winch
+    p.push(box(L * 0.14, 0.8, B * 0.5, -L * 0.38, 3.7, 0x6b6f76)); // aft deck gear
     return mergeGeometries(p);
   }
   if (kind === 'cruise') {
