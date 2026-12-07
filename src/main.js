@@ -145,7 +145,7 @@ async function load() {
     $('loading-label').textContent = label;
   });
   if (data.generated) $('data-date').textContent = `Data from ${data.generated.slice(0, 10)}.`;
-  if (data.name) document.title = `${data.name} Property Finder`;
+  if (data.name) document.title = `${data.name} Digital Twin`;
 
   const [sx, sy] = data.start || [0, 0];
   const start = new THREE.Vector3(sx / 10, 0, -sy / 10);
@@ -182,7 +182,7 @@ let trafficLoading = null;
 function startTraffic() {
   if (!trafficLoading) {
     trafficLoading = traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`)
-      .then(() => { traffic.setVisible(true); show('time-bar', mode === 'map'); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', traffic.realCalls?.length > 0); return true; })
+      .then(() => { traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', traffic.realCalls?.length > 0); return true; })
       .catch((err) => { console.warn('No traffic data', err); trafficLoading = null; return false; });
   }
   return trafficLoading;
