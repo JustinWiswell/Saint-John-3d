@@ -6,7 +6,8 @@
   "clearAreas": [
     {
       "name": "DP World container yard",
-      "comment": "Dec 7: Justin's satellite view shows open yard with container stacks here; the GeoNB lidar outlines (2015-2018) traced old stacks and sheds as buildings. Read off his Apple Maps screenshot (about 10 m accuracy).",
+      "comment": "Dec 7: Justin's satellite view shows open yard with container stacks here; the GeoNB lidar outlines (2015-2018) traced old container stacks as buildings. Read off his Apple Maps screenshot (about 10 m accuracy). Justin: only the small ones were stacks, the warehouses stay, so only footprints under maxArea square metres are dropped.",
+      "maxArea": 300,
       "polygon": [[45.263719, -66.069533], [45.264992, -66.066439], [45.262045, -66.062999], [45.26038, -66.062457], [45.259468, -66.065809], [45.260713, -66.067894]]
     }
   ]

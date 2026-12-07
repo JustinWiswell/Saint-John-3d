@@ -68,4 +68,7 @@ test('clear areas drop the buildings whose middle is inside, and keep the rest',
   assert.equal(cleared, 1);
   assert.deepEqual(buildings, [outside]);
   assert.equal(clearAreas([inside], [], proj).cleared, 0);
+  // inside is 10 m x 10 m: a warehouse-sized limit keeps it
+  assert.equal(clearAreas([inside], [{ ...area, maxArea: 50 }], proj).cleared, 0);
+  assert.equal(clearAreas([inside], [{ ...area, maxArea: 300 }], proj).cleared, 1);
 });

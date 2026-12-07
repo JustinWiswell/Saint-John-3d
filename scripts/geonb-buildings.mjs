@@ -149,19 +149,29 @@ export function mergeBuildings(geonb, osm, cell = 50) {
 
 /**
  * Drop buildings whose middle lies inside any of the configured clear areas (map.config.json
- * clearAreas: [{ name, polygon: [[lat, lon], ...] }]). For outlines that are out of date, e.g.
+ * clearAreas: [{ name, polygon: [[lat, lon], ...], maxArea }]); with maxArea (square metres),
+ * only footprints smaller than that go, so real warehouses and sheds stay. For outlines that are out of date, e.g.
  * lidar from 2015-2018 that traced container stacks and sheds at the container terminal, where
  * the yard is open ground with stacks today. Coordinates are decimetres, as in the map file.
  */
 export function clearAreas(buildings, areas, proj) {
-  const polys = (areas || []).map((a) => a.polygon.flatMap(([lat, lon]) => proj.project(lat, lon).map((v) => v * 10)));
+  const polys = (areas || []).map((a) => ({
+    pts: a.polygon.flatMap(([lat, lon]) => proj.project(lat, lon).map((v) => v * 10)),
+    maxArea: a.maxArea ?? Infinity,
+  }));
   if (!polys.length) return { buildings, cleared: 0 };
   const kept = buildings.filter((b) => {
     const pts = b.p;
     let sx = 0; let sy = 0;
     const n = pts.length / 2;
-    for (let i = 0; i < pts.length; i += 2) { sx += pts[i]; sy += pts[i + 1]; }
-    return !polys.some((poly) => pointInFlat(sx / n, sy / n, poly));
+    let a2 = 0;
+    for (let i = 0; i < pts.length; i += 2) {
+      sx += pts[i]; sy += pts[i + 1];
+      const j = (i + 2) % pts.length;
+      a2 += pts[i] * pts[j + 1] - pts[j] * pts[i + 1];
+    }
+    const area = Math.abs(a2) / 200; // decimetres squared, doubled -> square metres
+    return !polys.some((poly) => area < poly.maxArea && pointInFlat(sx / n, sy / n, poly.pts));
   });
   return { buildings: kept, cleared: buildings.length - kept.length };
 }
