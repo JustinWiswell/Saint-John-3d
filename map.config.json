@@ -3,6 +3,14 @@
   "comment": "Area pulled from OpenStreetMap at build time. south,west,north,east in degrees. Bigger areas load slower on phones.",
   "bbox": { "south": 45.225, "west": -66.135, "north": 45.315, "east": -65.985 },
   "start": { "lat": 45.2733, "lon": -66.0633 },
+  "levelAreas": [
+    {
+      "name": "DP World container terminal deck",
+      "comment": "Dec 7: Justin wants the terminal to be one level concrete deck from the quay edge back past the warehouses, front and back. The lidar (2015-2018) predates the rebuilt terminal, so it still has the old slips, a gravel pile and harbour water where the quay is. The first and last points are the ends of the crane quay edge (the line the container ships lie along, 150 m north and 465 m south of the main berth); the west side follows the container yard's edge (clearAreas), keeping off AIM's property and its big warehouse. Height: the usual height of the dry yard inside (about 5 m), unless a level (metres) is given.",
+      "surface": "concrete",
+      "polygon": [[45.265151, -66.066359], [45.265501, -66.067072], [45.265366, -66.067964], [45.263746, -66.069583], [45.260714, -66.067939], [45.260066, -66.067697], [45.259364, -66.065811], [45.260354, -66.062459], [45.26071, -66.061684]]
+    }
+  ],
   "clearAreas": [
     {
       "name": "DP World container yard",

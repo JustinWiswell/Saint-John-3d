@@ -5,6 +5,7 @@
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
 import { ground, onGround, decksFromData } from './ground.js';
+import mapConfig from '../map.config.json';
 
 const CHUNK = 500; // metres per side of a mesh chunk
 
@@ -158,6 +159,15 @@ function addFlatPolygon(b, outer, holes, y = 0) {
   for (const [i, j, k] of tris) b.tri(base + i, base + j, base + k);
 }
 
+/** map.config.json levelAreas ([lat, lon] polygons) -> ground.addLevelAreas areas, in world x/z. */
+export function levelAreas(list = [], origin) {
+  return list.map((a) => ({
+    name: a.name,
+    level: a.level,
+    pts: a.polygon.map(([lat, lon]) => [(lon - origin.lon) * origin.mLon, -(lat - origin.lat) * origin.mLat]),
+  }));
+}
+
 function chunkKey(x, z) {
   return `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
 }
@@ -267,6 +277,49 @@ export class World {
     }
   }
 
+  /**
+   * The level concrete decks (see ground.addLevelAreas): a flat top at the deck's level and a
+   * quay wall all round, down to the water. Drawn after the water and parks, which it covers (the
+   * map's old slips and grass are under the concrete now), and before the paths, roads and rails,
+   * which lie on it.
+   */
+  addLevelDecks(levels) {
+    const pos = [];
+    const col = [];
+    const idx = [];
+    const TOP = [0xa8, 0xa6, 0xa0]; // concrete
+    const WALL = [0x7c, 0x7a, 0x75];
+    for (const { pts, y } of levels) {
+      const ring = areaXZ(pts) < 0 ? pts.slice().reverse() : pts;
+      const base = pos.length / 3;
+      for (const [x, z] of ring) { pos.push(x, y, z); col.push(...TOP); }
+      const tris = THREE.ShapeUtils.triangulateShape(ring.map(([x, z]) => new THREE.Vector2(x, z)), []);
+      for (const [a, b, c] of tris) idx.push(base + a, base + b, base + c);
+      // the wall: down to just below the water (the sea is at 0)
+      const n = ring.length;
+      for (let i = 0; i < n; i++) {
+        const [ax, az] = ring[i];
+        const [bx, bz] = ring[(i + 1) % n];
+        const k = pos.length / 3;
+        pos.push(ax, y, az, bx, y, bz, bx, 0.2, bz, ax, 0.2, az);
+        for (let v = 0; v < 4; v++) col.push(...WALL);
+        idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(col), 3, true));
+    geo.setIndex(idx);
+    geo.computeBoundingSphere();
+    const mat = onGround(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }), 0.001);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = LAYERS.path.order - 0.5;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrixWorld(true);
+    this.scene.add(mesh);
+    this.levelDecks = mesh;
+  }
+
   /** Bridge decks for the roads, so the car (and the road ribbon) can cross over valleys and water. */
   addBridges(roads, decks) {
     if (decks?.length) { ground.addDecks(decksFromData(decks)); return; } // measured from lidar
@@ -326,7 +379,10 @@ export class World {
     plane.position.set((R.minX + R.maxX) / 2, ground.ready ? -3 : 0, (R.minZ + R.maxZ) / 2);
     plane.renderOrder = LAYERS.ground.order;
     this.scene.add(plane);
+    // level paved areas (the container terminal deck) flatten the ground before it is drawn
+    const levels = ground.ready && data.origin ? ground.addLevelAreas(levelAreas(mapConfig.levelAreas, data.origin)) : [];
     if (ground.ready) this.addTerrain();
+    if (levels.length) this.addLevelDecks(levels);
     this.addBridges(data.roads || [], data.decks);
 
     onProgress(0.05, 'Water and parks');

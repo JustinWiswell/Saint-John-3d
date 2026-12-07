@@ -19,6 +19,7 @@ export const ground = {
   h: null,
   decks: new Map(), // grid key -> [deck segment]
   deckId: 0,
+  levels: [], // level paved areas: [{ name, pts: [[x, z], ...], y, box }]
 
   /** Load the height grid described by meta = map.json "terrain". */
   async load(url, meta) {
@@ -36,6 +37,7 @@ export const ground = {
   /** Ground height at (x, z), on the same triangles the ground mesh draws. */
   heightAt(x, z) {
     if (!this.ready) return 0;
+    if (this.levels.length) { const y = this.levelAt(x, z); if (y != null) return y; }
     const { nx, nz, cell, h } = this;
     let fx = (x - this.x0) / cell;
     let fz = (z - this.z0) / cell;
@@ -51,6 +53,64 @@ export const ground = {
     // each cell is split along its (0,0)-(1,1) diagonal
     if (u >= v) return h00 + u * (h[o + 1] - h00) + v * (h11 - h[o + 1]);
     return h00 + v * (h[o + nx] - h00) + u * (h11 - h[o + nx]);
+  },
+
+  /**
+   * Make areas level (the container terminal's concrete deck): the lidar is older than the
+   * terminal, so it still has the old slips, a gravel pile and the harbour where the quay now is.
+   * areas: [{ name, pts: [[x, z], ...], level? }]. Without a level, the area takes the usual
+   * height of the dry ground inside it (the median of the lidar above 2 m). Grid points inside
+   * are set to the level, and points just outside are never left above it (so no slope of the
+   * old ground pokes up through the edge of the deck). Inside, heightAt() gives the level
+   * exactly, right up to the edge. Returns the areas with their level (y).
+   */
+  addLevelAreas(areas) {
+    if (!this.ready) return [];
+    const { nx, nz, cell, h } = this;
+    const out = [];
+    for (const a of areas) {
+      const pts = a.pts;
+      if (!pts || pts.length < 3) continue;
+      const box = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [x, z] of pts) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], z); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], z); }
+      const i0 = Math.max(0, Math.floor((box[0] - this.x0) / cell) - 2);
+      const i1 = Math.min(nx - 1, Math.ceil((box[2] - this.x0) / cell) + 2);
+      const j0 = Math.max(0, Math.floor((box[1] - this.z0) / cell) - 2);
+      const j1 = Math.min(nz - 1, Math.ceil((box[3] - this.z0) / cell) + 2);
+      let y = a.level;
+      if (y == null) {
+        const dry = [];
+        for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+          const v = h[j * nx + i];
+          if (v > 2 && pointInRing(pts, this.x0 + i * cell, this.z0 + j * cell)) dry.push(v);
+        }
+        dry.sort((p, q) => p - q);
+        y = dry.length ? Math.round(dry[Math.floor(dry.length / 2)] * 10) / 10 : 5;
+      }
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const x = this.x0 + i * cell;
+          const z = this.z0 + j * cell;
+          const o = j * nx + i;
+          if (pointInRing(pts, x, z)) h[o] = y;
+          else if (h[o] > y && distToRing(pts, x, z) < cell * 1.5) h[o] = y;
+        }
+      }
+      const area = { name: a.name, pts, y, box };
+      this.levels.push(area);
+      out.push(area);
+    }
+    return out;
+  },
+
+  /** The level of a level area at (x, z), or null outside them all. */
+  levelAt(x, z) {
+    for (const a of this.levels) {
+      const b = a.box;
+      if (x < b[0] || x > b[2] || z < b[1] || z > b[3]) continue;
+      if (pointInRing(a.pts, x, z)) return a.y;
+    }
+    return null;
   },
 
   /** Ground height at grid vertex (i, j). */
@@ -258,6 +318,31 @@ export const ground = {
     return null;
   },
 };
+
+/** Is (x, z) inside the ring [[x, z], ...]? */
+export function pointInRing(ring, x, z) {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i];
+    const [xj, zj] = ring[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) c = !c;
+  }
+  return c;
+}
+
+/** Distance from (x, z) to the edge of the ring. */
+function distToRing(ring, x, z) {
+  let best = Infinity;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, az] = ring[j];
+    const dx = ring[i][0] - ax;
+    const dz = ring[i][1] - az;
+    const l2 = dx * dx + dz * dz || 1e-9;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2));
+    best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
+  }
+  return best;
+}
 
 /**
  * Measured deck heights without single-reading spikes (a lamp post, a sign gantry or a truck in
