@@ -36,7 +36,7 @@ const DRAPE = 20;
 const DRAPE_AREA = 40;
 const AREA = new Set(['land', 'park', 'wood', 'scrub', 'pitch', 'water']);
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
-const RAISE = { road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
+const RAISE = { bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
 
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link']);
 const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
