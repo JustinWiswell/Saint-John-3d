@@ -3,6 +3,7 @@ import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
 import { Car } from './car.js';
 import { ParcelLayer, pointIn } from './parcels.js';
+import { VehicleSparkle } from './vehicle-sparkle.js';
 import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './maplink.js';
 import { TrafficLayer } from './traffic.js';
 
@@ -250,11 +251,13 @@ $('traffic-time').addEventListener('click', () => {
 // card saying what it is. Drag, pinch or twist to look around: it stays selected and the view
 // keeps pace from wherever you put it. 🔍 re-centres, then moves on to the next one; ✕ stops.
 let followed = null;
+let vehicleSparkle = null; // magenta sparkles around the followed ship or crane
 function setFollowing(on, vehicle = null) {
   if (followed && followed !== vehicle) followed.setHighlight(false);
   following = on;
   followed = on ? vehicle : null;
   if (followed) followed.setHighlight(true);
+  vehicleSparkle?.set(followed);
   $('btn-find-train').classList.toggle('on', on);
   controls.zoomToCursor = !on; // zoom towards the middle while following, not towards a finger
   show('veh-card', on);
@@ -709,6 +712,8 @@ renderer.setAnimationLoop(() => {
     scene.fog.far = dist * 4 + 4000;
     chasePos.set(0, 0, 0);
     parcels.update(clock.getElapsed(), dist);
+    if (!vehicleSparkle) vehicleSparkle = new VehicleSparkle(scene);
+    vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
   }
   traffic.update(); // always running (does nothing until loaded)

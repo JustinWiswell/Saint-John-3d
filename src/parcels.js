@@ -144,7 +144,7 @@ export class ParcelLayer {
  * A glowing magenta outline with sparkles that rise from it and fade, drifting along it.
  * Used for the selected lot (on the ground) and the selected building (at roof height).
  */
-class Sparkle {
+export class Sparkle {
   constructor(group, shape, y) {
     this.group = group;
     this.shape = shape;

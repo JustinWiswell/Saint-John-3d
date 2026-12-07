@@ -190,7 +190,7 @@ class Ship {
     const on = this.layer.onMap(p.x, p.z);
     this.pos.offMap = !on;
     this.mesh.visible = on;
-    this.glow.visible = on && this.highlight;
+    this.glow.visible = false;
     if (!on) return;
     // heading from a chord around the ship's position, so it swings smoothly through turns
     const half = Math.min(60, this.length / 2);
@@ -255,9 +255,24 @@ class Ship {
   }
   position() { return { x: this.pos.x, z: this.pos.z, offMap: this.pos.offMap }; }
 
+  /** Hull outline (with a pointed bow) in the ship's own frame, for the selection sparkle. */
+  footprint() {
+    if (!this.mesh.visible) return { rings: this.rings || [] };
+    const h = this.hull || { x: this.pos.x, z: this.pos.z, ang: 0, length: this.length };
+    const z = this.state?.c?.size;
+    const L = (z?.length || this.length) / 2 + 3;
+    const B = (z?.beam || this.beam) / 2 + 3;
+    if (!this.rings || this.ringL !== L) {
+      this.ringL = L;
+      this.rings = [{ y: 0.5, ring: [[-L, -B], [L - B * 1.6, -B], [L, 0], [L - B * 1.6, B], [-L, B]] }];
+    }
+    this.fpMatrix = (this.fpMatrix || new THREE.Matrix4()).makeRotationY(h.ang).setPosition(h.x, 0, h.z);
+    return { rings: this.rings, matrix: this.fpMatrix };
+  }
+
   setHighlight(on) {
     this.highlight = on;
-    this.glow.visible = on && this.mesh.visible;
+    this.glow.visible = false; // the selection sparkle (main.js) marks it now
     if (!on) this.mat.emissive.setHex(0x000000);
   }
 

@@ -397,7 +397,24 @@ export class CraneUnit {
   }
 
   position() { const p = this.at(0, -2 - this.terminal.gauge / 2); return { x: p.x, z: p.z, offMap: false }; }
-  setHighlight(on) { this.highlight = on; this.glow.visible = on; }
+  setHighlight(on) { this.highlight = on; }
+
+  /** Outlines for the selection sparkle: the legs on the quay, and the boom at its height. */
+  footprint() {
+    const T = this.terminal;
+    if (!this.rings) {
+      const zl = -2 - T.gauge;
+      const out = (this.spec.outreach || 50) - 2;
+      const back = zl - 16;
+      this.rings = [
+        { y: 0, ring: [[-12, zl - 2], [12, zl - 2], [12, 0], [-12, 0]] },
+        { y: this.c.top + 3, ring: [[-4, back], [4, back], [4, out], [-4, out]] },
+      ];
+      this.fpMatrix = new THREE.Matrix4();
+    }
+    T.local(this.c.x, 0, 0, 1, 1, 1, this.fpMatrix);
+    return { rings: this.rings, matrix: this.fpMatrix };
+  }
 
   status(t, fmt) {
     const c = this.c;
