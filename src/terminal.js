@@ -161,6 +161,7 @@ export class Terminal {
     this.centre.y = ground.heightAt(main.cx, main.cz) + 4;
     slots.sort((p, q) => p.key - q.key);
     this.capacity = slots.length;
+    this.slots = slots; // in the order they fill (the first n are the boxes in the stacks)
     this.stacks = new THREE.InstancedMesh(unitBox(), new THREE.MeshLambertMaterial({ color: 0xffffff }), slots.length);
     const col = new THREE.Color();
     slots.forEach((s, i) => {
