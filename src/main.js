@@ -301,7 +301,8 @@ let cardText = '';
 function updateCard(force = false) {
   if (!followed) return;
   const txt = traffic.statusOf(followed);
-  const rows = traffic.detailsOf(followed);
+  // a detail we don't have is left off the card (no "Not available" rows)
+  const rows = traffic.detailsOf(followed).filter(([, v]) => v != null && v !== 'Not available' && !(Array.isArray(v) && !v.length));
   const key = txt + JSON.stringify(rows);
   if (force || key !== cardText) {
     $('veh-name').textContent = followed.name;
