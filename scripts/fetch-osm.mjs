@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { processOverpass, makeProjection } from './osm-process.mjs';
 import { downloadParcels, parcelsToMap } from './parcels.mjs';
+import { classifyBuildings } from './building-styles.mjs';
 import { processTraffic } from './traffic-process.mjs';
 import { downloadTerrain, fitWater, encodeHeights, sampleDecks, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
@@ -136,6 +137,25 @@ if (terrain) {
     console.warn(`Bridge deck heights unavailable, decks will run straight: ${err.message}`);
   }
 }
+// Property parcels with assessment and tax data (separate file, loaded only when asked for).
+// Read before map.json is written: the lot descriptions pick each building's kit style.
+const parcelsCache = join(root, '.osm-cache/parcels.json');
+let parcelsMap = null;
+try {
+  let rows = await cachedRaw(parcelsCache);
+  if (!rows) {
+    console.log('Downloading property parcels…');
+    rows = await downloadParcels(config.bbox);
+    await writeFile(parcelsCache, JSON.stringify(rows));
+  }
+  parcelsMap = parcelsToMap(rows, config);
+} catch (err) {
+  console.warn(`Property parcels unavailable, the property layer will be hidden: ${err.message}`);
+}
+// Building kit style per building (Uptown brick, old-city rowhouse, house, industrial, other)
+const styleCounts = classifyBuildings(map.buildings, parcelsMap?.parcels || [], makeProjection(config.bbox).project);
+console.log(`Building styles: ${Object.entries(styleCounts).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+
 const text = JSON.stringify(map);
 await writeFile(outFile, text);
 console.log(
@@ -144,21 +164,10 @@ console.log(
     `${map.water.length} water areas, ${map.green.length} green areas`,
 );
 
-// Property parcels with assessment and tax data (separate file, loaded only when asked for).
-const parcelsCache = join(root, '.osm-cache/parcels.json');
-try {
-  let rows = await cachedRaw(parcelsCache);
-  if (!rows) {
-    console.log('Downloading property parcels…');
-    rows = await downloadParcels(config.bbox);
-    await writeFile(parcelsCache, JSON.stringify(rows));
-  }
-  const parcels = parcelsToMap(rows, config);
-  const ptext = JSON.stringify(parcels);
+if (parcelsMap) {
+  const ptext = JSON.stringify(parcelsMap);
   await writeFile(join(root, 'public/data/parcels.json'), ptext);
-  console.log(`Wrote parcels.json: ${(ptext.length / 1e6).toFixed(1)} MB, ${parcels.parcels.length} parcels, ${parcels.units.length} condo units`);
-} catch (err) {
-  console.warn(`Property parcels unavailable, the property layer will be hidden: ${err.message}`);
+  console.log(`Wrote parcels.json: ${(ptext.length / 1e6).toFixed(1)} MB, ${parcelsMap.parcels.length} parcels, ${parcelsMap.units.length} condo units`);
 }
 
 // Railway track and the ferry route for the simulated traffic layer (separate small download,

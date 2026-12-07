@@ -9,6 +9,7 @@ import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './
 import { TrafficLayer } from './traffic.js';
 import { createTelegraph } from './telegraph.js';
 import { localSeconds } from './traffic-sim.js';
+import { NeighbourhoodLabels } from './labels.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = 0xa9c8e8;
@@ -39,6 +40,7 @@ controls.maxDistance = 9000;
 controls.zoomToCursor = true;
 
 const world = new World(scene);
+world.renderer = renderer; // for the building kit's texture sharpness
 const car = new Car(world);
 scene.add(car.object);
 const parcels = new ParcelLayer(scene);
@@ -48,6 +50,7 @@ let trafficOn = false; // the Traffic controls are open (vehicles themselves alw
 let following = false; // camera follows the train
 const lastFollow = new THREE.Vector3();
 
+let labels = null; // neighbourhood names
 let mode = 'loading'; // loading | map | place | drive
 let view = 'driver'; // driver | chase
 
@@ -109,6 +112,7 @@ function setMode(m) {
   if (m !== 'map' && following) setFollowing(false);
   if (m !== 'map') closeCard();
   controls.enabled = m !== 'drive';
+  if (labels) labels.setVisible(m !== 'drive');
   if (m === 'drive') {
     scene.fog.near = 250;
     scene.fog.far = 1400;
@@ -152,6 +156,7 @@ async function load() {
     $('loading-bar').style.width = `${30 + f * 70}%`;
     $('loading-label').textContent = label;
   });
+  if (data.origin) labels = new NeighbourhoodLabels(canvas, data.origin);
   if (data.generated) $('data-date').textContent = `Data from ${data.generated.slice(0, 10)}.`;
   if (data.name) document.title = `${data.name} Digital Twin`;
 
@@ -826,6 +831,7 @@ renderer.setAnimationLoop(() => {
     if (!vehicleSparkle) vehicleSparkle = new VehicleSparkle(scene);
     vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
+    if (labels) labels.update(camera, canvas.clientWidth, canvas.clientHeight);
   }
   traffic.update(); // always running (does nothing until loaded)
   if (traffic.loaded) {

@@ -5,6 +5,8 @@
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
 import { ground, onGround, decksFromData } from './ground.js';
+import { addKitBuilding, kitMaterial } from './building-kit.js';
+import { coreAreas, coreAt, styleFor } from './building-style.js';
 
 const CHUNK = 500; // metres per side of a mesh chunk
 
@@ -42,26 +44,28 @@ const RAISE = { bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link']);
 const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
 
-const WALL_COLORS = [0xd8cfc0, 0xc9b9a3, 0xb08a74, 0x9c6b57, 0xcfd2d4, 0xe6e1d6, 0xa8a49c, 0xbfae95, 0x8f8f8f, 0xd9c7a8];
-const ROOF_COLORS = [0x6b6b6b, 0x5a5550, 0x7a7068, 0x4f5358, 0x8a8580];
-
 /** Growable typed-array geometry accumulator (indexed). */
 class GeoBuilder {
-  constructor(withColor) {
+  constructor(withColor, kit = false) {
     this.pos = new Float32Array(3 * 1024);
     this.col = withColor ? new Uint8Array(3 * 1024) : null;
+    // building kit: texture coordinates and which kit texture each corner uses
+    this.uv = kit ? new Float32Array(2 * 1024) : null;
+    this.tile = kit ? new Uint8Array(1024) : null;
     this.idx = new Uint32Array(3 * 1024);
     this.nv = 0;
     this.ni = 0;
   }
-  vert(x, y, z, c) {
+  vert(x, y, z, c, u = 0, v = 0, t = 0) {
     if ((this.nv + 1) * 3 > this.pos.length) {
       this.pos = grow(this.pos);
       if (this.col) this.col = grow(this.col);
+      if (this.uv) { this.uv = grow(this.uv); this.tile = grow(this.tile); }
     }
     const o = this.nv * 3;
     this.pos[o] = x; this.pos[o + 1] = y; this.pos[o + 2] = z;
     if (this.col) { this.col[o] = c[0]; this.col[o + 1] = c[1]; this.col[o + 2] = c[2]; }
+    if (this.uv) { this.uv[this.nv * 2] = u; this.uv[this.nv * 2 + 1] = v; this.tile[this.nv] = t; }
     return this.nv++;
   }
   tri(a, b, c) {
@@ -102,6 +106,10 @@ class GeoBuilder {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.pos.slice(0, this.nv * 3), 3));
     if (this.col) g.setAttribute('color', new THREE.BufferAttribute(this.col.slice(0, this.nv * 3), 3, true));
+    if (this.uv) {
+      g.setAttribute('kitUv', new THREE.BufferAttribute(this.uv.slice(0, this.nv * 2), 2));
+      g.setAttribute('kitTile', new THREE.BufferAttribute(this.tile.slice(0, this.nv), 1));
+    }
     g.setIndex(new THREE.BufferAttribute(this.nv > 65535 ? this.idx.slice(0, this.ni) : Uint16Array.from(this.idx.subarray(0, this.ni)), 1));
     g.computeBoundingSphere();
     return g;
@@ -306,7 +314,7 @@ export class World {
 
   builder(x, z, layer, global = false) {
     const c = this.chunk(x, z, global);
-    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground');
+    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings');
     return c.builders[layer];
   }
 
@@ -343,6 +351,9 @@ export class World {
 
     const blds = data.buildings || [];
     this.buildings = [];
+    // older map files have no kit style per building: guess it from size, height and area
+    const o = data.origin;
+    this.coreAreas = o ? coreAreas((lat, lon) => [(lon - o.lon) * o.mLon, (lat - o.lat) * o.mLat]) : [];
     for (let i = 0; i < blds.length; i++) {
       this.addBuilding(blds[i], i);
       if (i % 4000 === 3999) {
@@ -353,7 +364,7 @@ export class World {
 
     onProgress(0.92, 'Uploading to graphics');
     await tick();
-    const bMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    const bMat = kitMaterial(this.renderer);
 
     for (const c of this.chunks.values()) {
       for (const [layer, b] of Object.entries(c.builders)) {
@@ -734,43 +745,17 @@ export class World {
     const top = base + Math.max(lift + 2, item.z || 8);
     const b = this.builder(cx, cz, 'buildings');
     const hash = (index * 2654435761) >>> 0;
-    const wall = rgb8(WALL_COLORS[hash % WALL_COLORS.length]);
-    const wallDark = rgb8(WALL_COLORS[hash % WALL_COLORS.length], 0.72);
-    const roof = rgb8(ROOF_COLORS[(hash >>> 8) % ROOF_COLORS.length]);
-
-    for (const ring of [outer, ...holes]) {
-      const n = ring.length;
-      const base = b.nv;
-      for (const [x, z] of ring) { b.vert(x, bottom, z, wallDark); b.vert(x, top, z, wall); }
-      for (let i = 0; i < n; i++) {
-        const j = (i + 1) % n;
-        const b0 = base + i * 2;
-        const t0 = b0 + 1;
-        const b1 = base + j * 2;
-        const t1 = b1 + 1;
-        b.tri(b0, b1, t1);
-        b.tri(b0, t1, t0);
-      }
+    let style = item.k;
+    if (!style) {
+      const area = Math.abs(areaXZ(outer));
+      style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas) });
     }
-    // roof
-    const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
-    const holeV = holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
-    let tris = [];
-    try { tris = THREE.ShapeUtils.triangulateShape(contour, holeV); } catch { /* skip roof */ }
-    const all = contour.concat(...holeV);
-    const rb = b.nv;
-    for (const p of all) b.vert(p.x, top, p.y, roof);
-    for (const [i, j, k] of tris) {
-      const A = all[i]; const B = all[j]; const C = all[k];
-      const ny = (B.y - A.y) * (C.x - A.x) - (B.x - A.x) * (C.y - A.y);
-      if (ny > 0) b.tri(rb + i, rb + j, rb + k);
-      else b.tri(rb + i, rb + k, rb + j);
-    }
+    const eave = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash });
 
     // collision index (outer ring only)
     const flat = new Float32Array(outer.length * 2);
     outer.forEach(([x, z], i) => { flat[i * 2] = x; flat[i * 2 + 1] = z; });
-    const bld = { pts: flat, minX, maxX, minZ, maxZ, bottom, top, lift };
+    const bld = { pts: flat, minX, maxX, minZ, maxZ, bottom, top, eave, lift };
     const g = this.gridSize;
     for (let x = Math.floor(minX / g); x <= Math.floor(maxX / g); x++) {
       for (let z = Math.floor(minZ / g); z <= Math.floor(maxZ / g); z++) {
@@ -840,7 +825,8 @@ export class World {
     if (!best) return null;
     const ring = [];
     for (let i = 0; i < best.pts.length; i += 2) ring.push([best.pts[i], best.pts[i + 1]]);
-    return { ring, top: best.top };
+    // a pitched roof's outline goes round the eaves (the tops of the walls)
+    return { ring, top: best.eave ?? best.top };
   }
 
   /** True if a circle at (x, z) with the given radius overlaps a building footprint. */

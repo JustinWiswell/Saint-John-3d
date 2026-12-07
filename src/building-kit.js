@@ -1,0 +1,433 @@
+// The building kit: a handful of wall and roof pieces drawn once (small repeating textures in
+// one texture array, one shared material) and stretched over every building outline in the city.
+// Like a model-railway kit: brick, clapboard, siding, corrugated metal and office glass for the
+// walls; tar-and-gravel, shingles and ribbed metal for the roofs; plus cornices and gable roofs
+// shaped to each footprint. Every building in a 500 m block is still one mesh (one draw call).
+//
+// Texture alpha says what takes the building's own colour: 1 = painted (wall, roof), 0 = fixed
+// (window glass, white trim, stone lintels), so one piece serves every colour of house.
+import * as THREE from 'three';
+
+// texture layers
+export const T = { brick: 0, wood: 1, siding: 2, metal: 3, office: 4, flat: 5, shingle: 6, ribs: 7, plain: 8 };
+const N_LAYERS = 9;
+const S = 128; // texels per side
+
+/**
+ * Style pieces. bay/floor: metres covered by one repeat of the wall texture (one window across,
+ * one storey up). cornice: [out, height] in metres. walls/roofs/trim: colour choices.
+ */
+export const STYLES = {
+  b: {
+    wall: T.brick, roof: T.flat, bay: 3.0, floor: 3.8, cornice: [0.3, 0.7],
+    walls: [0xa4563f, 0x934c3a, 0xb2684e, 0x7f4636, 0x9c5d48, 0xc8b28c, 0xa9a397, 0xb98a6a],
+    roofs: [0x5d5a57, 0x6a6560, 0x55585c],
+    trim: [0xd9cfbb, 0xcfc4ad, 0xb9b0a0],
+  },
+  w: {
+    wall: T.wood, roof: T.flat, bay: 2.7, floor: 3.2, cornice: [0.45, 0.8],
+    walls: [0xc9b38a, 0x8ea3a8, 0xb5795e, 0x86997a, 0xddd6c6, 0xa88c6c, 0x7a8aa0, 0xc79b6b, 0x9a6e62, 0xb9b7a5],
+    roofs: [0x55585c, 0x5d5a57, 0x4c4f53],
+    trim: [0xf0ece2, 0xf0ece2, 0x4a4540, 0xe6dfcf],
+  },
+  h: {
+    wall: T.siding, roof: T.shingle, bay: 3.4, floor: 2.8, pitched: true,
+    walls: [0xe8e3d8, 0xd8cfc0, 0xbcc6c9, 0xc9b9a3, 0xa9b8a0, 0xdcc9a6, 0x9fb0c0, 0xcfcfc8, 0xb59a82],
+    roofs: [0x4f4a46, 0x5c5f63, 0x6b4a3d, 0x3f4448, 0x6a6a66],
+  },
+  i: {
+    wall: T.metal, roof: T.ribs, bay: 3.0, floor: 4.5,
+    walls: [0xb4babd, 0x95a0a8, 0xc6c3ba, 0x84928a, 0xa8aeb3, 0xc0b39a],
+    roofs: [0xa3a8ab, 0x8f9599, 0xb0b2ae],
+  },
+  c: {
+    wall: T.office, roof: T.flat, bay: 3.0, floor: 3.5,
+    walls: [0xd2d4d4, 0xd8cfc0, 0xa8a49c, 0x9ea8b0, 0xc2b398, 0xbdb6aa],
+    roofs: [0x6b6b6b, 0x76716a, 0x5e6266],
+  },
+};
+
+// ---------- textures (drawn once, in code: nothing to download) ----------
+
+function rand(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Paint one layer. px(u, v) -> [r, g, b, a] (0..1), u across, v down from the top of a storey. */
+function paint(data, layer, px) {
+  const o = layer * S * S * 4;
+  for (let j = 0; j < S; j++) {
+    for (let i = 0; i < S; i++) {
+      const [r, g, b, a] = px((i + 0.5) / S, (j + 0.5) / S, i, j);
+      const k = o + (j * S + i) * 4;
+      data[k] = Math.round(Math.max(0, Math.min(1, r)) * 255);
+      data[k + 1] = Math.round(Math.max(0, Math.min(1, g)) * 255);
+      data[k + 2] = Math.round(Math.max(0, Math.min(1, b)) * 255);
+      data[k + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
+    }
+  }
+}
+
+const inBox = (u, v, u0, v0, u1, v1) => u >= u0 && u < u1 && v >= v0 && v < v1;
+const glass = (u, v, u0, v0, u1, v1) => {
+  // dark glass with a faint sky reflection towards the top
+  const t = (v - v0) / (v1 - v0);
+  const s = 0.2 + 0.14 * (1 - t) + 0.04 * Math.sin((u - u0) * 9);
+  return [s * 0.85, s * 0.95, s * 1.1, 0];
+};
+
+function makeTextureData() {
+  const data = new Uint8Array(S * S * 4 * N_LAYERS);
+  const r = rand(7);
+  const noise = new Float32Array(S * S);
+  for (let i = 0; i < noise.length; i++) noise[i] = r();
+
+  // brick: running bond, stone lintel and sill, tall window
+  paint(data, T.brick, (u, v, i, j) => {
+    const W = [0.3, 0.2, 0.7, 0.78];
+    if (inBox(u, v, W[0] - 0.04, W[1] - 0.07, W[2] + 0.04, W[1])) return [0.85, 0.82, 0.76, 0]; // lintel
+    if (inBox(u, v, W[0] - 0.03, W[3], W[2] + 0.03, W[3] + 0.04)) return [0.82, 0.79, 0.73, 0]; // sill
+    if (inBox(u, v, W[0], W[1], W[2], W[3])) {
+      if (Math.abs(u - 0.5) < 0.015 || Math.abs(v - 0.5) < 0.012) return [0.88, 0.86, 0.82, 0]; // sash bars
+      return glass(u, v, ...W);
+    }
+    const course = Math.floor(v * 16);
+    const off = course % 2 ? 0.125 : 0;
+    const mortar = (v * 16) % 1 < 0.14 || ((u + off) * 4) % 1 < 0.05;
+    const n = 0.9 + 0.16 * noise[j * S + i] - (course % 3 === 0 ? 0.04 : 0);
+    return mortar ? [1.18, 1.15, 1.08, 1] : [n, n, n, 1];
+  });
+
+  // clapboard rowhouse: narrow boards, tall two-over-two window with white trim
+  paint(data, T.wood, (u, v, i, j) => {
+    const W = [0.32, 0.18, 0.68, 0.78];
+    if (inBox(u, v, W[0] - 0.06, W[1] - 0.08, W[2] + 0.06, W[3] + 0.05)) {
+      if (!inBox(u, v, W[0], W[1], W[2], W[3])) return [0.94, 0.93, 0.9, 0]; // trim and hood
+      if (Math.abs(u - 0.5) < 0.018 || Math.abs(v - 0.48) < 0.015) return [0.94, 0.93, 0.9, 0];
+      return glass(u, v, ...W);
+    }
+    const b = (v * 20) % 1;
+    const s = b < 0.12 ? 0.74 : 0.97 + 0.06 * b + 0.03 * noise[j * S + i];
+    const corner = u < 0.03 || u > 0.97 ? 1.12 : 1;
+    return [s * corner, s * corner, s * corner, 1];
+  });
+
+  // house siding: wider boards, smaller window with shutters' shade
+  paint(data, T.siding, (u, v, i, j) => {
+    const W = [0.3, 0.3, 0.7, 0.72];
+    if (inBox(u, v, W[0] - 0.035, W[1] - 0.035, W[2] + 0.035, W[3] + 0.035)) {
+      if (!inBox(u, v, W[0], W[1], W[2], W[3])) return [0.95, 0.95, 0.93, 0];
+      if (Math.abs(u - 0.5) < 0.015) return [0.95, 0.95, 0.93, 0];
+      return glass(u, v, ...W);
+    }
+    if (inBox(u, v, W[0] - 0.13, W[1], W[0] - 0.035, W[3]) || inBox(u, v, W[2] + 0.035, W[1], W[2] + 0.13, W[3])) {
+      return [0.55, 0.55, 0.57, 1]; // shutters (painted darker)
+    }
+    const b = (v * 12) % 1;
+    const s = b < 0.1 ? 0.8 : 0.98 + 0.04 * b + 0.02 * noise[j * S + i];
+    return [s, s, s, 1];
+  });
+
+  // corrugated metal wall: vertical ribs, a darker base band
+  paint(data, T.metal, (u, v, i) => {
+    const rib = 0.86 + 0.16 * Math.sin(u * Math.PI * 2 * 14);
+    const s = rib * (0.97 + 0.03 * noise[i]);
+    return [s, s, s, 1];
+  });
+
+  // office / apartment: window band between spandrels, mullions
+  paint(data, T.office, (u, v) => {
+    if (v > 0.22 && v < 0.84) {
+      if ((u * 2) % 1 < 0.05) return [0.55, 0.57, 0.6, 0]; // mullion
+      return glass(u, v, 0, 0.22, 1, 0.84);
+    }
+    const s = 0.98 + (v < 0.22 ? 0.03 : -0.03);
+    return [s, s, s, 1];
+  });
+
+  // flat roof: tar and gravel, a few patched squares
+  paint(data, T.flat, (u, v, i, j) => {
+    const n = noise[j * S + i];
+    const patch = ((Math.floor(u * 3) + Math.floor(v * 3)) % 2) * 0.04;
+    const s = 0.9 + 0.18 * n * n + patch;
+    return [s, s, s, 1];
+  });
+
+  // shingles: rows down the slope, staggered tabs
+  paint(data, T.shingle, (u, v, i, j) => {
+    const row = Math.floor(v * 10);
+    const gap = (v * 10) % 1 < 0.12;
+    const tab = ((u * 6 + (row % 2) * 0.5) % 1) < 0.05;
+    const s = gap ? 0.62 : tab ? 0.8 : 0.92 + 0.16 * noise[j * S + i] + ((row * 7) % 3) * 0.03;
+    return [s, s, s, 1];
+  });
+
+  // ribbed metal roof
+  paint(data, T.ribs, (u, v, i) => {
+    const rib = (u * 10) % 1;
+    const s = rib < 0.12 ? 1.15 : rib < 0.2 ? 0.82 : 0.97 + 0.03 * noise[i];
+    return [s, s, s, 1];
+  });
+
+  // plain paint (cornices)
+  paint(data, T.plain, (u, v, i, j) => {
+    const s = 0.97 + 0.03 * noise[j * S + i];
+    return [s, s, s, 1];
+  });
+  return data;
+}
+
+let shared = null;
+
+/** The one material all buildings share (made once). */
+export function kitMaterial(renderer) {
+  if (shared) return shared;
+  const tex = new THREE.DataArrayTexture(makeTextureData(), S, S, N_LAYERS);
+  tex.format = THREE.RGBAFormat;
+  tex.type = THREE.UnsignedByteType;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  if (renderer) tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  tex.needsUpdate = true;
+
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.kitTex = { value: tex };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 kitUv;\nattribute float kitTile;\nvarying vec2 vKitUv;\nflat varying float vKitTile;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKitUv = kitUv;\nvKitTile = kitTile;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray kitTex;\nvarying vec2 vKitUv;\nflat varying float vKitTile;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\nvec4 kit = texture(kitTex, vec3(vKitUv, vKitTile));\ndiffuseColor.rgb = mix(kit.rgb, diffuseColor.rgb * kit.rgb, kit.a);');
+  };
+  mat.customProgramCacheKey = () => 'building-kit-1';
+  shared = mat;
+  return mat;
+}
+
+// ---------- geometry ----------
+
+const pick = (list, h) => list[h % list.length];
+const toRGB = (hex, k = 1) => {
+  const c = new THREE.Color(hex); // linear
+  return [Math.round(Math.min(1, c.r * k) * 255), Math.round(Math.min(1, c.g * k) * 255), Math.round(Math.min(1, c.b * k) * 255)];
+};
+
+function signedArea(ring) {
+  let a = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i]; const q = ring[(i + 1) % ring.length];
+    a += p[0] * q[1] - q[0] * p[1];
+  }
+  return a / 2;
+}
+
+/** Smallest rectangle around the outline, aligned to one of its edges: { ax, az (long axis), cx, cz (across), mid, half, area }. */
+export function orientedBox(ring) {
+  let best = null;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i]; const q = ring[(i + 1) % ring.length];
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (len < 0.5) continue;
+    const ux = (q[0] - p[0]) / len; const uz = (q[1] - p[1]) / len;
+    let a0 = Infinity; let a1 = -Infinity; let c0 = Infinity; let c1 = -Infinity;
+    for (const [x, z] of ring) {
+      const a = x * ux + z * uz; const c = -x * uz + z * ux;
+      if (a < a0) a0 = a; if (a > a1) a1 = a;
+      if (c < c0) c0 = c; if (c > c1) c1 = c;
+    }
+    const area = (a1 - a0) * (c1 - c0);
+    if (!best || area < best.area - 1e-6) best = { ux, uz, a0, a1, c0, c1, area };
+  }
+  if (!best) return null;
+  const { ux, uz, a0, a1, c0, c1, area } = best;
+  // long axis along the ridge
+  if (a1 - a0 >= c1 - c0) return { ax: ux, az: uz, cx: -uz, cz: ux, mid: (c0 + c1) / 2, half: (c1 - c0) / 2, length: a1 - a0, area };
+  return { ax: -uz, az: ux, cx: -ux, cz: -uz, mid: -(a0 + a1) / 2, half: (a1 - a0) / 2, length: c1 - c0, area };
+}
+
+/** Clip a ring to the side of a line where side(p) >= 0 (side is linear). */
+function clipHalf(ring, side) {
+  const out = [];
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i]; const q = ring[(i + 1) % ring.length];
+    const sp = side(p); const sq = side(q);
+    if (sp >= 0) out.push(p);
+    if ((sp >= 0) !== (sq >= 0)) {
+      const t = sp / (sp - sq);
+      out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+    }
+  }
+  return out;
+}
+
+function triangulate(outer, holes = []) {
+  const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
+  const holeV = holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
+  try {
+    return { all: contour.concat(...holeV), tris: THREE.ShapeUtils.triangulateShape(contour, holeV) };
+  } catch {
+    return { all: [], tris: [] };
+  }
+}
+
+/**
+ * Add one building to a kit builder b (b.vert(x, y, z, rgb, u, v, tile), b.tri(a, b, c)).
+ * outer: [[x, z], …] with walls facing out (as World.addBuilding orders it); holes likewise.
+ * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
+ * Returns the height of the eaves (the top of the walls).
+ */
+export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash }) {
+  const st = STYLES[style] || STYLES.c;
+  const wallHex = pick(st.walls, hash);
+  const wall = toRGB(wallHex);
+  const wallDark = toRGB(wallHex, 0.72);
+  const roof = toRGB(pick(st.roofs, hash >>> 8));
+
+  // gable roof for houses whose outline is roughly a rectangle
+  let ridge = null;
+  if (st.pitched && !holes.length) {
+    const box = orientedBox(outer);
+    const fill = box ? Math.abs(signedArea(outer)) / box.area : 0;
+    const rise = box ? Math.min(box.half * 0.75, top - bottom - 2.6, 5.5) : 0;
+    if (box && fill > 0.6 && rise >= 1 && box.half < 9) ridge = { ...box, rise, eave: top - rise };
+  }
+  const eave = ridge ? ridge.eave : top;
+  // across-ridge distance (signed) and the roof height there
+  const across = ridge ? (p) => p[0] * ridge.cx + p[1] * ridge.cz - ridge.mid : null;
+  const roofY = ridge ? (p) => eave + ridge.rise * Math.max(0, 1 - Math.abs(across(p)) / ridge.half) : () => top;
+
+  // whole storeys between the lowest ground and the eaves
+  const storeys = Math.max(1, Math.round((eave - base) / st.floor));
+  const floorH = Math.max(2.4, (eave - base) / storeys);
+
+  // walls (gable ends: put a corner where the ridge line crosses the wall)
+  for (const ring0 of [outer, ...holes]) {
+    let ring = ring0;
+    if (ridge && ring0 === outer) {
+      ring = [];
+      for (let i = 0; i < ring0.length; i++) {
+        const p = ring0[i]; const q = ring0[(i + 1) % ring0.length];
+        ring.push(p);
+        const sp = across(p); const sq = across(q);
+        if ((sp > 0 && sq < 0) || (sp < 0 && sq > 0)) {
+          const t = sp / (sp - sq);
+          ring.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+        }
+      }
+    }
+    const n = ring.length;
+    for (let i = 0; i < n; i++) {
+      const p = ring[i]; const q = ring[(i + 1) % n];
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      if (len < 0.05) continue;
+      // whole windows across a wall; a short wall shows the plain part beside the window
+      const bays = len / st.bay;
+      const u1 = bays >= 0.7 ? Math.max(1, Math.round(bays)) : bays;
+      const yp = roofY(p); const yq = roofY(q);
+      const v = (y) => (eave - y) / floorH;
+      const s = b.nv;
+      b.vert(p[0], bottom, p[1], wallDark, 0, v(bottom), st.wall);
+      b.vert(q[0], bottom, q[1], wallDark, u1, v(bottom), st.wall);
+      b.vert(q[0], yq, q[1], wall, u1, v(yq), st.wall);
+      b.vert(p[0], yp, p[1], wall, 0, v(yp), st.wall);
+      b.tri(s, s + 1, s + 2);
+      b.tri(s, s + 2, s + 3);
+    }
+  }
+
+  // roof
+  if (ridge) {
+    for (const sign of [1, -1]) {
+      const half = clipHalf(outer, (p) => sign * across(p));
+      if (half.length < 3) continue;
+      const { all, tris } = triangulate(half);
+      const s = b.nv;
+      for (const pt of all) {
+        const p = [pt.x, pt.y];
+        // shingle rows run along the ridge: u along it, v down the slope
+        b.vert(pt.x, roofY(p), pt.y, roof, (pt.x * ridge.ax + pt.y * ridge.az) / 3, Math.abs(across(p)) / 2.2, T.shingle);
+      }
+      addRoofTris(b, s, all, tris);
+    }
+  } else {
+    const box = style === 'i' ? orientedBox(outer) : null;
+    const { all, tris } = triangulate(outer, holes);
+    const s = b.nv;
+    for (const pt of all) {
+      // metal roof ribs run down the short way; tar roofs just tile
+      const u = box ? (pt.x * box.ax + pt.y * box.az) / 4 : pt.x / 9;
+      const v = box ? (pt.x * box.cx + pt.y * box.cz) / 4 : pt.y / 9;
+      b.vert(pt.x, top, pt.y, roof, u, v, st.roof);
+    }
+    addRoofTris(b, s, all, tris);
+  }
+
+  // cornice: a band standing out from the top of the wall, with an underside and a top
+  if (st.cornice && top - bottom > 4) {
+    const [out, h] = st.cornice;
+    const trim = toRGB(pick(st.trim, hash >>> 4));
+    const trimDark = toRGB(pick(st.trim, hash >>> 4), 0.55);
+    const sgn = signedArea(outer) > 0 ? 1 : -1;
+    const n = outer.length;
+    const off = [];
+    for (let i = 0; i < n; i++) {
+      const a = outer[(i + n - 1) % n]; const p = outer[i]; const c = outer[(i + 1) % n];
+      const n1 = normal(a, p, sgn); const n2 = normal(p, c, sgn);
+      let mx = n1[0] + n2[0]; let mz = n1[1] + n2[1];
+      const d = 1 + n1[0] * n2[0] + n1[1] * n2[1];
+      if (d < 0.2) { mx = n1[0]; mz = n1[1]; } else { mx /= d; mz /= d; }
+      const m = Math.hypot(mx, mz);
+      if (m > 2.5) { mx *= 2.5 / m; mz *= 2.5 / m; }
+      off.push([p[0] + mx * out, p[1] + mz * out]);
+    }
+    const y0 = top - h; const y1 = top + 0.06;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const p = outer[i]; const q = outer[j]; const P = off[i]; const Q = off[j];
+      if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05) continue;
+      const len = Math.hypot(Q[0] - P[0], Q[1] - P[1]);
+      const u = len / 0.6;
+      let s = b.nv; // front
+      b.vert(P[0], y0, P[1], trim, 0, 0, T.plain); b.vert(Q[0], y0, Q[1], trim, u, 0, T.plain);
+      b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
+      b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
+      s = b.nv; // underside (in shadow)
+      b.vert(p[0], y0, p[1], trimDark, 0, 0, T.plain); b.vert(q[0], y0, q[1], trimDark, u, 0, T.plain);
+      b.vert(Q[0], y0, Q[1], trimDark, u, 1, T.plain); b.vert(P[0], y0, P[1], trimDark, 0, 1, T.plain);
+      b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2);
+      s = b.nv; // top
+      b.vert(p[0], y1, p[1], trim, 0, 0, T.plain); b.vert(q[0], y1, q[1], trim, u, 0, T.plain);
+      b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
+      b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
+    }
+  }
+  return eave;
+}
+
+function normal(p, q, sgn) {
+  const dx = q[0] - p[0]; const dz = q[1] - p[1];
+  const l = Math.hypot(dx, dz) || 1;
+  return sgn > 0 ? [dz / l, -dx / l] : [-dz / l, dx / l];
+}
+
+/** Roof triangles, wound to face up. */
+function addRoofTris(b, s, all, tris) {
+  for (const [i, j, k] of tris) {
+    const A = all[i]; const B = all[j]; const C = all[k];
+    // y of the normal of (B-A) x (C-A) (x-z plane; the slope never tips a roof past upright)
+    const ny = (B.y - A.y) * (C.x - A.x) - (B.x - A.x) * (C.y - A.y);
+    if (ny > 0) b.tri(s + i, s + j, s + k);
+    else b.tri(s + i, s + k, s + j);
+  }
+}
