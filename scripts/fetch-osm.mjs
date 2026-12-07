@@ -6,10 +6,10 @@
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { processOverpass } from './osm-process.mjs';
+import { processOverpass, makeProjection } from './osm-process.mjs';
 import { downloadParcels, parcelsToMap } from './parcels.mjs';
 import { processTraffic } from './traffic-process.mjs';
-import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
+import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const config = JSON.parse(await readFile(join(root, 'map.config.json'), 'utf8'));
@@ -97,6 +97,12 @@ try {
 } catch (err) {
   console.warn(`GeoNB buildings unavailable, using OpenStreetMap buildings: ${err.message}`);
   map.sources = ['osm'];
+}
+// Out-of-date outlines in places that are open ground today (e.g. the container yard)
+if (config.clearAreas?.length) {
+  const { buildings, cleared } = clearAreas(map.buildings, config.clearAreas, makeProjection(config.bbox));
+  map.buildings = buildings;
+  console.log(`Cleared ${cleared} out-of-date buildings from ${config.clearAreas.map((a) => a.name).join(', ')}`);
 }
 await mkdir(dirname(outFile), { recursive: true });
 const text = JSON.stringify(map);

@@ -108,47 +108,53 @@ export class Terminal {
     this.group = group;
 
     // ---- stacks ----
-    const ang = (t.headingDeg * Math.PI) / 180; // along the bays, from east, anticlockwise
-    const cx = t.x / 10;
-    const cz = -t.y / 10;
-    this.centre = { x: cx, z: cz };
-    const blocks = t.blocks || 5;
-    const rows = t.rows || 6;
-    const bays = t.bays || 17;
-    const tiers = t.tiers || 4;
-    const blockW = rows * 2.9 + 13;
-    const W = blocks * blockW - 13;
-    const L = bays * 13;
+    // the main stacking area, plus any more around the yard (t.more), each with its own heading
+    const areas = [t, ...(t.more || [])];
     const slots = [];
-    for (let b = 0; b < blocks; b++) {
-      for (let r = 0; r < rows; r++) {
-        for (let y = 0; y < bays; y++) {
-          const g = b * 100 + Math.floor(y / 4);
-          const pri = rand(g, 41) * 2.2 + rand(slots.length, 43) * 0.5;
-          const u = -L / 2 + 6.5 + y * 13;
-          const v = -W / 2 + b * blockW + r * 2.9 + 1.45;
-          for (let k = 0; k < tiers; k++) slots.push({ key: pri + k * 0.9, u, v, k });
+    let main = null;
+    areas.forEach((A, ai) => {
+      const ang = (A.headingDeg * Math.PI) / 180; // along the bays, from east, anticlockwise
+      const cx = A.x / 10;
+      const cz = -A.y / 10;
+      const blocks = A.blocks || 5;
+      const rows = A.rows || 6;
+      const bays = A.bays || 17;
+      const tiers = A.tiers || 4;
+      const blockW = rows * 2.9 + 13;
+      const W = blocks * blockW - 13;
+      const L = bays * 13;
+      if (!main) main = { ang, cx, cz, W, L };
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      for (let b = 0; b < blocks; b++) {
+        for (let r = 0; r < rows; r++) {
+          for (let y = 0; y < bays; y++) {
+            const g = ai * 10000 + b * 100 + Math.floor(y / 4);
+            const pri = rand(g, 41) * 2.2 + rand(slots.length, 43) * 0.5;
+            const u = -L / 2 + 6.5 + y * 13;
+            const v = -W / 2 + b * blockW + r * 2.9 + 1.45;
+            // local (u along, v across) -> world (x east, z south)
+            const x = cx + u * ca - v * sa;
+            const z = cz - (u * sa + v * ca);
+            for (let k = 0; k < tiers; k++) slots.push({ key: pri + k * 0.9, x, z, k, ang });
+          }
         }
       }
-    }
+    });
+    this.centre = { x: main.cx, z: main.cz };
     slots.sort((p, q) => p.key - q.key);
     this.capacity = slots.length;
-    const ca = Math.cos(ang);
-    const sa = Math.sin(ang);
     this.stacks = new THREE.InstancedMesh(unitBox(), new THREE.MeshLambertMaterial({ color: 0xffffff }), slots.length);
     const col = new THREE.Color();
     slots.forEach((s, i) => {
-      // local (u along, v across) -> world (x east, z south)
-      const x = cx + s.u * ca - s.v * sa;
-      const z = cz - (s.u * sa + s.v * ca);
-      M.makeRotationY(ang).multiply(S.makeScale(12.2, 2.55, 2.44)).setPosition(x, s.k * 2.6, z);
+      M.makeRotationY(s.ang).multiply(S.makeScale(12.2, 2.55, 2.44)).setPosition(s.x, s.k * 2.6, s.z);
       this.stacks.setMatrixAt(i, M);
       this.stacks.setColorAt(i, col.setHex(COLOURS[Math.floor(rand(i, 47) * COLOURS.length)]));
     });
     this.stacks.count = 0;
     group.add(this.stacks);
-    this.glowScale = new THREE.Matrix4().makeScale(L + 60, 1, W + 60);
-    this.glowAng = ang;
+    this.glowScale = new THREE.Matrix4().makeScale(main.L + 60, 1, main.W + 60);
+    this.glowAng = main.ang;
 
     // ---- cranes ----
     const lane = new Path(berth.lane);
