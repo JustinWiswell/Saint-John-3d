@@ -208,6 +208,7 @@ class Ship {
       const e = st.swing * st.swing * (3 - 2 * st.swing);
       ang = berth + diff * (1 - e);
     }
+    this.ang = ang;
     // live calls carry the real ship's size (see shipSize): stretch the model to it, and keep a
     // wider ship's near side on the quay by moving it out by the extra half-beam
     const z = st.c?.size;
@@ -225,6 +226,7 @@ class Ship {
       }
       this.mesh.matrix.makeRotationY(ang).multiply(SCALE.makeScale(sx, sy, sz)).setPosition(px, 0, pz);
     } else this.mesh.matrix.makeRotationY(ang).setPosition(px, 0, pz);
+    this.hull = { x: px, z: pz, ang, length: z?.length || this.length };
     this.mesh.matrixWorldNeedsUpdate = true;
     if (this.highlight) {
       const k = pulse();
@@ -236,7 +238,21 @@ class Ship {
   }
 
   get visible() { return this.mesh.visible; }
-  points() { return this.visible ? [this.pos] : []; }
+  points() {
+    if (!this.visible) return [];
+    const h = this.hull;
+    if (!h) return [this.pos];
+    // the whole hull is tappable, not just its middle: points every ~15 m from stern to bow
+    const n = Math.max(1, Math.round(h.length / 15));
+    const dx = Math.cos(h.ang);
+    const dz = -Math.sin(h.ang);
+    const out = [];
+    for (let i = 0; i <= n; i++) {
+      const u = (i / n - 0.5) * h.length * 0.9;
+      out.push({ x: h.x + dx * u, z: h.z + dz * u, y: 6 });
+    }
+    return out;
+  }
   position() { return { x: this.pos.x, z: this.pos.z, offMap: this.pos.offMap }; }
 
   setHighlight(on) {
@@ -594,15 +610,20 @@ export class TrafficLayer {
   }
 
   /** The vehicle drawn nearest to a screen point (within maxPx), for tapping. */
-  pick(camera, sx, sy, width, height, maxPx = 40) {
+  pick(camera, sx, sy, width, height, maxPx = 40, { shipsOnly = false } = {}) {
     const p = new THREE.Vector3();
     let best = null;
     let bd = maxPx;
     for (const v of this.vehicles) {
+      const ship = v instanceof Ship;
+      if (shipsOnly && !ship) continue;
+      // Ships win close calls: they sit under the cranes and over big harbour lots, and are
+      // what people usually mean to tap there. Cranes and the terminal give way a little.
+      const bias = ship ? -14 : v === this.terminal || v.isCrane ? 10 : 0;
       for (const q of v.points()) {
         p.set(q.x, q.y ?? 4, q.z).project(camera);
         if (p.z > 1) continue; // behind the camera
-        const d = Math.hypot(((p.x + 1) / 2) * width - sx, ((1 - p.y) / 2) * height - sy);
+        const d = Math.hypot(((p.x + 1) / 2) * width - sx, ((1 - p.y) / 2) * height - sy) + bias;
         if (d < bd) { bd = d; best = v; }
       }
     }

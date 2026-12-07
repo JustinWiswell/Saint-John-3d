@@ -429,6 +429,15 @@ function showProperty(x, z, building = null) {
   frameSelection(pts);
 }
 
+/** With the Traffic controls closed, a tap squarely on a ship (not near it) still picks the ship. */
+function tapShip(x, y, r) {
+  const v = traffic.pick(camera, x, y, r.width, r.height, 22, { shipsOnly: true });
+  if (!v) return false;
+  setTraffic(true);
+  closeCard();
+  follow(v, true);
+  return true;
+}
 function tapVehicle(x, y, r) {
   const v = traffic.pick(camera, x, y, r.width, r.height, 36);
   if (!v) return false;
@@ -580,6 +589,8 @@ canvas.addEventListener('pointerup', (e) => {
       if (p) tryPlace(p.x, p.z);
     } else if (trafficOn && tapVehicle(e.clientX - r.left, e.clientY - r.top, r)) {
       // tapped a train or ship: follow it
+    } else if (!trafficOn && traffic.loaded && tapShip(e.clientX - r.left, e.clientY - r.top, r)) {
+      // controls closed, but the tap landed right on a ship: open them and follow it
     } else if (propertyOn && parcels.loaded) {
       // a tap on a roof means the lot under that roof
       raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);

@@ -356,6 +356,7 @@ export class CraneUnit {
   constructor(terminal, c, spec, n, where) {
     this.terminal = terminal;
     this.c = c;
+    this.isCrane = true;
     this.spec = spec || {};
     this.where = where;
     this.name = `${this.spec.short ? this.spec.short.replace(/ pair$/, '') : 'Ship-to-shore'} crane ${n}`;
