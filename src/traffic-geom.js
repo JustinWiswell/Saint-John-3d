@@ -3,6 +3,7 @@
 // phone draws the whole harbour in a handful of draw calls.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { onGround } from './ground.js';
 
 export const GLOW = 0xff1fcf; // same magenta as a selected lot
 
@@ -134,20 +135,31 @@ export function glowTexture() {
   glowTex = new THREE.CanvasTexture(c);
   return glowTex;
 }
-export const glowMaterial = () => new THREE.MeshBasicMaterial({
+export const glowMaterial = () => onGround(new THREE.MeshBasicMaterial({
   color: GLOW, map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.9,
-});
+}));
 export const flatQuad = () => {
   const g = new THREE.PlaneGeometry(1, 1);
   g.rotateX(-Math.PI / 2);
   return g;
 };
 
-/** Flat ribbon along a polyline (mitred joins), for the track bed. */
-export function ribbon(pos, flatDm, hw) {
-  const n = flatDm.length / 2;
+/**
+ * Ribbon along a polyline, for the track bed. y(x, z) gives its height; long pieces are split
+ * every `step` metres so it follows the ground.
+ */
+export function ribbon(pos, flatDm, hw, y = () => 0, step = Infinity) {
   const P = [];
-  for (let i = 0; i < n; i++) P.push([flatDm[2 * i] / 10, -flatDm[2 * i + 1] / 10]);
+  for (let i = 0; i < flatDm.length / 2; i++) {
+    const q = [flatDm[2 * i] / 10, -flatDm[2 * i + 1] / 10];
+    const p = P[P.length - 1];
+    if (p) {
+      const k = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / step);
+      for (let j = 1; j < k; j++) P.push([p[0] + ((q[0] - p[0]) * j) / k, p[1] + ((q[1] - p[1]) * j) / k]);
+    }
+    P.push(q);
+  }
+  const n = P.length;
   const side = [];
   for (let i = 0; i < n; i++) {
     const a = P[Math.max(0, i - 1)];
@@ -163,8 +175,10 @@ export function ribbon(pos, flatDm, hw) {
     const [bx, bz] = P[i];
     const [sax, saz] = side[i - 1];
     const [sbx, sbz] = side[i];
-    pos.push(ax + sax, 0, az + saz, ax - sax, 0, az - saz, bx + sbx, 0, bz + sbz);
-    pos.push(ax - sax, 0, az - saz, bx - sbx, 0, bz - sbz, bx + sbx, 0, bz + sbz);
+    const ya = y(ax, az);
+    const yb = y(bx, bz);
+    pos.push(ax + sax, ya, az + saz, ax - sax, ya, az - saz, bx + sbx, yb, bz + sbz);
+    pos.push(ax - sax, ya, az - saz, bx - sbx, yb, bz - sbz, bx + sbx, yb, bz + sbz);
   }
 }
 

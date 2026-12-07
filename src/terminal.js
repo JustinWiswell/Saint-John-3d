@@ -4,6 +4,7 @@
 // The stacks are one InstancedMesh sorted in the order boxes fill in, so showing n boxes is
 // just mesh.count = n: no per-frame work at all.
 import * as THREE from 'three';
+import { ground } from './ground.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { terminalPlan, liftCycle, craneLayout, rand, Path, obstacleTest } from './traffic-sim.js';
 import { box, paint, glowMaterial, flatQuad, pulse } from './traffic-geom.js';
@@ -146,12 +147,13 @@ export class Terminal {
       }
     });
     this.centre = { x: main.cx, z: main.cz };
+    this.centre.y = ground.heightAt(main.cx, main.cz) + 4;
     slots.sort((p, q) => p.key - q.key);
     this.capacity = slots.length;
     this.stacks = new THREE.InstancedMesh(unitBox(), new THREE.MeshLambertMaterial({ color: 0xffffff }), slots.length);
     const col = new THREE.Color();
     slots.forEach((s, i) => {
-      M.makeRotationY(s.ang).multiply(S.makeScale(12.2, 2.55, 2.44)).setPosition(s.x, s.k * 2.6, s.z);
+      M.makeRotationY(s.ang).multiply(S.makeScale(12.2, 2.55, 2.44)).setPosition(s.x, ground.heightAt(s.x, s.z) + s.k * 2.6, s.z);
       this.stacks.setMatrixAt(i, M);
       this.stacks.setColorAt(i, col.setHex(COLOURS[Math.floor(rand(i, 47) * COLOURS.length)]));
     });
@@ -176,6 +178,14 @@ export class Terminal {
     this.quay = { x: ship.x + land[0] * off, z: ship.z + land[1] * off, along, land, B };
     // crane local +x = along, +z = out over the water (= -land): rotation about y
     this.craneAng = Math.atan2(-along[1], along[0]);
+    // the quay's height: the yard ground inland of the crane rails, the higher readings (the yard
+    // is flat). The lidar (2015-2018) predates the newer quay, so right at the edge it still shows water.
+    const hs = [];
+    for (let a = -200; a <= 200; a += 10) {
+      for (const w of [10, 30, 60, 90]) hs.push(ground.heightAt(this.quay.x + along[0] * a + land[0] * (this.gauge + w), this.quay.z + along[1] * a + land[1] * (this.gauge + w)));
+    }
+    hs.sort((p, r) => p - r);
+    this.base = Math.max(0, hs[Math.floor(hs.length * 0.85)]);
     // the second container berth, if it lies on the same quay face, shares the crane rail
     if (berth2 && schedule2) {
       const l2 = new Path(berth2.lane);
@@ -230,6 +240,16 @@ export class Terminal {
     rails.matrixAutoUpdate = false;
     rails.matrix.copy(this.local((r0 + r1) / 2, 0, 0, 1, 1, 1, new THREE.Matrix4()));
     group.add(rails);
+    // The quay apron, as a solid slab from the water's edge back into the yard. The lidar ground
+    // (2015-2018) still has water where the newer quay is, so without it the cranes would stand in the harbour.
+    if (this.base > 1) {
+      const deep = this.gauge + 45;
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0x9a9c9e }));
+      slab.matrixAutoUpdate = false;
+      const h = this.base + 3 - 0.15; // from below the water up to just under the yard's ground
+      slab.matrix.copy(this.local((r0 + r1) / 2, -this.base - 3 + h / 2, -deep / 2 + 1, r1 - r0, h, deep, new THREE.Matrix4()));
+      group.add(slab);
+    }
     // trolley + spreader + hoist ropes + the box being lifted, one instance each per crane
     this.parts = new THREE.InstancedMesh(unitBox(), new THREE.MeshLambertMaterial({ color: 0xffffff }), n * 4);
     this.parts.frustumCulled = false;
@@ -255,7 +275,7 @@ export class Terminal {
     const { land } = quay;
     const x = quay.x + quay.along[0] * a - land[0] * w;
     const z = quay.z + quay.along[1] * a - land[1] * w;
-    return out.makeRotationY(this.craneAng).multiply(S.makeScale(sx, sy, sz)).setPosition(x, y, z);
+    return out.makeRotationY(this.craneAng).multiply(S.makeScale(sx, sy, sz)).setPosition(x, y + this.base, z);
   }
 
   /** works: per berth plan, what its cranes are doing (or null), padded by the travel time. */
@@ -298,7 +318,7 @@ export class Terminal {
       const wShip = 3 + B / 2 + across;
       const wQuay = -2 - this.gauge / 2; // the truck lane between the legs
       const w = wShip + (wQuay - wShip) * lift.s;
-      const low = lift.s > 0.5 ? 3.2 : 15; // set down on a truck, or on the ship's deck stack
+      const low = lift.s > 0.5 ? 3.2 : 15 - this.base; // set down on a truck, or on the ship's deck stack (ships float at 0)
       const ty = c.top - 1.8; // trolley under the boom
       const high = Math.min(c.lift - 2, ty - 6);
       const ySpreader = low + (high - low) * lift.h;
@@ -323,7 +343,7 @@ export class Terminal {
     if (this.highlight) {
       const k = pulse();
       this.glow.material.opacity = 0.45 + 0.35 * k;
-      this.glow.matrix.makeRotationY(this.glowAng).multiply(this.glowScale).setPosition(this.centre.x, 0.3, this.centre.z);
+      this.glow.matrix.makeRotationY(this.glowAng).multiply(this.glowScale).setPosition(this.centre.x, this.centre.y - 3.7, this.centre.z);
       this.glow.matrixWorldNeedsUpdate = true;
     }
   }
@@ -393,7 +413,7 @@ export class CraneUnit {
     const back = -2 - T.gauge - 16;
     const out = (this.spec.outreach || 50) - 2;
     const m = this.at(0, (back + out) / 2);
-    this.glow.matrix.makeRotationY(T.craneAng).multiply(S.makeScale(30, 1, out - back + 6)).setPosition(m.x, 0.35, m.z);
+    this.glow.matrix.makeRotationY(T.craneAng).multiply(S.makeScale(30, 1, out - back + 6)).setPosition(m.x, T.base + 0.35, m.z);
     this.glow.matrixWorldNeedsUpdate = true;
   }
 
@@ -403,7 +423,8 @@ export class CraneUnit {
     const top = this.c.top;
     const legs = this.at(0, -2 - this.terminal.gauge / 2);
     const tip = this.at(0, (this.spec.outreach || 50) * 0.7);
-    return [{ ...legs, y: 4 }, { ...legs, y: top }, { ...tip, y: top }];
+    const b = this.terminal.base;
+    return [{ ...legs, y: b + 4 }, { ...legs, y: b + top }, { ...tip, y: b + top }];
   }
 
   position() { const p = this.at(0, -2 - this.terminal.gauge / 2); return { x: p.x, z: p.z, offMap: false }; }

@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { Path, yardPlan, shuntMotion, rand } from './traffic-sim.js';
 import { carGeometry, glowMaterial, flatQuad, pulse, ZERO } from './traffic-geom.js';
+import { ground } from './ground.js';
 
 const CONTAINER_COLOURS = [0xb3261e, 0x1f6feb, 0x2e8b57, 0xe0b43a, 0x7a4a32, 0x6b6f76, 0xd9822b, 0x14417a, 0xe8e8e8];
 
@@ -61,7 +62,9 @@ function carMatrix(path, s, len, h, out) {
   path.at(s + len / 2, tmpB);
   out.makeRotationY(Math.atan2(-(tmpB.z - tmpA.z), tmpB.x - tmpA.x));
   out.multiply(S.makeScale(len, h, 3));
-  out.setPosition((tmpA.x + tmpB.x) / 2, 0.9, (tmpA.z + tmpB.z) / 2);
+  const x = (tmpA.x + tmpB.x) / 2;
+  const z = (tmpA.z + tmpB.z) / 2;
+  out.setPosition(x, ground.railY(x, z) + 0.9, z);
   return out;
 }
 
@@ -75,6 +78,7 @@ class Yard {
     this.pitch = cfg.carPitch || 19;
     this.carLen = this.pitch - 1.6;
     this.centre = { x: data.x / 10, z: -data.y / 10 };
+    this.centre.y = ground.heightAt(this.centre.x, this.centre.z) + 4;
     this.tracks = data.tracks.map((t, i) => {
       const approach = new Path(t.a);
       const track = new Path(t.p);
@@ -187,14 +191,16 @@ class Yard {
     const ang = Math.atan2(-(tmpB.z - tmpA.z), tmpB.x - tmpA.x);
     this.pos.x = (tmpA.x + tmpB.x) / 2;
     this.pos.z = (tmpA.z + tmpB.z) / 2;
-    this.loco.matrix.makeRotationY(ang).setPosition(this.pos.x, 0, this.pos.z);
+    const y = ground.railY(this.pos.x, this.pos.z);
+    this.pos.y = y + 3;
+    this.loco.matrix.makeRotationY(ang).setPosition(this.pos.x, y, this.pos.z);
     this.loco.matrixWorldNeedsUpdate = true;
     this.loco.visible = true;
     if (this.highlight) {
       const k = pulse();
       this.glow.material.opacity = 0.55 + 0.4 * k;
       this.mat.emissive.setRGB(0.35 + 0.25 * k, 0.03, 0.28 + 0.2 * k);
-      this.glow.matrix.makeRotationY(ang).multiply(S.makeScale(40, 1, 24)).setPosition(this.pos.x, 0.3, this.pos.z);
+      this.glow.matrix.makeRotationY(ang).multiply(S.makeScale(40, 1, 24)).setPosition(this.pos.x, y + 0.3, this.pos.z);
       this.glow.matrixWorldNeedsUpdate = true;
     }
 

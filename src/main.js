@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
+import { ground } from './ground.js';
 import { Car } from './car.js';
 import { ParcelLayer, pointIn } from './parcels.js';
 import { VehicleSparkle } from './vehicle-sparkle.js';
@@ -140,6 +141,11 @@ async function load() {
   $('loading-label').textContent = 'Reading map…';
   await new Promise((r) => setTimeout(r, 0));
   const data = JSON.parse(text);
+  if (data.terrain) {
+    // real ground heights (a small binary file); without them the ground is simply flat
+    $('loading-label').textContent = 'Shaping the hills…';
+    try { await ground.load(`${import.meta.env.BASE_URL}data/${data.terrain.file}`, data.terrain); } catch (err) { console.warn('No terrain, flat ground', err); }
+  }
   await world.build(data, (f, label) => {
     $('loading-bar').style.width = `${30 + f * 70}%`;
     $('loading-label').textContent = label;
@@ -149,8 +155,9 @@ async function load() {
 
   const [sx, sy] = data.start || [0, 0];
   const start = new THREE.Vector3(sx / 10, 0, -sy / 10);
+  start.y = ground.heightAt(start.x, start.z);
   controls.target.copy(start);
-  camera.position.set(start.x + 350, 520, start.z + 650);
+  camera.position.set(start.x + 350, start.y + 520, start.z + 650);
   controls.update();
   show('loading', false);
   setMode('map');
@@ -488,12 +495,12 @@ function showProperty(x, z, building = null) {
   // outline the tapped building too, then bring the lot (and building) into the open part of the screen
   parcels.showBuilding(building?.ring, building?.top);
   let pts = [];
-  for (let k = 0; k < p.p.length; k += 2) pts.push(new THREE.Vector3(p.p[k] / 10, 0, -p.p[k + 1] / 10));
+  for (let k = 0; k < p.p.length; k += 2) { const lx = p.p[k] / 10; const lz = -p.p[k + 1] / 10; pts.push(new THREE.Vector3(lx, ground.heightAt(lx, lz), lz)); }
   // Very large lots (the harbour, Courtenay Bay: several km across) would zoom right out to fit.
   // For those, frame just the tapped spot (and building), keeping the zoom; the outline still
   // shows the whole lot.
   const lotBox = new THREE.Box3().setFromPoints(pts);
-  if (Math.max(lotBox.max.x - lotBox.min.x, lotBox.max.z - lotBox.min.z) > LARGE_LOT) pts = [new THREE.Vector3(x, 0, z)];
+  if (Math.max(lotBox.max.x - lotBox.min.x, lotBox.max.z - lotBox.min.z) > LARGE_LOT) pts = [new THREE.Vector3(x, ground.heightAt(x, z), z)];
   if (building) for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, building.top, bz));
   if (following) setFollowing(false);
   frameSelection(pts);
@@ -555,7 +562,7 @@ function frameSelection(pts) {
   const sx = ((area.left + area.right) / 2 / area.W) * 2 - 1;
   const sy = -((area.top + area.bottom) / 2 / area.H) * 2 + 1;
   const box = new THREE.Box3().setFromPoints(pts);
-  const centre = box.getCenter(new THREE.Vector3()).setY(0);
+  const centre = box.getCenter(new THREE.Vector3());
   const dir = camera.position.clone().sub(controls.target);
   let dist = dir.length();
   dir.normalize();
@@ -569,7 +576,7 @@ function frameSelection(pts) {
     flyCam.lookAt(target);
     flyCam.updateMatrixWorld();
     flyRay.setFromCamera(new THREE.Vector2(sx, sy), flyCam);
-    if (!flyRay.ray.intersectPlane(groundPlane, hit)) return;
+    if (!ground.intersectRay(flyRay.ray, hit)) return;
     target.x += centre.x - hit.x;
     target.z += centre.z - hit.z;
     flyCam.position.copy(target).addScaledVector(dir, dist);
@@ -607,11 +614,23 @@ function updateFly(dt) {
 canvas.addEventListener('wheel', () => { fly = null; }, { passive: true });
 
 const raycaster = new THREE.Raycaster();
-const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 function groundPoint(ndcX, ndcY) {
   raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
-  const p = new THREE.Vector3();
-  return raycaster.ray.intersectPlane(groundPlane, p) ? p : null;
+  return ground.intersectRay(raycaster.ray);
+}
+
+/**
+ * Keep the point the camera orbits on the ground as it pans over hills and valleys, moving the
+ * camera up and down with it, and never let the camera dip into a hill.
+ */
+function followGround(dt) {
+  const t = controls.target;
+  const want = ground.heightAt(t.x, t.z);
+  const dy = (want - t.y) * (1 - Math.exp(-dt * 6));
+  t.y += dy;
+  camera.position.y += dy;
+  const floor = ground.heightAt(camera.position.x, camera.position.z) + 8;
+  if (camera.position.y < floor) camera.position.y = floor;
 }
 
 function tryPlace(x, z) {
@@ -705,8 +724,8 @@ $('btn-camera').addEventListener('click', () => {
   camera.updateProjectionMatrix();
 });
 $('btn-exit').addEventListener('click', () => {
-  controls.target.set(car.x, 0, car.z);
-  camera.position.set(car.x - car.fx * 220, 260, car.z - car.fz * 220);
+  controls.target.set(car.x, car.y, car.z);
+  camera.position.set(car.x - car.fx * 220, car.y + 260, car.z - car.fz * 220);
   camera.up.set(0, 1, 0);
   controls.update();
   setMode('map');
@@ -733,19 +752,20 @@ function updateDriveCamera(dt) {
     const sin = Math.sin(car.heading);
     camera.position.set(
       car.x + seatX * cos + seatZ * sin,
-      1.3 + (Math.random() - 0.5) * shake,
+      car.y + 1.3 + (Math.random() - 0.5) * shake,
       car.z - seatX * sin + seatZ * cos,
     );
-    camera.rotation.set(-0.035, car.heading - car.steer * 0.04, 0, 'YXZ');
+    camera.rotation.set(-0.035 + car.pitch, car.heading - car.steer * 0.04, 0, 'YXZ');
     setCarParts(false);
   } else {
     setCarParts(true);
-    tmp.set(car.x - car.fx * 9, 3.8, car.z - car.fz * 9);
+    tmp.set(car.x - car.fx * 9, 0, car.z - car.fz * 9);
+    tmp.y = Math.max(car.y, ground.heightAt(tmp.x, tmp.z)) + 3.8;
     if (chasePos.lengthSq() === 0) chasePos.copy(tmp);
     chasePos.lerp(tmp, 1 - Math.exp(-dt * 5));
     // keep the camera out of buildings by pulling it in when blocked
     camera.position.copy(chasePos);
-    camera.lookAt(car.x + car.fx * 6, 1.2, car.z + car.fz * 6);
+    camera.lookAt(car.x + car.fx * 6, car.y + 1.2, car.z + car.fz * 6);
   }
   camera.updateProjectionMatrix();
 }
@@ -774,7 +794,11 @@ renderer.setAnimationLoop(() => {
   } else if (mode !== 'loading') {
     if (fly) updateFly(dt);
     controls.update();
+    if (!fly) followGround(dt);
     const dist = camera.position.distanceTo(controls.target);
+    // nearer clipping plane when zoomed out: sharper depth, so hills hide what is behind them cleanly
+    const near = Math.min(20, Math.max(0.5, dist * 0.005));
+    if (Math.abs(near - camera.near) > camera.near * 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
     scene.fog.near = dist * 2 + 1500;
     scene.fog.far = dist * 4 + 4000;
     chasePos.set(0, 0, 0);
@@ -794,4 +818,4 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { world, car, camera, controls, scene, renderer, parcels, traffic, THREE };
+window.__app = { world, ground, car, camera, controls, scene, renderer, parcels, traffic, THREE };
