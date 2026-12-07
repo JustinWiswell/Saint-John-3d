@@ -156,3 +156,25 @@ test('stack footprints are blocked by tracks and buildings, and free elsewhere',
   assert.equal(blocks(45, 0, 0), true); // end pokes into the shed
   assert.equal(blocks(30, 40, 0), false);
 });
+
+test('craneLayout: every crane at the main berth takes its turn', async () => {
+  const { craneLayout, terminalPlan } = await import('../src/traffic-sim.js');
+  // Saint John's rail order: 2017 pair (south berth), Charleston pair, Virginia pair (north end)
+  const homes = [-347.5, -302.5, -67.5, -22.5, 22.5, 67.5];
+  const reach = [44, 44, 57.9, 57.9, 65, 65];
+  const jobs = (o) => craneLayout(homes, [{ centre: 0, n: 3, f: 1, beam: 32, ...o }], { spacing: 45, reach }).map((c) => c.job);
+  assert.deepEqual(jobs({ flip: false }), [-1, -1, 0, 0, 0, -1]); // south three
+  assert.deepEqual(jobs({ flip: true }), [-1, -1, -1, 0, 0, 0]); // north three
+  assert.deepEqual(jobs({ n: 4 }), [-1, -1, 0, 0, 0, 0]); // a long ship gets all four
+  const both = craneLayout(homes, [{ centre: 0, n: 3, f: 1 }, { centre: -325, n: 3, f: 1 }], { spacing: 45, reach });
+  assert.deepEqual(both.map((c) => c.job), [1, 1, 1, 0, 0, 0]);
+  // a crane whose boom can't reach across the ship is left out when another can go
+  const wide = craneLayout([0, 45, 90, 135], [{ centre: 45, n: 3, f: 1, beam: 45 }], { spacing: 45, reach: [44, 65, 65, 65] });
+  assert.deepEqual(wide.map((c) => c.job), [-1, 0, 0, 0]);
+  // ships 250 m and longer are worked by four cranes, so they finish sooner
+  const plan = terminalPlan({ around: () => [] }, { cranes: 3 });
+  const call = (length) => ({ arrive: 0, depart: 3 * 86400, size: { length, beam: 40 } });
+  assert.equal(plan.work(call(200)).n, 3);
+  assert.equal(plan.work(call(272)).n, 4);
+  assert.ok(plan.work(call(272)).end < plan.work(call(200)).end);
+});

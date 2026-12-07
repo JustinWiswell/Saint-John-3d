@@ -509,7 +509,7 @@ export function shuntMotion(move, A, L, o = {}) {
  * container ship calls. Per call (estimates): export boxes arrive by truck and train over the
  * days before the ship, cranes lift the import boxes off and then load the exports, and the
  * imports leave over the days after.
- * cfg: { baseBoxes, movesPerCall, cranes, movesPerCranePerHour, gateDays }
+ * cfg: { baseBoxes, movesPerCall, cranes, movesPerCranePerHour, gateDays, bigShipLength, cranesBigShip }
  */
 export function terminalPlan(schedule, cfg = {}) {
   const base = cfg.baseBoxes ?? 700;
@@ -519,16 +519,20 @@ export function terminalPlan(schedule, cfg = {}) {
   const cranes = cfg.cranes ?? 3;
   const rate = cfg.movesPerCranePerHour ?? 25;
   const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
+  // longer ships (real length where we know it) have room for one more crane along their bays
+  const cranesFor = (c) => ((c.size?.length || 0) >= (cfg.bigShipLength ?? 250) ? (cfg.cranesBigShip ?? cranes + 1) : cranes);
   const work = (c) => {
     // cranes start half an hour after the ship is tied up and finish half an hour before it sails
     const a = c.arrive + 1800;
     const b = Math.max(a + 3600, c.depart - 1800);
-    const need = moves / (cranes * rate) * 3600; // hours of crane work for this call
+    const n = cranesFor(c);
+    const need = moves / (n * rate) * 3600; // hours of crane work for this call
     const end = Math.min(b, a + need);
-    return { a, mid: (a + end) / 2, end };
+    return { a, mid: (a + end) / 2, end, n };
   };
   return {
     work,
+    cranesFor,
     /** Boxes in the stacks at time t. */
     boxes(t) {
       let n = base;
@@ -566,10 +570,14 @@ export function terminalPlan(schedule, cfg = {}) {
  * (metres along the quay, in rail order); jobs: ships being worked, { centre, n cranes, f 0..1 =
  * how far the cranes have travelled from home to the ship }. Each job takes the n free cranes in
  * a row whose homes are closest to it; cranes can't pass each other, so idle ones are nudged
- * out of the way, keeping at least `gap` metres between neighbours.
+ * out of the way, keeping at least `gap` metres between neighbours. reach (optional): each
+ * crane's outreach in metres, same order as homes: a crane that can't reach across the ship
+ * (job.beam) is only used when nothing else can. When two rows of cranes are about as close,
+ * job.flip says which one works the ship (varied call by call, so every crane takes its turn).
+ * job.spacing (optional) overrides the spacing for that ship.
  * Returns [{ x, job }] per crane (job = index into jobs, or -1 when idle).
  */
-export function craneLayout(homes, jobs, { spacing = 45, gap = 30 } = {}) {
+export function craneLayout(homes, jobs, { spacing = 45, gap = 30, reach = null } = {}) {
   const N = homes.length;
   const out = homes.map((x) => ({ x, job: -1 }));
   const order = jobs.map((j, i) => i).sort((a, b) => jobs[a].centre - jobs[b].centre);
@@ -580,15 +588,20 @@ export function craneLayout(homes, jobs, { spacing = 45, gap = 30 } = {}) {
     const n = Math.max(0, Math.min(j.n, N - from - left));
     if (!n) return;
     // best window of n cranes starting at or after `from`, leaving room for the jobs further on
+    const sp = j.spacing || spacing;
     let best = from;
     let bestCost = Infinity;
     for (let s = from; s + n <= N - left; s++) {
       let cost = 0;
-      for (let i = 0; i < n; i++) cost += Math.abs(homes[s + i] - (j.centre + (i - (n - 1) / 2) * spacing));
-      if (cost < bestCost) { bestCost = cost; best = s; }
+      for (let i = 0; i < n; i++) {
+        cost += Math.abs(homes[s + i] - (j.centre + (i - (n - 1) / 2) * sp));
+        if (reach && j.beam && (reach[s + i] ?? 0) < j.beam + 4) cost += 1000; // boom too short for this ship
+      }
+      // the travel is what counts; on a tie (within a couple of metres) job.flip picks the row
+      if (cost < bestCost - 2 || (j.flip && cost <= bestCost + 2)) { bestCost = Math.min(cost, bestCost); best = s; }
     }
     for (let i = 0; i < n; i++) {
-      const target = j.centre + (i - (n - 1) / 2) * spacing;
+      const target = j.centre + (i - (n - 1) / 2) * sp;
       const o = out[best + i];
       o.x = o.x + (target - o.x) * j.f;
       o.job = ji;
