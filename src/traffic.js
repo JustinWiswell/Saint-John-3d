@@ -164,6 +164,7 @@ const SCALE = new THREE.Matrix4();
 class Ship {
   constructor(layer, { name, kind, length, beam, solve, describe, facts }) {
     Object.assign(this, { layer, name, kind, solve, describe, facts, length, beam });
+    this.isShip = true;
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.mesh = new THREE.Mesh(shipGeometry(kind, length, beam), this.mat);
     this.mesh.matrixAutoUpdate = false;

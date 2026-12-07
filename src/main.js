@@ -265,6 +265,10 @@ function setFollowing(on, vehicle = null) {
   if (on) showHint(false);
 }
 function follow(v, quiet = false) {
+  if (v.isShip && v.position().offMap) {
+    toast(`The ${v.name} isn't in Saint John right now.`, 3000);
+    return;
+  }
   fly = null; // following a vehicle takes over from any camera glide to a lot
   const p = v.position();
   const c = clampToMap(p);
@@ -318,8 +322,22 @@ function clampToMap(p) {
   return { x: Math.min(Math.max(p.x, r.minX), r.maxX), z: Math.min(Math.max(p.z, r.minZ), r.maxZ) };
 }
 const followDelta = new THREE.Vector3();
+// King's Square, uptown: where the view goes back to when a followed ship leaves Saint John
+const CITY_CENTRE = new THREE.Vector3(-30, 0, -345);
+function backToCity(msg) {
+  setFollowing(false);
+  const off = camera.position.clone().sub(controls.target);
+  if (off.length() > 900) off.setLength(900);
+  fly = { t: 0, fromTarget: controls.target.clone(), fromPos: camera.position.clone(), toTarget: CITY_CENTRE.clone(), toPos: CITY_CENTRE.clone().add(off) };
+  if (msg) toast(msg, 3500);
+}
 function followVehicle() {
   if (!followed) { setFollowing(false); return; }
+  // a ship that sails out of the map has left Saint John: nothing real to show about it at sea
+  if (followed.isShip && followed.position().offMap) {
+    backToCity(`The ${followed.name} has left Saint John. Back to the city centre.`);
+    return;
+  }
   const c = clampToMap(followed.position()); // off the map: wait at the edge where it left
   // Move the view by however far the vehicle moved since last frame. If the person dragged the
   // map to look around, that offset is kept: the view still paces it, and it stays selected.

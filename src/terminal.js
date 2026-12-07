@@ -430,9 +430,8 @@ export class CraneUnit {
     const rows = [];
     if (f.name) rows.push(['Pair', f.name]);
     if (f.outreach) rows.push(['Outreach', `${f.outreach} m (${Math.round(f.outreach * 3.281)} ft)${f.rowsWide ? `, ${f.rowsWide} boxes wide` : ''}`]);
-    if (f.lift) rows.push(['Lift height', `${f.lift} m${f.liftNote ? ` (${f.liftNote})` : ''}`]);
+    rows.push(['Lift height', f.lift && !f.liftNote ? `${f.lift} m` : 'Not available']);
     if (f.vessel) rows.push(['Built for', f.vessel]);
-    rows.push(['Rail gauge (model)', `${Math.round(this.terminal.gauge)} m`]);
     return rows;
   }
 }

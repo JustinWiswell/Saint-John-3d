@@ -97,7 +97,9 @@ export function shipFacts(call, kind, berthName, fmtWhen) {
   if (call?.live && !call.mmsi) {
     // from the port's report, DP World's schedule or the pilot board (no AIS)
     rows.push(['Type', kindLabel(call.kind || kind)]);
-    if (call.size) rows.push(['Size', sizeText(call.size, call.grt)]);
+    rows.push(['Size', call.size ? sizeText(call.size, call.grt) : NA]);
+    rows.push(['From', NA]);
+    rows.push(['Next', NA]);
     rows.push(['Source', [call.report && 'Port Saint John daily report', call.dpworld && 'DP World schedule', call.pilot && 'pilot board'].filter(Boolean).join(' + ') || 'live data']);
     if (berthName) rows.push(['Berth', berthName]);
     return rows;
@@ -109,26 +111,20 @@ export function shipFacts(call, kind, berthName, fmtWhen) {
     rows.push(['From', `Open sea: ${heard}${call.heard && fmtWhen ? ` at ${fmtWhen(Date.parse(call.heard))}` : ''} (AIS doesn't say its last port)`]);
     const to = portName(call.dest);
     rows.push(['To', `${to || 'Saint John, NB'}${call.dest ? ` (its AIS says "${call.dest}")` : ''} · ${berthName} (berth is a guess)`]);
-    rows.push(['Next', 'Not broadcast until it sails']);
-    if (call.size) rows.push(['Size', sizeText(call.size, call.grt)]);
+    rows.push(['Next', NA]);
+    rows.push(['Size', call.size ? sizeText(call.size, call.grt) : NA]);
     return rows;
   }
   if (call?.real) {
     rows.push(['Type', `${kindLabel(kind)}${call.line ? ` · ${call.line}` : ''}`]);
-    const r = exampleRoute(kind, call.k || 0);
-    if (r) {
-      rows.push(['From', `${r[0]} (typical; the port's schedule doesn't list it)`]);
-      rows.push(['Next', `${r[1]} (typical)`]);
-    }
+    rows.push(['From', NA]);
+    rows.push(['Next', NA]);
     rows.push(['Berth', berthName]);
     return rows;
   }
   rows.push(['Type', `${kindLabel(kind)} (simulated)`]);
-  const r = exampleRoute(kind, call?.k || 0);
-  if (r) {
-    rows.push(['From', `${r[0]} (example)`]);
-    rows.push(['Next', `${r[1]} (example)`]);
-  }
+  rows.push(['From', NA]);
+  rows.push(['Next', NA]);
   if (berthName) rows.push(['Berth', berthName]);
   return rows;
 }
@@ -176,7 +172,10 @@ export function shipSize(call, kind, known = {}, fallback = {}) {
   return { length: fallback.length || 200, beam: fallback.beam || 30, from: 'default' };
 }
 
+const NA = 'Not available'; // cards say so rather than make something up
+
 function sizeText(z, grt) {
+  if (z.from === 'default') return NA;
   const how = z.from === 'known' ? '' : z.from === 'tonnage' ? ` (estimated from ${Math.round(grt).toLocaleString('en-CA')} gross tons)` : ' (model default)';
   return `${z.length} m long, ${z.beam} m wide${how}`;
 }
