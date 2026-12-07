@@ -11,6 +11,7 @@
 import * as THREE from 'three';
 
 const DECK_CELL = 40;
+const RAMP = 0.07; // steepest climb onto a bridge (7 %)
 
 export const ground = {
   ready: false,
@@ -79,10 +80,18 @@ export const ground = {
    * the ground at one end to the ground at the other (lines already joined into whole bridges).
    */
   addDecks(lines) {
+    // ends shared by two pieces of the same bridge stay as measured; the others ramp to the ground
+    const endKey = (p, kind) => `${kind}:${Math.round(p[0])},${Math.round(p[1])}`;
+    const ends = new Map();
+    for (const { pts, kind } of lines) {
+      if (pts.length < 2) continue;
+      for (const p of [pts[0], pts[pts.length - 1]]) ends.set(endKey(p, kind), (ends.get(endKey(p, kind)) || 0) + 1);
+    }
     for (const line of lines) {
       const { pts, kind, hw } = line;
       if (pts.length < 2) continue;
       let ys = line.ys;
+      if (ys) ys = this.rampEnds(pts, ys, [0, pts.length - 1].map((k) => ends.get(endKey(pts[k], kind)) < 2));
       if (!ys) {
         const cum = [0];
         for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
@@ -105,6 +114,30 @@ export const ground = {
         }
       }
     }
+  },
+
+  /**
+   * Blend a measured deck into the ground at its free ends: from the road on the ground, the deck
+   * climbs at most RAMP (a steep highway grade) until it meets its measured height, so there is
+   * never a step where a bridge starts (the lidar often reads an abutment or an approach viaduct
+   * higher than the road beside it). free: [start is free, end is free].
+   */
+  rampEnds(pts, ys, free) {
+    const out = ys.slice();
+    const n = pts.length;
+    for (const [k, dir] of [[0, 1], [n - 1, -1]]) {
+      if (!free[k === 0 ? 0 : 1]) continue;
+      const g = this.heightAt(pts[k][0], pts[k][1]);
+      let d = 0;
+      for (let i = k; i >= 0 && i < n; i += dir) {
+        if (i !== k) d += Math.hypot(pts[i][0] - pts[i - dir][0], pts[i][1] - pts[i - dir][1]);
+        const cap = g + RAMP * d;
+        if (cap >= out[i] && d > 0) break;
+        out[i] = Math.min(out[i], cap);
+      }
+    }
+    // never under the ground
+    return out.map((y, i) => Math.max(y, this.heightAt(pts[i][0], pts[i][1])));
   },
 
   /**
