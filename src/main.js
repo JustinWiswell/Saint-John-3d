@@ -182,7 +182,7 @@ let trafficLoading = null;
 function startTraffic() {
   if (!trafficLoading) {
     trafficLoading = traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`)
-      .then(() => { traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', traffic.realCalls?.length > 0); return true; })
+      .then(() => { traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', (traffic.realCalls || []).some((c) => traffic.range && c.arrive >= localSeconds(traffic.range.min) && c.arrive <= localSeconds(traffic.range.max))); return true; })
       .catch((err) => { console.warn('No traffic data', err); trafficLoading = null; return false; });
   }
   return trafficLoading;
@@ -227,6 +227,9 @@ function buildShipEvents() {
     shipEvents.push({ t: c.arrive, verb: 'docks', c });
     if (!c.open) shipEvents.push({ t: c.depart, verb: 'sails', c });
   }
+  // only events the clock can reach: inside the span of the real ship data
+  const rg = traffic.range;
+  shipEvents = rg ? shipEvents.filter((e) => hopAt(e) >= localSeconds(rg.min) && e.t <= localSeconds(rg.max)) : [];
   shipEvents.sort((p, q) => hopAt(p) - hopAt(q));
   show('hop-row', shipEvents.length > 0);
 }
@@ -408,7 +411,10 @@ function updateTrafficClock() {
   let txt = d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
   if (offToday()) txt = `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${txt}`;
   const live = !scrub && Math.abs(traffic.now() - Date.now()) < 90000;
-  if (scrub) txt = `${scrubLabel(Math.abs(traffic.speed))} · ${offToday() ? `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ` : ''}${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
+  const edge = scrub ? traffic.atLimit() : 0;
+  if (scrub && !traffic.range) txt = 'No ship data to move through';
+  else if (edge) txt = `${edge > 0 ? 'End' : 'Start'} of ship data · ${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
+  else if (scrub) txt = `${scrubLabel(Math.abs(traffic.speed))} · ${offToday() ? `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ` : ''}${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
   else if (!live) txt = `${txt} ↺`; // not now: tap to come back
   $('traffic-time').classList.toggle('live', live);
   if (txt !== lastClock) { $('traffic-time').textContent = txt; lastClock = txt; }
@@ -779,7 +785,7 @@ renderer.setAnimationLoop(() => {
   }
   traffic.update(); // always running (does nothing until loaded)
   if (traffic.loaded) {
-    if (frame % 10 === 0) { updateTrafficClock(); updateHops(); }
+    if (frame % (scrub ? 3 : 10) === 0) { updateTrafficClock(); updateHops(); }
   }
   if (trafficOn) {
     if (following && mode === 'map') followVehicle();

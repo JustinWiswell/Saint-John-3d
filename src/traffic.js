@@ -418,6 +418,19 @@ export class TrafficLayer {
     this.liveCalls = [];
     const liveFresh = isLiveFresh(this.live, Date.now());
     this.liveFresh = liveFresh;
+    // How far the real ship data reaches: from the first arrival in it to the last known sailing.
+    // The clock can't be moved outside this (no simulating beyond the data).
+    this.range = null;
+    if (liveFresh) {
+      let lo = Infinity; let hi = -Infinity;
+      for (const c of this.live.calls) {
+        const a = Date.parse(c.arrive); const d = Date.parse(c.depart);
+        if (!(a > 0)) continue;
+        lo = Math.min(lo, a);
+        hi = Math.max(hi, a, c.open || !(d > a) ? a : d);
+      }
+      if (lo < hi) this.range = { min: lo, max: hi };
+    }
     h.berths.forEach((b, index) => {
       names.set(b.id, b.name);
       // the lane starts near the harbour mouth: carry it back out past the edge of the map
@@ -576,7 +589,21 @@ export class TrafficLayer {
   }
 
   /** Simulated time in ms. Anchored to the real clock, so it stays right even if frames are skipped. */
-  now() { return this.anchorSim + (Date.now() - this.anchorReal) * this.speed; }
+  now() {
+    const t = this.anchorSim + (Date.now() - this.anchorReal) * this.speed;
+    const r = this.range;
+    if (!r) return Date.now(); // no real data to move through: the clock stays at now
+    return Math.min(Math.max(t, Math.min(r.min, Date.now())), Math.max(r.max, Date.now()));
+  }
+  /** -1 or 1 when the clock is held at the start or end of the data, else 0. */
+  atLimit() {
+    const r = this.range;
+    if (!r) return 0;
+    const t = this.now();
+    if (t <= Math.min(r.min, Date.now()) + 1000) return -1;
+    if (t >= Math.max(r.max, Date.now()) - 1000) return 1;
+    return 0;
+  }
   setSpeed(x) {
     this.anchorSim = this.now();
     this.anchorReal = Date.now();
