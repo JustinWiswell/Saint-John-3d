@@ -7,8 +7,7 @@ button { font: inherit; border: 0; border-radius: 14px; padding: 12px 18px; back
 button.primary { background: #1f6feb; color: #fff; font-weight: 600; }
 button.round { width: 44px; height: 44px; padding: 0; border-radius: 50%; font-weight: 700; font-size: 18px; }
 
-#loading, #info { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(169,200,232,.85); z-index: 20; padding: 20px; }
-#info { background: rgba(20,30,40,.45); }
+#loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(169,200,232,.85); z-index: 20; padding: 20px; }
 .card { background: #fff; border-radius: 18px; padding: 20px 22px; max-width: 420px; width: 100%; box-shadow: 0 8px 30px rgba(0,0,0,.2); }
 .card h1, .card h2 { margin: 0 0 8px; font-size: 22px; }
 .card p { line-height: 1.4; }
@@ -98,3 +97,20 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 /* With the traffic bar showing, it takes the full width at the bottom and the buttons sit above it */
 #traffic-bar { bottom: calc(env(safe-area-inset-bottom) + 86px); } /* 🔍 🛳 sit above the clock, level with 🚆 Traffic */
 #time-bar button, #traffic-bar button { padding: 7px 9px; }
+
+/* About / how-to sheet: dark glass, scrolls on its own (body has touch-action: none) */
+#info { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: rgba(10,16,24,.35); padding: calc(env(safe-area-inset-top) + 12px) 12px calc(env(safe-area-inset-bottom) + 12px); }
+#info .sheet { display: flex; flex-direction: column; width: 100%; max-width: 440px; max-height: 100%; background: rgba(16,22,32,.82); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); color: #f2f5f8; border-radius: 20px; box-shadow: 0 10px 34px rgba(0,0,0,.35); overflow: hidden; }
+#info .sheet-head { display: flex; align-items: center; gap: 10px; padding: 14px 12px 10px 18px; border-bottom: 1px solid rgba(255,255,255,.1); flex: none; }
+#info .sheet-head h2 { flex: 1; margin: 0; font-size: 19px; }
+#info #btn-info-close { width: 36px; height: 36px; font-size: 15px; background: rgba(255,255,255,.14); color: #fff; box-shadow: none; flex: none; }
+#info .sheet-body { overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; padding: 4px 18px 18px; font-size: 14.5px; line-height: 1.4; user-select: text; -webkit-user-select: text; }
+#info .lead { margin: 10px 0 4px; color: #cfd8e3; }
+#info h3 { margin: 16px 0 6px; font-size: 15px; color: #ffd24d; }
+#info ul { margin: 0; padding-left: 18px; }
+#info li { margin: 0 0 6px; }
+#info li::marker { color: rgba(255,255,255,.4); }
+#info .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; background: rgba(255,255,255,.14); font-size: 13px; font-weight: 600; white-space: nowrap; }
+#info a { color: #8cc4ff; }
+#info .sources { font-size: 13px; color: #cfd8e3; }
+#info .credit { margin: 12px 0 0; font-size: 12px; color: #9aa7b6; }

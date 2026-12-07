@@ -420,7 +420,9 @@ function updateTrafficClock() {
   if (txt !== lastClock) { $('traffic-time').textContent = txt; lastClock = txt; }
 }
 
-$('btn-info').addEventListener('click', () => show('info', true));
+$('btn-info').addEventListener('click', () => { show('info', true); $('info').querySelector('.sheet-body').scrollTop = 0; });
+// tapping the dimmed map around the sheet closes it too
+$('info').addEventListener('click', (e) => { if (e.target === e.currentTarget) show('info', false); });
 $('btn-info-close').addEventListener('click', () => show('info', false));
 
 // ---------- property info ----------
