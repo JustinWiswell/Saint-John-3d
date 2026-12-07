@@ -7,8 +7,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Saint John Property Finder</title>
-    <script type="module" crossorigin src="./assets/index-CMgPjvzJ.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-CHAHk7Db.css">
+    <script type="module" crossorigin src="./assets/index-BG7TV-Ag.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Bl30i8lv.css">
   </head>
   <body>
     <canvas id="view"></canvas>
@@ -26,16 +26,19 @@
         <span class="title">Saint John Property Finder</span>
         <button id="btn-info" class="round" aria-label="About">i</button>
       </div>
-      <button id="btn-drive" class="secondary" aria-label="Drive a car">🚗 Drive</button>
-      <button id="btn-traffic" class="secondary toggle" aria-label="Follow trains and ships">🚆 Traffic</button>
+      <div class="toprow">
+        <button id="btn-traffic" class="secondary toggle" aria-label="Follow trains and ships">🚆 Traffic</button>
+        <div id="traffic-bar" class="hidden">
+          <button id="btn-find-train" aria-label="Follow a train or ship">🔍</button>
+          <button id="btn-cruise" class="hidden" aria-label="Jump to the next real cruise ship call">🛳</button>
+        </div>
+        <span class="spacer"></span>
+        <button id="btn-drive" class="secondary" aria-label="Drive a car">🚗 Drive</button>
+      </div>
       <div id="time-bar" class="hidden">
         <button id="btn-rew" class="scrub" aria-label="Hold to go back in time">⏪</button>
         <button id="traffic-time" aria-label="Back to now">--:--</button>
         <button id="btn-ffw" class="scrub" aria-label="Hold to go forward in time">⏩</button>
-      </div>
-      <div id="traffic-bar" class="hidden">
-        <button id="btn-find-train" aria-label="Follow a train or ship">🔍</button>
-        <button id="btn-cruise" class="hidden" aria-label="Jump to the next real cruise ship call">🛳</button>
       </div>
     </div>
 
@@ -86,7 +89,7 @@
         <h2>Saint John Property Finder</h2>
         <p>Tap any building or lot to see its assessed value, yearly property tax and last sale. Drag to move the map, pinch to zoom, two-finger twist or drag to rotate and tilt.</p>
         <p>Want to explore by car? Tap <b>🚗 Drive</b> in the corner, then tap a street.</p>
-        <p>Trains and ships move on the map all the time at real-time pace. They're simulated on real geometry: freight and container trains on the railway tracks from OpenStreetMap, ships sailing to the port's terminals along water-only lanes, harbour tugs, and the Digby ferry on its winter timetable (approximate). Railways and ships don't publish free live positions, so timing is simulated, at about the port's real level of traffic. The clock in the bottom corner is always there: hold ⏩ or ⏪ to speed time forward or back, and tap the clock to come back to now. Tap <b>🚆 Traffic</b>, then tap any train or ship to follow it (it glows); drag, pinch or twist to look around while it stays selected. 🔍 re-centres or jumps to the next one, ✕ stops, and 🛳 jumps to the next real cruise call. Tap 🚆 Traffic again to stop following; the vehicles keep moving.</p>
+        <p>Trains and ships move on the map all the time at real-time pace. They're simulated on real geometry: freight and container trains on the railway tracks from OpenStreetMap, ships sailing to the port's terminals along water-only lanes, harbour tugs, and the Digby ferry on its winter timetable (approximate). Railways and ships don't publish free live positions, so timing is simulated, at about the port's real level of traffic. The clock at the bottom is always there: hold ⏩ or ⏪ to speed time forward or back, and tap the clock to come back to now. Tap <b>🚆 Traffic</b>, then tap any train or ship to follow it (it glows); drag, pinch or twist to look around while it stays selected. 🔍 re-centres or jumps to the next one, ✕ stops, and 🛳 jumps to the next real cruise call. Tap 🚆 Traffic again to stop following; the vehicles keep moving.</p>
         <p>While driving: ◀ ▶ steer, GAS to go, hold BRAKE to stop and reverse. 👁 switches between driver view and chase view.</p>
         <p class="small">Ground is flat for now (no hills yet). Building shapes and heights come from GeoNB's lidar survey (2015–2018); newer buildings come from OpenStreetMap, with estimated heights.</p>
         <p class="small">Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>, ODbL. Buildings: GeoNB. Property assessment and tax data: Service New Brunswick. Contains information licensed under the <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">Open Government Licence – New Brunswick</a>. <span id="data-date"></span></p>
