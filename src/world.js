@@ -337,7 +337,9 @@ export class World {
 
     onProgress(0.15, 'Roads');
     await tick();
+    this.bridgeRoads = [];
     for (const road of data.roads || []) this.addRoad(road);
+    if (ground.ready) this.addBridgeBarriers();
 
     const blds = data.buildings || [];
     this.buildings = [];
@@ -428,31 +430,31 @@ export class World {
     const all = toXZ(road.p);
     if (all.length < 2) return;
     if (!(f & 8)) this.indexRoad(road, all);
-    // short pieces so the ribbon follows the hills
-    const dense = densify(all, ground.ready ? DRAPE : 100);
+    const bridge = ground.ready && f & 2;
+    // short pieces so the ribbon follows the hills; bridges (ramps) are also rounded through
+    // their bends so the deck and its barriers curve smoothly
+    const dense = bridge ? densify(smoothLine(all), 10) : densify(all, ground.ready ? DRAPE : 100);
+    const hw = road.w / 2;
+    const bw = bridge ? this.bridgeWidths(dense, hw) : null;
+    if (bridge) this.bridgeRoads.push({ pts: dense, hw, wide: bw.wide, median: bw.median, ys: deckYs(dense) });
     // split long roads so each piece lands in the chunk it is in
     let piece = [dense[0]];
+    let start = 0;
     let len = 0;
     for (let i = 1; i < dense.length; i++) {
       len += Math.hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]);
       piece.push(dense[i]);
       if (len > 150 && i < dense.length - 1) {
-        this.addRoadPiece(road, piece, piece[0] === dense[0], false);
+        this.addRoadPiece(road, piece, piece[0] === dense[0], false, bw && bw.wide.slice(start, start + piece.length));
         // the next piece overlaps this one by a step, so the join needs no cap
         piece = [dense[i - 1], dense[i]];
+        start = i - 1;
         len = 0;
       }
     }
-    this.addRoadPiece(road, piece, piece[0] === dense[0], true);
-    if (ground.ready && f & 2) this.addBridgeSides(dense, road.w / 2);
+    this.addRoadPiece(road, piece, piece[0] === dense[0], true, bw && bw.wide.slice(start, start + piece.length));
   }
 
-  /**
-   * The sides of a bridge deck: a concrete barrier along each outer edge with the deck's dark
-   * side face below it (down to the ground at most), and one barrier down the middle where two
-   * carriageways are joined into one deck. They go in their own layer, which is never lifted off
-   * the ground (see raiseAbove), so nothing pokes up through the deck where a ramp meets the road.
-   */
   /**
    * A bridge carrying two one-way carriageways is drawn in OSM as two lines a few metres apart:
    * widen each deck on the inside to meet the other, so it is one deck with no gap down the
@@ -492,82 +494,169 @@ export class World {
     return { wide, median, twinId };
   }
 
-  /** Barriers and side faces along a whole bridge road (one piece, so they run unbroken). */
-  addBridgeSides(line, hw) {
-    const pts = densify(line, 5);
-    const ys = deckYs(pts);
-    const { median, twinId } = this.bridgeWidths(pts, hw);
-    const n = pts.length;
-    const mid = pts[Math.floor(n / 2)];
-    const b = this.builder(mid[0], mid[1], 'barrier');
-    // the deck each point is on (OSM's line and the measured deck can be a few metres apart)
-    const owns = pts.map((p) => ground.deckIdAt(p[0], p[1], 'road', hw + 1));
-    const N = miters(pts);
-    // offset of a barrier's centre from the centre line at point i on side k (0 = left), or null
-    const outer = (i, k) => (median[i][k] ? null : hw - BARRIER_HW - 0.05);
-    const inner = (i, k) => (median[i][k] ? median[i][k] - BARRIER_HW / 2 : null);
-    for (const [sign, k] of [[1, 0], [-1, 1]]) {
-      for (const [offAt, sideFace] of [[outer, true], [inner, false]]) {
-        // where a ramp joins or leaves another deck, its barrier would stand on that deck's road
-        const off = pts.map((p, i) => {
-          const o = offAt(i, k);
-          if (o == null) return null;
-          const [mx, mz, sc] = N[i];
-          const x = p[0] + mx * o * sc * sign; const z = p[1] + mz * o * sc * sign;
-          // (the median stands on the edge of its twin, which is fine)
-          return ground.onOtherDeck(x, z, 'road', owns[i], ys[i], sideFace ? null : twinId[i][k]) ? null : o;
-        });
-        // the deck tests flicker where ramps meet: close gaps under 10 m, then leave out
-        // runs under 30 m (bits left between other decks' roads)
-        for (let i = 1; i < n; i++) {
-          if (off[i] != null || off[i - 1] == null) continue;
-          let j = i;
-          while (j < n && off[j] == null) j++;
-          if (j < n && j - i <= 2) for (let m = i; m < j; m++) off[m] = offAt(m, k) ?? off[i - 1];
-          i = j;
+  /**
+   * Barriers along the edges of every road bridge, traced around the outline of the decks as
+   * drawn: each deck's two sides and its ends, minus the parts that lie on another deck at the
+   * same level (where a ramp joins, or the other carriageway of a twin) or on a road on the ground
+   * at the same height (where a deck meets the street). What is left is cut exactly where it
+   * meets the other deck's edge, so the barriers of a ramp and of the road it joins meet with no
+   * gap. Free ends (where a bridge comes down onto the road) stay open. Twin carriageways get one
+   * barrier down the middle.
+   */
+  addBridgeBarriers() {
+    const items = this.bridgeRoads;
+    if (!items.length) return;
+    this.barrierLog = import.meta.env?.DEV ? [] : null; // for checking barrier ends in development
+    const key = (p) => `${Math.round(p[0])},${Math.round(p[1])}`;
+    const ends = new Map();
+    for (const it of items) for (const p of [it.pts[0], it.pts[it.pts.length - 1]]) ends.set(key(p), (ends.get(key(p)) || 0) + 1);
+    // each deck's outline as drawn (see ribbon()), joined ends pushed 1 m on so neighbours overlap
+    for (const it of items) {
+      const { pts, hw, wide } = it;
+      const N = miters(pts);
+      it.L = pts.map((p, i) => [p[0] + N[i][0] * wide[i][0] * N[i][2], p[1] + N[i][1] * wide[i][0] * N[i][2]]);
+      it.R = pts.map((p, i) => [p[0] - N[i][0] * wide[i][1] * N[i][2], p[1] - N[i][1] * wide[i][1] * N[i][2]]);
+      it.free = [ends.get(key(pts[0])) < 2, ends.get(key(pts[pts.length - 1])) < 2];
+      const n = pts.length;
+      for (const [k, j] of [[0, 1], [n - 1, n - 2]]) {
+        if (it.free[k === 0 ? 0 : 1]) continue;
+        const dx = pts[k][0] - pts[j][0]; const dz = pts[k][1] - pts[j][1];
+        const l = Math.hypot(dx, dz) || 1;
+        for (const side of [it.L, it.R]) side[k] = [side[k][0] + dx / l, side[k][1] + dz / l];
+      }
+      it.poly = it.L.concat(it.R.slice().reverse());
+      let x0 = Infinity; let x1 = -Infinity; let z0 = Infinity; let z1 = -Infinity;
+      for (const [x, z] of it.poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+      it.box = [x0, x1, z0, z1];
+    }
+    // is (x, z) on the road surface of another deck at about height y, or of a street there?
+    const covered = (self, x, z, y) => {
+      for (const it of items) {
+        if (it === self) continue;
+        const [x0, x1, z0, z1] = it.box;
+        if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+        if (!inside(it.poly, x, z)) continue;
+        if (Math.abs(lineY(it, x, z) - y) < 2.5) return true;
+      }
+      const g = this.gridSize;
+      for (const sgm of this.roadGrid.get(`${Math.floor(x / g)},${Math.floor(z / g)}`) || []) {
+        const f = sgm.road.f || 0;
+        if (f & 2 || f & 8) continue;
+        const dx = sgm.bx - sgm.ax; const dz = sgm.bz - sgm.az;
+        const l2 = dx * dx + dz * dz || 1e-9;
+        const t = Math.max(0, Math.min(1, ((x - sgm.ax) * dx + (z - sgm.az) * dz) / l2));
+        if (Math.hypot(x - sgm.ax - dx * t, z - sgm.az - dz * t) < sgm.road.w / 2 && Math.abs(ground.heightAt(x, z) - y) < 1) return true;
+      }
+      return false;
+    };
+    for (const it of items) {
+      const n = it.pts.length;
+      const b = this.builder(it.pts[0][0], it.pts[0][1], 'barrier');
+      // the outline as edges, each with its own heights and inward direction
+      const edges = [];
+      const side = (P, sign) => {
+        for (let i = 0; i < n - 1; i++) edges.push({ a: P[i], b: P[i + 1], ya: it.ys[i], yb: it.ys[i + 1], sign, face: true });
+      };
+      side(it.L, -1);
+      side(it.R, 1);
+      if (!it.free[1]) edges.push({ a: it.L[n - 1], b: it.R[n - 1], ya: it.ys[n - 1], yb: it.ys[n - 1], sign: 1, face: true, cap: true });
+      if (!it.free[0]) edges.push({ a: it.R[0], b: it.L[0], ya: it.ys[0], yb: it.ys[0], sign: 1, face: true, cap: true });
+      // cut each edge into the parts that are not covered: test just outside the edge
+      const runs = [];
+      for (const e of edges) {
+        const ex = e.b[0] - e.a[0]; const ez = e.b[1] - e.a[1];
+        const L = Math.hypot(ex, ez);
+        if (L < 0.01) continue;
+        // inward = towards the deck: for the left side -normal, for the right +normal; caps point back
+        let ix = -ez / L; let iz = ex / L;
+        if (e.cap) { ix = -ix; iz = -iz; }
+        if (e.sign < 0) { ix = -ix; iz = -iz; }
+        e.in = [ix, iz];
+        const test = (t) => {
+          const x = e.a[0] + ex * t - ix * 0.3; const z = e.a[1] + ez * t - iz * 0.3;
+          return covered(it, x, z, e.ya + (e.yb - e.ya) * t);
+        };
+        const k = Math.max(1, Math.ceil(L / 1));
+        let prevT = 0; let prevC = test(0);
+        let runStart = prevC ? null : 0;
+        for (let j = 1; j <= k; j++) {
+          const t = j / k;
+          const c = test(t);
+          if (c !== prevC) {
+            // find where it changes, to a few centimetres
+            let lo = prevT; let hi = t;
+            for (let r = 0; r < 6; r++) { const m = (lo + hi) / 2; if (test(m) === prevC) lo = m; else hi = m; }
+            const cut = (lo + hi) / 2;
+            // run on 0.6 m past the cut, into the corner, so it meets the other deck's barrier
+            const over = 0.6 / L;
+            if (c) { runs.push([e, runStart, Math.min(1, cut + over)]); runStart = null; } else runStart = Math.max(0, cut - over);
+          }
+          prevT = t; prevC = c;
         }
+        if (runStart != null) runs.push([e, runStart, 1]);
+      }
+      for (const [e, t0, t1] of runs) this.barrierAlong(b, e, t0, t1, BARRIER_HW, 0.05 + BARRIER_HW);
+      // the barrier between twin carriageways: each draws its half, on the middle line
+      const N = miters(it.pts);
+      for (const k of [0, 1]) {
+        const sign = k === 0 ? 1 : -1;
         let run = [];
         const flush = () => {
-          if (run.length > 6) this.barrierRun(b, pts, ys, N, run, off, sign, sideFace ? hw : null, sideFace ? BARRIER_HW : BARRIER_HW / 2);
+          for (let j = 0; j < run.length - 1; j++) {
+            const i = run[j]; const i2 = run[j + 1];
+            const at = (q, o) => [it.pts[q][0] + N[q][0] * o * N[q][2] * sign, it.pts[q][1] + N[q][1] * o * N[q][2] * sign];
+            const e = { a: at(i, it.median[i][k]), b: at(i2, it.median[i2][k]), ya: it.ys[i], yb: it.ys[i2] };
+            const ex = e.b[0] - e.a[0]; const ez = e.b[1] - e.a[1]; const L = Math.hypot(ex, ez) || 1;
+            // inward = back towards this deck's centre
+            let ix = -ez / L; let iz = ex / L;
+            if (ix * N[i][0] * sign + iz * N[i][1] * sign > 0) { ix = -ix; iz = -iz; }
+            e.in = [ix, iz];
+            this.barrierAlong(b, e, 0, 1, BARRIER_HW / 2, BARRIER_HW / 2, false);
+          }
           run = [];
         };
-        for (let i = 0; i < n; i++) { if (off[i] == null) flush(); else run.push(i); }
+        for (let i = 0; i < n; i++) { if (it.median[i][k]) run.push(i); else flush(); }
         flush();
       }
     }
   }
 
-  /** One continuous barrier along points idx (and the deck's side face under it, at `face`). */
-  barrierRun(b, pts, ys, N, idx, off, sign, face, bhw) {
-    const ring = (o, i) => { const [mx, mz, sc] = N[i]; return [pts[i][0] + mx * o * sc * sign, pts[i][1] + mz * o * sc * sign]; };
-    const strip = (fa, fb, col) => {
-      // fa/fb(i) -> [x, y, z] for the two long edges of a strip
-      const base = b.nv;
-      for (const i of idx) { b.vert(...fa(i), col); b.vert(...fb(i), col); }
-      for (let j = 0; j < idx.length - 1; j++) { const v = base + j * 2; b.tri(v, v + 1, v + 3); b.tri(v, v + 3, v + 2); }
+  /**
+   * A barrier along part [t0, t1] of edge e, set in from it by `inset` (to its centre), half as
+   * thick as bhw; with face, also the deck's dark side face below the edge.
+   */
+  barrierAlong(b, e, t0, t1, bhw, inset, face = true) {
+    if (t1 - t0 < 1e-4) return;
+    const P = (t, o) => [e.a[0] + (e.b[0] - e.a[0]) * t + e.in[0] * o, e.a[1] + (e.b[1] - e.a[1]) * t + e.in[1] * o];
+    const Y = (t) => e.ya + (e.yb - e.ya) * t;
+    const wall = (o, col, low, high) => {
+      const [ax, az] = P(t0, o); const [bx, bz] = P(t1, o);
+      const v = b.vert(ax, high(t0), az, col);
+      b.vert(bx, high(t1), bz, col);
+      b.vert(bx, low(t1, bx, bz), bz, col);
+      b.vert(ax, low(t0, ax, az), az, col);
+      b.tri(v, v + 1, v + 2);
+      b.tri(v, v + 2, v + 3);
     };
-    const at = (o, i, y) => { const [x, z] = ring(o, i); return [x, y, z]; };
-    const top = (i) => ys[i] + BARRIER_H;
-    strip((i) => at(off[i] - bhw, i, ys[i]), (i) => at(off[i] - bhw, i, top(i)), CONCRETE_SIDE);
-    strip((i) => at(off[i] + bhw, i, ys[i]), (i) => at(off[i] + bhw, i, top(i)), CONCRETE_SIDE);
-    strip((i) => at(off[i] - bhw, i, top(i)), (i) => at(off[i] + bhw, i, top(i)), CONCRETE_TOP);
-    if (face != null) {
-      // the deck's side face, from the deck down 1.8 m (never below the ground)
-      const low = (i) => { const [x, z] = ring(face, i); return Math.min(ys[i] - 0.1, Math.max(ys[i] - 1.8, ground.heightAt(x, z))); };
-      strip((i) => at(face, i, ys[i]), (i) => at(face, i, low(i)), EDGE);
+    const top = (t) => Y(t) + BARRIER_H;
+    if (this.barrierLog) this.barrierLog.push([...P(t0, inset), Y(t0), ...P(t1, inset), Y(t1), face ? 1 : 0]);
+    wall(inset - bhw, CONCRETE_SIDE, (t) => Y(t), top);
+    wall(inset + bhw, CONCRETE_SIDE, (t) => Y(t), top);
+    {
+      const [a1x, a1z] = P(t0, inset - bhw); const [b1x, b1z] = P(t1, inset - bhw);
+      const [a2x, a2z] = P(t0, inset + bhw); const [b2x, b2z] = P(t1, inset + bhw);
+      const v = b.vert(a1x, top(t0), a1z, CONCRETE_TOP);
+      b.vert(b1x, top(t1), b1z, CONCRETE_TOP);
+      b.vert(b2x, top(t1), b2z, CONCRETE_TOP);
+      b.vert(a2x, top(t0), a2z, CONCRETE_TOP);
+      b.tri(v, v + 1, v + 2);
+      b.tri(v, v + 2, v + 3);
     }
-    // end caps
-    for (const i of [idx[0], idx[idx.length - 1]]) {
-      const a = at(off[i] - bhw, i, ys[i]); const c = at(off[i] + bhw, i, ys[i]);
-      const v = b.vert(...a, CONCRETE_SIDE);
-      b.vert(c[0], c[1], c[2], CONCRETE_SIDE);
-      b.vert(c[0], top(i), c[2], CONCRETE_SIDE);
-      b.vert(a[0], top(i), a[2], CONCRETE_SIDE);
-      b.tri(v, v + 1, v + 2); b.tri(v, v + 2, v + 3);
-    }
+    // the deck's side face, from the deck down 1.8 m (never below the ground)
+    if (face) wall(0, EDGE, (t, x, z) => Math.min(Y(t) - 0.1, Math.max(Y(t) - 1.8, ground.heightAt(x, z))), (t) => Y(t));
   }
 
-  addRoadPiece(road, pts, first = true, last = true) {
+  addRoadPiece(road, pts, first = true, last = true, wideIn = null) {
     const f = road.f || 0;
     const drivable = !(f & 8);
     // a bridge deck runs straight between its ends (see ground.addDecks), drawn solid
@@ -580,7 +669,7 @@ export class World {
     // y at a point: the deck for a bridge, else the ground (each vertex on its own spot)
     const ys = bridge ? deckYs(pts) : null;
     const put = (bb, x, z, i, up) => (ys ? bb.vert(x, ys[i] + up, z, FULL) : this.gv(bb, x, z, lift + up));
-    const { wide } = ys ? this.bridgeWidths(pts, hw) : {};
+    const wide = ys ? wideIn ?? this.bridgeWidths(pts, hw).wide : null;
     ribbon(b, pts, hw, put, wide);
     // round-ish caps so joins and intersections look filled
     if (first) disc(b, pts, 0, hw, put);
@@ -859,10 +948,54 @@ const BARRIER_HW = 0.22;
 function deckYs(pts) {
   let prev = null;
   return pts.map(([x, z]) => {
-    const y = ground.deckAt(x, z, 'road', prev) ?? ground.deckAt(x, z, 'road') ?? ground.heightAt(x, z);
+    const y = ground.deckAt(x, z, 'road', prev) ?? ground.deckAt(x, z, 'road') ?? prev ?? ground.heightAt(x, z);
     prev = y;
     return y + 0.05;
   });
+}
+
+/** Is (x, z) inside the polygon ring? */
+function inside(ring, x, z) {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i]; const [xj, zj] = ring[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) c = !c;
+  }
+  return c;
+}
+
+/** Deck height of a bridge road (from addBridgeBarriers' items) at the point of it nearest (x, z). */
+function lineY(it, x, z) {
+  let best = Infinity; let y = it.ys[0];
+  const P = it.pts;
+  for (let i = 0; i < P.length - 1; i++) {
+    const dx = P[i + 1][0] - P[i][0]; const dz = P[i + 1][1] - P[i][1];
+    const l2 = dx * dx + dz * dz || 1e-9;
+    const t = Math.max(0, Math.min(1, ((x - P[i][0]) * dx + (z - P[i][1]) * dz) / l2));
+    const d = Math.hypot(x - P[i][0] - dx * t, z - P[i][1] - dz * t);
+    if (d < best) { best = d; y = it.ys[i] + (it.ys[i + 1] - it.ys[i]) * t; }
+  }
+  return y;
+}
+
+/**
+ * Round off a line's corners (Chaikin, two passes; the ends stay put) so a ramp's deck and
+ * barriers curve smoothly instead of bending at each mapped point.
+ */
+function smoothLine(pts) {
+  let p = pts;
+  for (let pass = 0; pass < 2; pass++) {
+    if (p.length < 3) return p;
+    const out = [p[0]];
+    for (let i = 0; i < p.length - 1; i++) {
+      const [ax, az] = p[i]; const [bx, bz] = p[i + 1];
+      if (i > 0) out.push([ax * 0.75 + bx * 0.25, az * 0.75 + bz * 0.25]);
+      if (i < p.length - 2) out.push([ax * 0.25 + bx * 0.75, az * 0.25 + bz * 0.75]);
+    }
+    out.push(p[p.length - 1]);
+    p = out;
+  }
+  return p;
 }
 
 /** Per point: [mx, mz, scale], the mitred normal of a polyline (as ribbon() uses). */

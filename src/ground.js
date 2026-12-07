@@ -226,30 +226,6 @@ export const ground = {
     return best;
   },
 
-  /** The id of the deck of this kind whose centre line is nearest (x, z), within `max` m, or null. */
-  deckIdAt(x, z, kind, max = 1) {
-    let best = null; let bestD = max;
-    for (const s of this.decks.get(`${Math.floor(x / DECK_CELL)},${Math.floor(z / DECK_CELL)}`) || []) {
-      if (s.kind !== kind) continue;
-      const d = segDist(s, x, z);
-      if (d < bestD) { bestD = d; best = s.id; }
-    }
-    return best;
-  },
-
-  /** Is (x, z) on another deck's road (not `own` or `twin`) at about height y? */
-  onOtherDeck(x, z, kind, own, y, twin = null) {
-    for (const s of this.decks.get(`${Math.floor(x / DECK_CELL)},${Math.floor(z / DECK_CELL)}`) || []) {
-      if (s.kind !== kind || s.id === own || s.id === twin) continue;
-      const dx = s.bx - s.ax; const dz = s.bz - s.az;
-      const l2 = dx * dx + dz * dz || 1e-9;
-      const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / l2));
-      const d = Math.hypot(x - (s.ax + dx * t), z - (s.az + dz * t));
-      if (d < s.hw - 0.5 && Math.abs(s.ay + (s.by - s.ay) * t - y) < 2.5) return true;
-    }
-    return false;
-  },
-
   /** Height of the rails at (x, z): on a railway bridge, its deck, else the ground. */
   railY(x, z) {
     const d = this.decks.size ? this.deckAt(x, z, 'rail') : null;
@@ -282,13 +258,6 @@ export const ground = {
     return null;
   },
 };
-
-function segDist(s, x, z) {
-  const dx = s.bx - s.ax; const dz = s.bz - s.az;
-  const l2 = dx * dx + dz * dz || 1e-9;
-  const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / l2));
-  return Math.hypot(x - (s.ax + dx * t), z - (s.az + dz * t));
-}
 
 /**
  * Measured deck heights without single-reading spikes (a lamp post, a sign gantry or a truck in
