@@ -5,7 +5,7 @@
 // just mesh.count = n: no per-frame work at all.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { terminalPlan, liftCycle, craneLayout, rand, Path } from './traffic-sim.js';
+import { terminalPlan, liftCycle, craneLayout, rand, Path, obstacleTest } from './traffic-sim.js';
 import { box, paint, glowMaterial, flatQuad, pulse } from './traffic-geom.js';
 
 const COLOURS = [0xb3261e, 0x1f6feb, 0x2e8b57, 0xe0b43a, 0x7a4a32, 0x6b6f76, 0xd9822b, 0x14417a, 0xe8e8e8, 0x3c8dbc];
@@ -96,7 +96,7 @@ export class Terminal {
    * ship lies, bh = quay heading); t: harbour.terminal from traffic.json; schedule: the
    * container berth's ship calls; shipType: { length, beam }.
    */
-  constructor(layer, { berth, berth2, t, schedule, schedule2, shipType, cfg }) {
+  constructor(layer, { berth, berth2, t, schedule, schedule2, shipType, cfg, rail = [] }) {
     this.layer = layer;
     this.name = t.name || 'Container terminal';
     this.cfg = cfg;
@@ -111,6 +111,9 @@ export class Terminal {
     // the main stacking area, plus any more around the yard (t.more), each with its own heading
     const areas = [t, ...(t.more || [])];
     const slots = [];
+    // no stack through a railway track or a building: drop those stack positions
+    const flatToXZ = (p) => { const o = []; for (let i = 0; i < p.length; i += 2) o.push([p[i] / 10, -p[i + 1] / 10]); return o; };
+    const blocked = obstacleTest(rail.map((r) => flatToXZ(r.p)), (t.buildings || []).map(flatToXZ));
     let main = null;
     areas.forEach((A, ai) => {
       const ang = (A.headingDeg * Math.PI) / 180; // along the bays, from east, anticlockwise
@@ -136,6 +139,7 @@ export class Terminal {
             // local (u along, v across) -> world (x east, z south)
             const x = cx + u * ca - v * sa;
             const z = cz - (u * sa + v * ca);
+            if (blocked(x, z, ang)) continue;
             for (let k = 0; k < tiers; k++) slots.push({ key: pri + k * 0.9, x, z, k, ang });
           }
         }

@@ -142,3 +142,17 @@ test('deck unloads to the through cargo, then loads back up, never jumping', () 
     prev = v;
   }
 });
+
+import { obstacleTest } from '../src/traffic-sim.js';
+
+test('stack footprints are blocked by tracks and buildings, and free elsewhere', () => {
+  const track = [[0, -100], [0, 100]];
+  const shed = [[50, -10], [70, -10], [70, 10], [50, 10]];
+  const blocks = obstacleTest([track], [shed]);
+  assert.equal(blocks(0, 0, 0), true); // box lying across the track
+  assert.equal(blocks(3, 0, Math.PI / 2), true); // alongside it, too close
+  assert.equal(blocks(10, 0, Math.PI / 2), false); // alongside, clear
+  assert.equal(blocks(60, 0, 0), true); // inside the shed
+  assert.equal(blocks(45, 0, 0), true); // end pokes into the shed
+  assert.equal(blocks(30, 40, 0), false);
+});

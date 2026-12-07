@@ -663,3 +663,79 @@ export function deckLoad(c, t, work) {
   if (t < w.end) return stay + (depart - stay) * ((t - w.mid) / (w.end - w.mid));
   return depart;
 }
+
+// ---------- keeping yard stacks off tracks and buildings ----------
+
+/** Squared distance from point (px, pz) to segment a-b (all world metres). */
+function segDist2(px, pz, ax, az, bx, bz) {
+  const dx = bx - ax; const dz = bz - az;
+  const l = dx * dx + dz * dz;
+  const k = l ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l)) : 0;
+  const x = ax + dx * k - px; const z = az + dz * k - pz;
+  return x * x + z * z;
+}
+
+function inside(x, z, ring) {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, zi] = ring[i]; const [xj, zj] = ring[j];
+    if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) c = !c;
+  }
+  return c;
+}
+
+/**
+ * Something to test container stack footprints against: rail lines (polylines) and building
+ * outlines (rings), all as [[x, z], ...] in world metres. blocks(x, z, ang, len, wid) says if a
+ * box footprint centred at x, z (long side along ang, as in the yard: x along cos, z along -sin)
+ * comes within `clear` metres of a track centre line or touches a building.
+ */
+export function obstacleTest(lines, rings, { trackClear = 2.6, buildingClear = 1.5, cell = 50 } = {}) {
+  const grid = new Map();
+  const add = (k, item) => { if (!grid.has(k)) grid.set(k, []); grid.get(k).push(item); };
+  const key = (i, j) => `${i},${j}`;
+  const addBox = (item, minX, maxX, minZ, maxZ, pad) => {
+    for (let i = Math.floor((minX - pad) / cell); i <= Math.floor((maxX + pad) / cell); i++) {
+      for (let j = Math.floor((minZ - pad) / cell); j <= Math.floor((maxZ + pad) / cell); j++) add(key(i, j), item);
+    }
+  };
+  for (const l of lines) {
+    for (let k = 1; k < l.length; k++) {
+      const [ax, az] = l[k - 1]; const [bx, bz] = l[k];
+      addBox({ seg: [ax, az, bx, bz] }, Math.min(ax, bx), Math.max(ax, bx), Math.min(az, bz), Math.max(az, bz), 20);
+    }
+  }
+  for (const ring of rings) {
+    const xs = ring.map((p) => p[0]); const zs = ring.map((p) => p[1]);
+    addBox({ ring }, Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs), 20);
+  }
+  return (x, z, ang, len = 12.2, wid = 2.44) => {
+    const ca = Math.cos(ang); const sa = Math.sin(ang);
+    const items = new Set(grid.get(key(Math.floor(x / cell), Math.floor(z / cell))) || []);
+    // points along the box's long axis and its two long sides
+    const pts = [];
+    for (let k = -2; k <= 2; k++) {
+      const u = (k / 2) * (len / 2);
+      for (const v of [-wid / 2, 0, wid / 2]) pts.push([x + u * ca - v * sa, z - (u * sa + v * ca)]);
+    }
+    for (const it of items) {
+      if (it.seg) {
+        const [ax, az, bx, bz] = it.seg;
+        const lim = (trackClear + wid / 2) ** 2;
+        for (let k = -2; k <= 2; k++) {
+          const u = (k / 2) * (len / 2);
+          if (segDist2(x + u * ca, z - u * sa, ax, az, bx, bz) < lim) return true;
+        }
+      } else {
+        const r = it.ring;
+        for (const [px, pz] of pts) {
+          if (inside(px, pz, r)) return true;
+          for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+            if (segDist2(px, pz, r[j][0], r[j][1], r[i][0], r[i][1]) < buildingClear ** 2) return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+}
