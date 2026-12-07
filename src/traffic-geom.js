@@ -106,13 +106,8 @@ export function shipGeometry(kind, L, B) {
   p.push(box(L * 0.09, 14, B * 0.92, -L * 0.42, 9.4, 0xf2f2f0), box(L * 0.092, 1.4, B * 0.94, -L * 0.42, 20, 0x1b2430));
   p.push(box(5, 6, 5, -L * 0.47, 23.4, 0x3a3d42));
   if (kind === 'container') {
-    const colours = [0xb3261e, 0x1f6feb, 0x2e8b57, 0xe0b43a, 0x7a4a32, 0x6b6f76, 0xd9822b, 0x14417a];
-    const bays = Math.floor((L * 0.72) / 13);
-    for (let i = 0; i < bays; i++) {
-      const x = -L * 0.34 + 10 + i * 13;
-      const h = 5 + ((i * 7) % 4) * 2.6;
-      p.push(box(12, h, B * 0.9, x, 9.4, colours[(i * 5) % colours.length]));
-    }
+    // grey hatch covers; the boxes on top are their own instanced mesh (see Ship in traffic.js)
+    p.push(box(L * 0.73, 0.6, B * 0.86, (-L * 0.36 + 1 + L * 0.37) / 2, 9.4, 0x5c6168));
   } else if (kind === 'bulk' || kind === 'cargo') {
     const n = kind === 'bulk' ? 7 : 4;
     for (let i = 0; i < n; i++) p.push(box(L * 0.06, 1.6, B * 0.6, -L * 0.3 + i * (L * 0.68) / n + 8, 9.4, 0x8a8f96));

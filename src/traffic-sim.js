@@ -612,3 +612,54 @@ export function liftCycle(u, discharging) {
   if (!discharging) { s = 1 - s; }
   return { s, h, box: carried };
 }
+
+// ---------- boxes on a container ship's deck ----------
+
+/**
+ * Container slots on a ship's deck, in the ship's own frame (x along, bow = +x; z across; k =
+ * tier, 0 on the hatch covers). 40 ft bays between the bridge (aft) and the bow, as many rows
+ * as the beam takes, stacked highest amidships and lower towards the bow so the bridge can see.
+ * Sorted in the order boxes go on, so the first n slots are the boxes aboard when n are on deck:
+ * bottom tiers first, bay by bay in a mixed order, so unloading takes boxes off the top here and
+ * there along the ship (like the cranes working different bays).
+ * Returns [{ x, z, k }].
+ */
+export function deckSlots(L, B, { maxTiers = 5 } = {}) {
+  const x0 = -L * 0.36 + 1; // just forward of the bridge
+  const x1 = L * 0.37; // where the bow narrows
+  const bays = Math.max(1, Math.floor((x1 - x0) / 13));
+  const rowsFull = Math.max(1, Math.floor((B - 2) / 2.5));
+  const slots = [];
+  for (let b = 0; b < bays; b++) {
+    const x = x0 + 6.5 + b * 13;
+    const f = (b + 0.5) / bays; // 0 aft .. 1 forward
+    const rows = b === bays - 1 ? Math.max(1, rowsFull - 2) : rowsFull; // forward bay is narrower
+    const tiers = Math.max(2, Math.round(maxTiers - Math.max(0, f - 0.6) * 5)); // lower near the bow
+    const pri = rand(b, 61) * 2.2;
+    for (let r = 0; r < rows; r++) {
+      const z = (r - (rows - 1) / 2) * 2.5;
+      for (let k = 0; k < tiers; k++) slots.push({ x, z, k, key: pri + k * 0.9 + rand(slots.length, 67) * 0.5 });
+    }
+  }
+  slots.sort((p, q) => p.key - q.key);
+  return slots.map(({ x, z, k }) => ({ x, z, k }));
+}
+
+/**
+ * How full a container ship's deck is (0..1) at time t, for its call c and the terminal's crane
+ * plan work(c) = { a, mid, end }. Estimates, like the yard stacks: the ship comes in loaded, the
+ * cranes lift the import boxes off until mid-call (down to the boxes staying aboard for other
+ * ports), then load the exports, and it sails loaded. The levels vary a little from call to call.
+ */
+export function deckLoad(c, t, work) {
+  if (!c) return 0;
+  const seed = Math.floor((c.arrive || 0) / 1000);
+  const arrive = 0.72 + rand(seed, 71) * 0.2;
+  const stay = 0.22 + rand(seed, 73) * 0.15; // through cargo for other ports
+  const depart = 0.7 + rand(seed, 79) * 0.22;
+  const w = work(c);
+  if (t <= w.a) return arrive;
+  if (t < w.mid) return arrive + (stay - arrive) * ((t - w.a) / (w.mid - w.a));
+  if (t < w.end) return stay + (depart - stay) * ((t - w.mid) / (w.end - w.mid));
+  return depart;
+}

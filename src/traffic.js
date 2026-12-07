@@ -11,7 +11,7 @@ import {
 import {
   Path, trainPlan, ferryPlan, makeConsist, localSeconds, extendFlat,
   trapezoid, timedTrip, berthSchedule, containerTrainPlan, rand, realSchedule, avoiding, latestOf,
-  together, liveCallsFor, isLiveFresh,
+  together, liveCallsFor, isLiveFresh, deckSlots, deckLoad, terminalPlan,
 } from './traffic-sim.js';
 import { YardSet } from './yards.js';
 import { Terminal } from './terminal.js';
@@ -153,17 +153,20 @@ class Train {
   setHighlight(on) {
     this.highlight = on;
     this.glow.visible = on;
-    if (!on) this.mat.emissive.setHex(0x000000);
+    if (!on) { this.mat.emissive.setHex(0x000000); this.deck?.material.emissive.setHex(0x000000); }
   }
 
   status(t, fmt) { return this.describe(this.state, t, fmt); }
 }
 
 const SCALE = new THREE.Matrix4();
+const BOX_COLOURS = [0xb3261e, 0x1f6feb, 0x2e8b57, 0xe0b43a, 0x7a4a32, 0x6b6f76, 0xd9822b, 0x14417a, 0xe8e8e8, 0x3c8dbc];
+const BOX = new THREE.Matrix4();
 
 class Ship {
-  constructor(layer, { name, kind, length, beam, solve, describe, facts }) {
-    Object.assign(this, { layer, name, kind, solve, describe, facts, length, beam });
+  /** load(c, t) -> 0..1: how full the deck is (container ships; boxes drawn one by one). */
+  constructor(layer, { name, kind, length, beam, solve, describe, facts, load }) {
+    Object.assign(this, { layer, name, kind, solve, describe, facts, length, beam, load });
     this.isShip = true;
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.mesh = new THREE.Mesh(shipGeometry(kind, length, beam), this.mat);
@@ -183,7 +186,7 @@ class Ship {
   update(t) {
     const st = this.solve(t);
     this.state = st;
-    if (!st) { this.mesh.visible = false; this.glow.visible = false; this.pos.offMap = true; return; }
+    if (!st) { this.mesh.visible = false; this.glow.visible = false; this.pos.offMap = true; if (this.deck) this.deck.visible = false; return; }
     const { path, s, dir } = st;
     const p = path.at(s);
     this.pos.x = p.x;
@@ -192,6 +195,7 @@ class Ship {
     this.pos.offMap = !on;
     this.mesh.visible = on;
     this.glow.visible = false;
+    if (this.deck) this.deck.visible = on;
     if (!on) return;
     // heading from a chord around the ship's position, so it swings smoothly through turns
     const half = Math.min(60, this.length / 2);
@@ -215,10 +219,11 @@ class Ship {
     const z = this.kind === 'tug' ? null : st.c?.size; // tugs carry the ship's call, not its size
     let px = p.x;
     let pz = p.z;
+    let sy = 1;
     if (z && (z.length !== this.length || z.beam !== this.beam)) {
       const sx = z.length / this.length;
       const sz = z.beam / this.beam;
-      const sy = Math.min(1.6, Math.max(0.7, Math.sqrt(sx * sz)));
+      sy = Math.min(1.6, Math.max(0.7, Math.sqrt(sx * sz)));
       if (st.bh != null && st.swing > 0) {
         const e = st.swing * st.swing * (3 - 2 * st.swing);
         const off = ((z.beam - this.beam) / 2) * e;
@@ -229,13 +234,51 @@ class Ship {
     } else this.mesh.matrix.makeRotationY(ang).setPosition(px, 0, pz);
     this.hull = { x: px, z: pz, ang, length: z?.length || this.length };
     this.mesh.matrixWorldNeedsUpdate = true;
+    if (this.load) this.updateDeck(st, t, z?.length || this.length, z?.beam || this.beam, sy);
     if (this.highlight) {
       const k = pulse();
       this.glow.material.opacity = 0.55 + 0.4 * k;
       this.mat.emissive.setRGB(0.3 + 0.2 * k, 0.02, 0.24 + 0.18 * k);
+      if (this.deck) this.deck.material.emissive.copy(this.mat.emissive);
       this.glow.matrix.makeRotationY(ang).multiply(this.glowScale).setPosition(px, 0.3, pz);
       this.glow.matrixWorldNeedsUpdate = true;
     }
+  }
+
+  /**
+   * The boxes on a container ship's deck, one instance each, laid out for this ship's real size
+   * (deckSlots) and sorted so that showing n boxes is just mesh.count = n. How many are aboard
+   * comes from load(c, t): an estimate that follows the cranes unloading and loading.
+   */
+  updateDeck(st, t, L, B, sy) {
+    const key = `${L}x${B}`;
+    if (this.deckKey !== key) {
+      this.deckKey = key;
+      const slots = deckSlots(L, B);
+      if (!this.deck || this.deck.instanceMatrix.count < slots.length) {
+        if (this.deck) { this.layer.group.remove(this.deck); this.deck.dispose(); }
+        const g = new THREE.BoxGeometry(1, 1, 1);
+        g.translate(0, 0.5, 0);
+        g.deleteAttribute('uv');
+        this.deck = new THREE.InstancedMesh(g, new THREE.MeshLambertMaterial({ color: 0xffffff }), slots.length);
+        this.deck.frustumCulled = false;
+        this.deck.matrixAutoUpdate = false;
+        this.layer.group.add(this.deck);
+      }
+      const col = new THREE.Color();
+      slots.forEach((s, i) => {
+        this.deck.setMatrixAt(i, BOX.makeScale(12.2, 2.55, 2.44).setPosition(s.x, s.k * 2.6, s.z));
+        this.deck.setColorAt(i, col.setHex(BOX_COLOURS[Math.floor(rand(i, 83) * BOX_COLOURS.length)]));
+      });
+      this.deck.instanceMatrix.needsUpdate = true;
+      this.deck.instanceColor.needsUpdate = true;
+      this.deckSlots = slots.length;
+    }
+    // on the hatch covers (top of the hull model, scaled with it)
+    this.deck.matrix.makeRotationY(this.ang).setPosition(this.hull.x, 10 * sy, this.hull.z);
+    this.deck.matrixWorldNeedsUpdate = true;
+    this.deck.count = Math.round(this.load(st.c, t) * this.deckSlots);
+    this.deck.visible = this.mesh.visible;
   }
 
   get visible() { return this.mesh.visible; }
@@ -274,7 +317,7 @@ class Ship {
   setHighlight(on) {
     this.highlight = on;
     this.glow.visible = false; // the selection sparkle (main.js) marks it now
-    if (!on) this.mat.emissive.setHex(0x000000);
+    if (!on) { this.mat.emissive.setHex(0x000000); this.deck?.material.emissive.setHex(0x000000); }
   }
 
   status(t, fmt) { return this.describe(this.state, t, fmt); }
@@ -403,6 +446,7 @@ export class TrafficLayer {
 
   buildHarbour(h, cfg) {
     if (!h || !cfg) return null;
+    this.harbourCfg = cfg;
     const v = ((cfg.speedKnots || 7) * 1852) / 3600; // m/s
     const schedules = new Map();
     const names = new Map();
@@ -506,6 +550,8 @@ export class TrafficLayer {
         return 'Leaving for the Bay of Fundy';
       },
       facts: (st, fmtMs) => shipFacts(st?.c, kind, b.name, fmtMs),
+      // container ships: boxes on deck follow the terminal's crane plan (estimate, like the stacks)
+      load: kind === 'container' ? ((work) => (c, t) => deckLoad(c, t, work))(terminalPlan(null, this.harbourCfg?.terminal || {}).work) : null,
     });
     this.vehicles.push(ship);
   }

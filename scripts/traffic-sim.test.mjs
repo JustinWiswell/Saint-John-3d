@@ -109,3 +109,36 @@ test('cranes: one rail, two ships, three cranes each, nobody passes anybody', as
   const half = craneLayout(homes, [{ centre: 0, n: 3, f: 0.5 }]);
   assert.equal(half[5].x, (-40 + 45) / 2);
 });
+
+import { deckSlots, deckLoad, terminalPlan } from '../src/traffic-sim.js';
+
+test('deck slots fit on the hull and every stack is filled from the bottom up', () => {
+  const L = 200; const B = 32;
+  const slots = deckSlots(L, B);
+  assert.ok(slots.length > 300);
+  for (const s of slots) {
+    assert.ok(s.x - 6.1 > -L * 0.37 && s.x + 6.1 < L * 0.38, `bay at ${s.x} on the hull`);
+    assert.ok(Math.abs(s.z) + 1.22 <= B / 2);
+  }
+  // for any count n, every box in the first n has the box below it in the first n too
+  for (const n of [1, 50, 200, slots.length]) {
+    const on = new Set(slots.slice(0, n).map((s) => `${s.x},${s.z},${s.k}`));
+    for (const s of slots.slice(0, n)) if (s.k > 0) assert.ok(on.has(`${s.x},${s.z},${s.k - 1}`));
+  }
+});
+
+test('deck unloads to the through cargo, then loads back up, never jumping', () => {
+  const plan = terminalPlan({ around: () => [] }, { movesPerCall: 880, cranes: 3, movesPerCranePerHour: 25 });
+  const c = { arrive: 1e6, depart: 1e6 + 30 * 3600 };
+  const w = plan.work(c);
+  const before = deckLoad(c, c.arrive - 3600, plan.work);
+  const mid = deckLoad(c, w.mid, plan.work);
+  const after = deckLoad(c, c.depart + 3600, plan.work);
+  assert.ok(mid < before - 0.3 && mid < after - 0.3);
+  let prev = before;
+  for (let t = c.arrive; t < c.depart; t += 60) {
+    const v = deckLoad(c, t, plan.work);
+    assert.ok(Math.abs(v - prev) < 0.01);
+    prev = v;
+  }
+});
