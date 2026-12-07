@@ -2,5 +2,13 @@
   "name": "Saint John, New Brunswick",
   "comment": "Area pulled from OpenStreetMap at build time. south,west,north,east in degrees. Bigger areas load slower on phones.",
   "bbox": { "south": 45.225, "west": -66.135, "north": 45.315, "east": -65.985 },
-  "start": { "lat": 45.2733, "lon": -66.0633 }
+  "start": { "lat": 45.2733, "lon": -66.0633 },
+  "clearAreas": [
+    {
+      "name": "DP World container yard",
+      "comment": "Dec 7: Justin's satellite view shows open yard with container stacks here; the GeoNB lidar outlines (2015-2018) traced old container stacks as buildings. Read off his Apple Maps screenshot (about 10 m accuracy). Justin: only the small ones were stacks, the warehouses stay, so only footprints under maxArea square metres are dropped.",
+      "maxArea": 300,
+      "polygon": [[45.263719, -66.069533], [45.264992, -66.066439], [45.262045, -66.062999], [45.26038, -66.062457], [45.259468, -66.065809], [45.260713, -66.067894]]
+    }
+  ]
 }

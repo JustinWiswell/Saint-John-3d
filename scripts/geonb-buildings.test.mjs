@@ -51,3 +51,24 @@ test('buildings sitting across a street are raised or dropped', async () => {
   assert.equal(buildings[0].m, 4.5);
   assert.equal(buildings[1].m, undefined);
 });
+
+import { clearAreas } from './geonb-buildings.mjs';
+import { makeProjection } from './osm-process.mjs';
+
+test('clear areas drop the buildings whose middle is inside, and keep the rest', () => {
+  const proj = makeProjection({ south: 45, west: -66.1, north: 45.1, east: -66 });
+  const sq = (lat, lon) => {
+    const [x, y] = proj.project(lat, lon).map((v) => Math.round(v * 10));
+    return { p: [x, y, x + 100, y, x + 100, y + 100, x, y + 100] };
+  };
+  const inside = sq(45.05, -66.05);
+  const outside = sq(45.08, -66.02);
+  const area = { name: 'yard', polygon: [[45.04, -66.06], [45.06, -66.06], [45.06, -66.04], [45.04, -66.04]] };
+  const { buildings, cleared } = clearAreas([inside, outside], [area], proj);
+  assert.equal(cleared, 1);
+  assert.deepEqual(buildings, [outside]);
+  assert.equal(clearAreas([inside], [], proj).cleared, 0);
+  // inside is 10 m x 10 m: a warehouse-sized limit keeps it
+  assert.equal(clearAreas([inside], [{ ...area, maxArea: 50 }], proj).cleared, 0);
+  assert.equal(clearAreas([inside], [{ ...area, maxArea: 300 }], proj).cleared, 1);
+});

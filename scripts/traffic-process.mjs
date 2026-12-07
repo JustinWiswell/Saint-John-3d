@@ -352,6 +352,17 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
       harbour.terminal = { ...st, name: hc.terminal.name, berth: hc.terminal.berth, x: q(tx), y: q(ty) };
       delete harbour.terminal.lat;
       delete harbour.terminal.lon;
+      // more stacking areas around the yard, each with its own spot and heading
+      harbour.terminal.more = (hc.terminal.moreStacks || []).map(({ lat, lon, comment, ...a }) => {
+        const [mx, my] = proj.project(lat, lon);
+        return { ...a, x: q(mx), y: q(my) };
+      });
+      // building outlines around the yard (decimetres), so no stack is drawn through one
+      const R = 700;
+      harbour.terminal.buildings = (map?.buildings || []).filter((b) => {
+        for (let i = 0; i < b.p.length; i += 2) if (Math.hypot(b.p[i] / 10 - tx, b.p[i + 1] / 10 - ty) < R) return true;
+        return false;
+      }).map((b) => b.p);
     }
     // real ship calls from a public schedule (cruise ships), at the berths we drew lanes to
     if (hc.realCalls && callsCsv) {

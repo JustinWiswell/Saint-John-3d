@@ -433,7 +433,7 @@ export class TrafficLayer {
     const id2 = cfg.terminal?.secondBerth;
     const berth2 = h.berths.find((b) => b.id === id2);
     const schedule2 = harbour.schedules.get(id2);
-    this.terminal = new Terminal(this, { berth, berth2, t, schedule: sched, schedule2, shipType: cfg.ships?.[berth.ships] || {}, cfg: cfg.terminal || {} });
+    this.terminal = new Terminal(this, { berth, berth2, t, schedule: sched, schedule2, shipType: cfg.ships?.[berth.ships] || {}, cfg: cfg.terminal || {}, rail: [...(this.data?.rail || []), ...(this.data?.yards || []).flatMap((y) => y.tracks || [])] });
     this.terminal.name = t.name || 'Container terminal';
     this.vehicles.push(this.terminal, ...(this.terminal.units || []));
   }
