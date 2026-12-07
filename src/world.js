@@ -35,6 +35,8 @@ const LIFT = { water: 0.3, land: 0.3, park: 0.3, wood: 0.3, scrub: 0.3, pitch: 0
 const DRAPE = 20;
 const DRAPE_AREA = 40;
 const AREA = new Set(['land', 'park', 'wood', 'scrub', 'pitch', 'water']);
+// draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
+const RAISE = { road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
 
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link']);
 const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
@@ -66,6 +68,35 @@ class GeoBuilder {
     this.idx[this.ni++] = a; this.idx[this.ni++] = b; this.idx[this.ni++] = c;
   }
   get empty() { return this.ni === 0; }
+
+  /**
+   * Lift triangles that dip into the ground. A flat triangle laid over a hump or ridge of the
+   * ground (where the ground's own triangles fold) sinks below it in the middle, and the ground
+   * shows through as a missing patch. Sample each triangle inside; where the ground is higher
+   * than `clear` below the triangle, raise its corners by that much (only ever up, a few cm to
+   * a metre, so neighbours sharing a corner stay above the ground too).
+   */
+  raiseAbove(heightAt, clear) {
+    const P = this.pos;
+    const up = new Float32Array(this.nv);
+    const W = [[1 / 3, 1 / 3], [0.5, 0.5], [0, 0.5], [0.5, 0], [2 / 3, 1 / 6], [1 / 6, 2 / 3], [1 / 6, 1 / 6], [0.25, 0.75], [0.75, 0.25], [0, 0.25], [0.25, 0], [0, 0.75], [0.75, 0]];
+    for (let t = 0; t < this.ni; t += 3) {
+      const a = this.idx[t] * 3; const b = this.idx[t + 1] * 3; const c = this.idx[t + 2] * 3;
+      let excess = 0;
+      for (const [u, v] of W) {
+        const w = 1 - u - v;
+        const x = P[a] * w + P[b] * u + P[c] * v;
+        const z = P[a + 2] * w + P[b + 2] * u + P[c + 2] * v;
+        const y = P[a + 1] * w + P[b + 1] * u + P[c + 1] * v;
+        const e = heightAt(x, z) + clear - y;
+        if (e > excess) excess = e;
+      }
+      if (excess > 0) {
+        for (const k of [a, b, c]) if (up[k / 3] < excess) up[k / 3] = excess;
+      }
+    }
+    for (let v = 0; v < this.nv; v++) P[v * 3 + 1] += up[v];
+  }
   toGeometry() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.pos.slice(0, this.nv * 3), 3));
@@ -324,6 +355,7 @@ export class World {
     for (const c of this.chunks.values()) {
       for (const [layer, b] of Object.entries(c.builders)) {
         if (b.empty) continue;
+        if (ground.ready && RAISE[layer] != null) b.raiseAbove((x, z) => ground.heightAt(x, z), RAISE[layer]);
         const mesh = new THREE.Mesh(b.toGeometry(), layer === 'buildings' ? bMat : this.material(layer));
         if (layer !== 'buildings') mesh.renderOrder = LAYERS[layer].order;
         mesh.matrixAutoUpdate = false;
@@ -426,11 +458,30 @@ export class World {
     // y at a point: the deck for a bridge, else the ground (each vertex on its own spot)
     const ys = bridge ? pts.map(([x, z]) => (ground.deckAt(x, z, 'road') ?? ground.heightAt(x, z)) + 0.05) : null;
     const put = (bb, x, z, i, up) => (ys ? bb.vert(x, ys[i] + up, z, FULL) : this.gv(bb, x, z, lift + up));
-    ribbon(b, pts, hw, put);
-    // a bridge's deck edge: a dark band down each side, so it reads as a bridge from the side
+    // A bridge carrying two one-way carriageways is drawn in OSM as two lines a few metres apart:
+    // widen each deck on the inside to meet the other, so it is one deck with no gap down the middle.
+    let wide = null;
     if (ys) {
-      for (const side of [1, -1]) {
+      wide = pts.map((p, i) => {
+        const q = pts[Math.min(pts.length - 1, i + 1)];
+        const o = pts[Math.max(0, i - 1)];
+        const dx = q[0] - o[0]; const dz = q[1] - o[1];
+        const l = Math.hypot(dx, dz) || 1;
+        const twin = ground.twinDeck(p[0], p[1], 'road', dx / l, dz / l);
+        const w = [hw, hw]; // [left (+normal), right]
+        if (twin && twin.d < 30) {
+          const side = (twin.x - p[0]) * (-dz / l) + (twin.z - p[1]) * (dx / l) > 0 ? 0 : 1;
+          w[side] = Math.max(hw, twin.d / 2 + 0.6);
+        }
+        return w;
+      });
+    }
+    ribbon(b, pts, hw, put, wide);
+    // a bridge's deck edge: a dark band down each outer side, so it reads as a bridge from the side
+    if (ys) {
+      for (const [side, k] of [[1, 0], [-1, 1]]) {
         for (let i = 0; i < pts.length - 1; i++) {
+          if (wide[i][k] > hw + 0.01 || wide[i + 1][k] > hw + 0.01) continue; // joined to its twin here
           const [ax, az] = pts[i]; const [bx, bz] = pts[i + 1];
           const l = Math.hypot(bx - ax, bz - az) || 1;
           const nx = (-(bz - az) / l) * hw * side; const nz = ((bx - ax) / l) * hw * side;
@@ -709,7 +760,8 @@ const SH = [255, 255, 255];
 const FULL = [204, 204, 204]; // shade 1 (vertex colours are scaled by 1/1.25)
 const EDGE = [130, 130, 130]; // bridge sides, in shadow
 
-function ribbon(b, pts, hw, put) {
+/** Ribbon along pts, hw each side; wide[i] = [left, right] half-widths per point overrides it. */
+function ribbon(b, pts, hw, put, wide = null) {
   const n = pts.length;
   const base = b.nv;
   for (let i = 0; i < n; i++) {
@@ -727,8 +779,10 @@ function ribbon(b, pts, hw, put) {
     if (ml < 1e-6) { mx = n1x; mz = n1z; } else { mx /= ml; mz /= ml; }
     const cos = mx * n1x + mz * n1z;
     const scale = Math.min(2.5, 1 / Math.max(cos, 0.4));
-    put(b, p[0] + mx * hw * scale, p[1] + mz * hw * scale, i, 0);
-    put(b, p[0] - mx * hw * scale, p[1] - mz * hw * scale, i, 0);
+    const wl = wide ? wide[i][0] : hw;
+    const wr = wide ? wide[i][1] : hw;
+    put(b, p[0] + mx * wl * scale, p[1] + mz * wl * scale, i, 0);
+    put(b, p[0] - mx * wr * scale, p[1] - mz * wr * scale, i, 0);
   }
   for (let i = 0; i < n - 1; i++) {
     const a = base + i * 2;

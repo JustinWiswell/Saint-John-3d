@@ -18,6 +18,7 @@ export const ground = {
   x0: 0, z0: 0, cell: 20, nx: 0, nz: 0,
   h: null,
   decks: new Map(), // grid key -> [deck segment]
+  deckId: 0,
 
   /** Load the height grid described by meta = map.json "terrain". */
   async load(url, meta) {
@@ -87,9 +88,11 @@ export const ground = {
       if (pts.length < 2) continue;
       for (const p of [pts[0], pts[pts.length - 1]]) ends.set(endKey(p, kind), (ends.get(endKey(p, kind)) || 0) + 1);
     }
+    const added = [];
     for (const line of lines) {
       const { pts, kind, hw } = line;
       if (pts.length < 2) continue;
+      const id = ++this.deckId;
       let ys = line.ys;
       if (ys) ys = this.rampEnds(pts, ys, [0, pts.length - 1].map((k) => ends.get(endKey(pts[k], kind)) < 2));
       if (!ys) {
@@ -101,7 +104,7 @@ export const ground = {
         ys = pts.map((p, i) => Math.max(y0 + ((y1 - y0) * cum[i]) / L, this.heightAt(p[0], p[1]) + 0.3));
       }
       for (let i = 1; i < pts.length; i++) {
-        const seg = { ax: pts[i - 1][0], az: pts[i - 1][1], ay: ys[i - 1], bx: pts[i][0], bz: pts[i][1], by: ys[i], kind, hw };
+        const seg = { ax: pts[i - 1][0], az: pts[i - 1][1], ay: ys[i - 1], bx: pts[i][0], bz: pts[i][1], by: ys[i], kind, hw, id };
         const pad = hw + 2;
         const g = DECK_CELL;
         for (let a = Math.floor((Math.min(seg.ax, seg.bx) - pad) / g); a <= Math.floor((Math.max(seg.ax, seg.bx) + pad) / g); a++) {
@@ -112,8 +115,58 @@ export const ground = {
             list.push(seg);
           }
         }
+        added.push(seg);
       }
     }
+    // twin decks (two carriageways of one bridge, side by side): give both the average height so
+    // they join into one level deck (see the bridge ribbon in world.js)
+    const fixed = added.map((s) => {
+      const dx = s.bx - s.ax; const dz = s.bz - s.az;
+      const l = Math.hypot(dx, dz) || 1;
+      const ta = this.twinDeck(s.ax, s.az, s.kind, dx / l, dz / l, s.id);
+      const tb = this.twinDeck(s.bx, s.bz, s.kind, dx / l, dz / l, s.id);
+      return [ta ? (s.ay + ta.y) / 2 : s.ay, tb ? (s.by + tb.y) / 2 : s.by];
+    });
+    added.forEach((s, i) => { [s.ay, s.by] = fixed[i]; });
+  },
+
+  /**
+   * The other carriageway of a bridge beside (x, z): the nearest deck of this kind that is not
+   * the one at (x, z) itself (or not `own`), runs the same way (dx, dz), lies within 25 m and
+   * within 4 m of height. Returns { d, x, z, y } or null.
+   */
+  twinDeck(x, z, kind, dx, dz, own = null) {
+    const g = DECK_CELL;
+    const cx = Math.floor(x / g); const cz = Math.floor(z / g);
+    const near = [];
+    for (let a = cx - 1; a <= cx + 1; a++) for (let b = cz - 1; b <= cz + 1; b++) for (const s of this.decks.get(`${a},${b}`) || []) if (s.kind === kind) near.push(s);
+    const proj = (s) => {
+      const sx = s.bx - s.ax; const sz = s.bz - s.az;
+      const l2 = sx * sx + sz * sz || 1e-9;
+      const t = Math.max(0, Math.min(1, ((x - s.ax) * sx + (z - s.az) * sz) / l2));
+      const px = s.ax + sx * t; const pz = s.az + sz * t;
+      return { d: Math.hypot(x - px, z - pz), x: px, z: pz, y: s.ay + (s.by - s.ay) * t, s };
+    };
+    let self = null;
+    if (own == null) {
+      for (const s of near) { const p = proj(s); if (!self || p.d < self.d) self = p; }
+      if (!self || self.d > 1) return null;
+      own = self.s.id;
+    } else {
+      for (const s of near) if (s.id === own) { const p = proj(s); if (!self || p.d < self.d) self = p; }
+    }
+    let best = null;
+    for (const s of near) {
+      if (s.id === own) continue;
+      const sx = s.bx - s.ax; const sz = s.bz - s.az;
+      const l = Math.hypot(sx, sz) || 1;
+      if (Math.abs((sx * dx + sz * dz) / l) < 0.9) continue;
+      const p = proj(s);
+      if (p.d > 25 || p.d < 2) continue;
+      if (self && Math.abs(p.y - self.y) > 4) continue;
+      if (!best || p.d < best.d) best = p;
+    }
+    return best;
   },
 
   /**
