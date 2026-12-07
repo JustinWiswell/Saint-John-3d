@@ -286,7 +286,11 @@ export class Terminal {
     works.forEach((w, pi) => {
       if (!w) return;
       const f = ease((t - (w.w.a - PAD)) / PAD) * (1 - ease((t - w.w.end) / PAD));
-      jobs.push({ centre: this.plans[pi].a, n: working, f, w, beam: w.c?.size?.beam || 0, lifting: t >= w.w.a && t < w.w.end });
+      const n = w.w.n || working;
+      const L = w.c?.size?.length || this.shipLength || 200; // the real ship's length where we know it
+      // when two rows of cranes are equally close, which one works this call (so each crane gets its turn)
+      const flip = rand(Math.floor((w.c?.arrive || 0) / 1000), 89) < 0.5;
+      jobs.push({ centre: this.plans[pi].a, n, f, w, flip, spacing: Math.min(45, (L - 20) / n), beam: w.c?.size?.beam || 0, lifting: t >= w.w.a && t < w.w.end });
     });
     const at = craneLayout(this.cranes.map((c) => c.home), jobs, { spacing: Math.min(45, ((this.shipLength || 200) - 20) / working), gap: 27, reach: this.cranes.map((c) => this.fleet[c.fleet]?.outreach || 0) });
     for (let j = 0; j < this.cranes.length; j++) {
@@ -365,8 +369,9 @@ export class Terminal {
     (this.works || []).forEach((w, pi) => {
       if (!w || t < w.w.a || t >= w.w.end) return;
       const who = w.c.real || w.c.live ? `the ${w.c.ship}` : 'the container ship';
-      const crew = this.cranes.filter((c) => c.busy && Math.abs(c.x - this.plans[pi].a) < 150).map((c) => this.fleet[c.fleet]?.short).filter(Boolean);
-      const working = this.cfg.cranes || 3;
+      const busy = this.cranes.filter((c) => c.busy && c.job === w);
+      const crew = busy.map((c) => this.fleet[c.fleet]?.short).filter(Boolean);
+      const working = busy.length || w.w.n || this.cfg.cranes || 3;
       const rate = (this.cfg.movesPerCranePerHour || 25) * working;
       const done = Math.round(((t - w.since) / (w.until - w.since)) * (this.cfg.movesPerCall || 880) / 2);
       const which = crew.length ? ` (${[...new Set(crew)].join(' + ')})` : '';
