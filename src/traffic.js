@@ -40,6 +40,10 @@ const TRACK_ORDER = -3.5; // above roads, below road markings (see LAYERS in wor
 const bm = new THREE.Matrix4();
 const bt = new THREE.Matrix4();
 const bs = new THREE.Matrix4();
+const TM = new THREE.Matrix4();
+const TG = new THREE.Matrix4();
+const P1 = { x: 0, z: 0 };
+const P2 = { x: 0, z: 0 };
 
 class Train {
   constructor(layer, { name, path, consist, plan, colours, describe }) {
@@ -80,15 +84,16 @@ class Train {
     this.centres = consist.cars.map(() => ({ x: 0, z: 0, on: false }));
     this.wells.forEach((c, i) => { c.wellIndex = i; });
     this.state = { b: 0 };
+    this.wasOn = true; // send the first frame's matrices even if it starts off the map
   }
 
   update(t) {
     this.state = this.plan.at(t);
     const { b } = this.state;
-    const p1 = { x: 0, z: 0 };
-    const p2 = { x: 0, z: 0 };
-    const m = new THREE.Matrix4();
-    const gm = new THREE.Matrix4();
+    const p1 = P1;
+    const p2 = P2;
+    const m = TM;
+    const gm = TG;
     const glowOn = this.highlight;
     if (glowOn) {
       const k = pulse();
@@ -96,6 +101,7 @@ class Train {
       this.mat.emissive.setRGB(0.35 + 0.25 * k, 0.03, 0.28 + 0.2 * k);
     }
     const loaded = this.boxes ? Math.round((this.state.load ?? 1) * this.wells.length * 2) : 0;
+    let anyOn = false;
     for (const { im, cars } of this.meshes) {
       for (let i = 0; i < cars.length; i++) {
         const c = cars[i];
@@ -109,6 +115,7 @@ class Train {
         ctr.x = cx; ctr.z = cz;
         ctr.on = this.layer.onMap(cx, cz);
         if (ctr.on) {
+          anyOn = true;
           m.makeRotationY(Math.atan2(-(p2.z - p1.z), p2.x - p1.x));
           m.setPosition(cx, 0, cz);
           if (glowOn) {
@@ -131,8 +138,12 @@ class Train {
           }
         }
       }
-      im.instanceMatrix.needsUpdate = true;
     }
+    // while the whole train is off the map (most of the day) every car stays hidden: skip
+    // re-sending its matrices to the GPU, once the frame that hid it has gone out
+    if (!anyOn && !this.wasOn) return;
+    this.wasOn = anyOn;
+    for (const { im } of this.meshes) im.instanceMatrix.needsUpdate = true;
     if (this.boxes) this.boxes.instanceMatrix.needsUpdate = true;
     if (glowOn) this.glow.instanceMatrix.needsUpdate = true;
   }
@@ -152,6 +163,7 @@ class Train {
 
   setHighlight(on) {
     this.highlight = on;
+    this.wasOn = true; // send the glow's matrices on the next frame
     this.glow.visible = on;
     if (!on) { this.mat.emissive.setHex(0x000000); this.deck?.material.emissive.setHex(0x000000); }
   }
@@ -173,12 +185,6 @@ class Ship {
     this.mesh.matrixAutoUpdate = false;
     this.mesh.visible = false;
     layer.group.add(this.mesh);
-    this.glow = new THREE.Mesh(flatQuad(), glowMaterial());
-    this.glow.matrixAutoUpdate = false;
-    this.glow.visible = false;
-    this.glow.renderOrder = 1;
-    this.glowScale = new THREE.Matrix4().makeScale(length + 70, 1, beam + 60);
-    layer.group.add(this.glow);
     this.pos = { x: 0, z: 0, offMap: true };
   }
 
@@ -186,7 +192,7 @@ class Ship {
   update(t) {
     const st = this.solve(t);
     this.state = st;
-    if (!st) { this.mesh.visible = false; this.glow.visible = false; this.pos.offMap = true; if (this.deck) this.deck.visible = false; return; }
+    if (!st) { this.mesh.visible = false; this.pos.offMap = true; if (this.deck) this.deck.visible = false; return; }
     const { path, s, dir } = st;
     const p = path.at(s);
     this.pos.x = p.x;
@@ -194,7 +200,6 @@ class Ship {
     const on = this.layer.onMap(p.x, p.z);
     this.pos.offMap = !on;
     this.mesh.visible = on;
-    this.glow.visible = false;
     if (this.deck) this.deck.visible = on;
     if (!on) return;
     // heading from a chord around the ship's position, so it swings smoothly through turns
@@ -237,11 +242,8 @@ class Ship {
     if (this.load) this.updateDeck(st, t, z?.length || this.length, z?.beam || this.beam, sy);
     if (this.highlight) {
       const k = pulse();
-      this.glow.material.opacity = 0.55 + 0.4 * k;
       this.mat.emissive.setRGB(0.3 + 0.2 * k, 0.02, 0.24 + 0.18 * k);
       if (this.deck) this.deck.material.emissive.copy(this.mat.emissive);
-      this.glow.matrix.makeRotationY(ang).multiply(this.glowScale).setPosition(px, 0.3, pz);
-      this.glow.matrixWorldNeedsUpdate = true;
     }
   }
 
@@ -315,8 +317,7 @@ class Ship {
   }
 
   setHighlight(on) {
-    this.highlight = on;
-    this.glow.visible = false; // the selection sparkle (main.js) marks it now
+    this.highlight = on; // the selection sparkle (main.js) marks it
     if (!on) { this.mat.emissive.setHex(0x000000); this.deck?.material.emissive.setHex(0x000000); }
   }
 

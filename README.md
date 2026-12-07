@@ -1,8 +1,8 @@
-# Saint John 3D
+# Saint John Digital Twin
 
 A 3D property finder for Saint John, New Brunswick that runs in a phone browser. It opens on a 3D map with every lot outlined: tap a building or lot to see its assessed value, yearly property tax and last sale. As a side feature, you can drop a car on any street and drive it in first person with on-screen buttons.
 
-**Live site:** https://justinwiswell.github.io/saint-john-3d/ (after the first publish, see below)
+**Live site:** https://justinwiswell.github.io/Saint-John-3d/
 
 ## How it works
 

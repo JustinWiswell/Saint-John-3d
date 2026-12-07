@@ -6,7 +6,8 @@ name: Build and publish
 
 on:
   push:
-    branches: [main, 'claude/**']
+    # pull requests build (and get a preview) through pull_request below, so only main here
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, closed]
   workflow_dispatch:
