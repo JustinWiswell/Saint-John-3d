@@ -11,7 +11,7 @@ import {
 import {
   Path, trainPlan, ferryPlan, makeConsist, localSeconds, extendFlat,
   trapezoid, timedTrip, berthSchedule, containerTrainPlan, rand, realSchedule, avoiding, latestOf,
-  together, liveCallsFor,
+  together, liveCallsFor, isLiveFresh,
 } from './traffic-sim.js';
 import { YardSet } from './yards.js';
 import { Terminal } from './terminal.js';
@@ -416,6 +416,8 @@ export class TrafficLayer {
     const realKinds = new Set((h.calls || []).map((c) => c.kind));
     this.realCalls = [];
     this.liveCalls = [];
+    const liveFresh = isLiveFresh(this.live, Date.now());
+    this.liveFresh = liveFresh;
     h.berths.forEach((b, index) => {
       names.set(b.id, b.name);
       // the lane starts near the harbour mouth: carry it back out past the edge of the map
@@ -439,11 +441,15 @@ export class TrafficLayer {
         this.liveCalls.push(...liveSched.calls);
         ships.push({ sched: liveSched, type, kind: b.ships });
       }
-      if (type && !b.liveOnly && !realKinds.has(b.ships)) {
+      // Real ships replace the made-up ones: while the live feed is fresh (the port's daily report,
+      // DP World and the pilot board list every call), a cargo berth shows real ships only, and is
+      // empty between them. Simulated ships only fill in when the feed is stale or missing.
+      if (type && !b.liveOnly && !realKinds.has(b.ships) && !liveFresh) {
         const sched = avoiding(berthSchedule(index, type, trip.T), together(realSched, liveSched));
         schedules.set(b.id, liveSched ? latestOf([sched, liveSched]) : sched);
         ships.push({ sched, type, kind: b.ships });
-      } else if (b.liveOnly && liveSched) schedules.set(b.id, liveSched);
+      } else if (liveSched) schedules.set(b.id, liveSched);
+      else if (liveFresh && type) schedules.set(b.id, realSchedule([], trip.T)); // no real calls: berth stays empty
       for (const sh of ships) this.addBerthShip(b, path, trip, sh);
       if (b.tug && ships.length) this.addTugs(b, latestOf(ships.map((sh) => sh.sched)), ships[0].type);
     });

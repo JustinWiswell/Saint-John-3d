@@ -314,9 +314,13 @@ export function together(...scheds) {
  * with this id, as call objects for realSchedule. Returns [] when the live data is missing or
  * stale, so the berth keeps its simulated ships (the failover).
  */
+/** True if the live ships file is there and was updated in the last few hours. */
+export function isLiveFresh(live, nowMs, maxAgeHours = 6) {
+  return !!(live && Array.isArray(live.calls) && live.updated && nowMs - Date.parse(live.updated) < maxAgeHours * 3600e3);
+}
+
 export function liveCallsFor(live, berthId, nowMs, maxAgeHours = 6) {
-  if (!live || !Array.isArray(live.calls) || !live.updated) return [];
-  if (!(nowMs - Date.parse(live.updated) < maxAgeHours * 3600e3)) return [];
+  if (!isLiveFresh(live, nowMs, maxAgeHours)) return [];
   return live.calls
     .filter((c) => c.berth === berthId && Date.parse(c.depart) > Date.parse(c.arrive))
     .map((c) => ({
