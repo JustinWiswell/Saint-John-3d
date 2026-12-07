@@ -240,7 +240,7 @@
     "dualShare": 0.3,
     "baseTrucksPerWeekday": 25,
     "hours": { "weekday": [6, 22], "saturday": [7, 15], "saturdayWeight": 0.4, "sunday": null },
-    "dwellMinutes": [20, 50],
+    "dwellMinutes": [5, 12],
     "exits": [
       { "name": "Route 1 west", "to": "St. Stephen, the US border or Fredericton", "lat": 45.22981, "lon": -66.135, "share": 0.45 },
       { "name": "Route 1 east", "to": "Sussex, Moncton and Halifax", "lat": 45.315, "lon": -66.03808, "share": 0.35 },

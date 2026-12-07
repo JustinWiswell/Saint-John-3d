@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildRoadGraph, truckRoutes, yardSlots } from './trucks.mjs';
+import { buildRoadGraph, truckRoutes } from './trucks.mjs';
+import { levelCrossings, crossingsAlong, makeGrid, gridPath, yardRoutes } from './truck-yard.mjs';
 import { truckPlan, berthSchedule, gateOpen, TimedPath } from '../src/traffic-sim.js';
 
 const settings = JSON.parse(readFileSync(new URL('../traffic.config.json', import.meta.url)));
@@ -25,17 +26,6 @@ test('trucks keep to one-way streets and prefer main roads', () => {
   assert.ok(ex.out.p.every((v, i) => i % 2 === 0 || v === 0), `out ${ex.out.p}`);
   assert.ok(ex.out.v.includes(50));
   assert.equal(ex.out.p[0], 1000);
-});
-
-test('yard spots sit in the lanes between stack blocks', () => {
-  const area = { x: 0, y: 0, headingDeg: 0, blocks: 3, rows: 6, bays: 10 };
-  const slots = yardSlots([0, -300], [area]);
-  assert.equal(slots.length, 2 * 5); // 2 lanes, every other bay
-  for (const s of slots) {
-    assert.deepEqual(s.in.p.slice(0, 2), [0, -3000]); // from the gate
-    assert.deepEqual(s.out.p.slice(-2), [0, -3000]); // back to the gate
-    assert.deepEqual(s.in.p.slice(-2), s.out.p.slice(0, 2)); // out starts where in parked
-  }
 });
 
 test('timed path: slower on slow stretches', () => {
@@ -76,4 +66,42 @@ test('truck volume matches about 150-350 a weekday and 40k-90k a year', () => {
   assert.equal(a, plan.trips(t).map((x) => x.id).join());
   assert.ok(plan.trips(t).length > 0);
   console.log(`year ${Math.round(year)}, weekday avg ${Math.round(avg)} (min ${Math.round(Math.min(...days))}, max ${Math.round(Math.max(...days))}), on the map at 11:00 on a weekday: ${plan.trips(t).length}`);
+});
+
+test('level crossings: only where a road meets track on the level', () => {
+  const rail = [{ p: [0, -1000, 0, 1000] }];
+  const roads = [
+    road('service', [[-50, 0], [50, 0]]), // crosses on the level
+    road('primary', [[-50, 50], [50, 50]], 2), // bridge over the track
+  ];
+  const xs = levelCrossings(roads, rail);
+  assert.equal(xs.length, 1);
+  assert.ok(Math.hypot(xs[0][0], xs[0][1]) < 0.5);
+  const along = crossingsAlong(road('service', [[-50, 0], [50, 0]]).p, xs);
+  assert.equal(along.length, 1);
+  assert.ok(Math.abs(along[0].s - 50) < 1);
+});
+
+test('yard grid paths go round buildings and only cross track at a level crossing', () => {
+  const g = makeGrid(0, 0, 120, 120, 3);
+  g.polygon([[40, 20], [80, 20], [80, 100], [40, 100]], 2); // a building in the middle
+  const p = gridPath(g, [10, 60], [110, 60]);
+  assert.ok(p, 'found a way round');
+  for (let i = 1; i < p.length; i++) {
+    for (let k = 0; k <= 20; k++) {
+      const x = p[i - 1][0] + ((p[i][0] - p[i - 1][0]) * k) / 20;
+      const y = p[i - 1][1] + ((p[i][1] - p[i - 1][1]) * k) / 20;
+      assert.ok(!(x > 40 && x < 80 && y > 20 && y < 100), `path enters the building at ${x},${y}`);
+    }
+  }
+  // a track all the way across: blocked unless there is a crossing
+  const h = makeGrid(0, 0, 120, 120, 3);
+  h.line([60, 0], [60, 120], 3.5);
+  assert.equal(gridPath(h, [10, 60], [110, 60]), null);
+  const c = makeGrid(0, 0, 120, 120, 3);
+  c.line([60, 0], [60, 120], 3.5, 1, (x, y) => Math.hypot(x - 60, y - 30) < 9);
+  const q = gridPath(c, [10, 60], [110, 60]);
+  assert.ok(q, 'uses the crossing');
+  const mid = q.find(([x]) => Math.abs(x - 60) < 4) || q.reduce((a, b) => (Math.abs(b[0] - 60) < Math.abs(a[0] - 60) ? b : a));
+  assert.ok(Math.abs(mid[1] - 30) < 12, `crosses near the crossing, not at y=${mid[1]}`);
 });

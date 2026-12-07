@@ -100,7 +100,10 @@ class Yard {
         const hex = c || CONTAINER_COLOURS[Math.floor(rand(set.slots, 77) * CONTAINER_COLOURS.length)];
         t.types.push({ hex, h });
         const s = t.L - 4 - (k + 0.5) * this.pitch;
-        set.slotMatrix.push(carMatrix(t.track, s, this.carLen, h, new THREE.Matrix4()).toArray());
+        // never leave a car standing across a level crossing: that spot stays empty
+        const mid = t.track.at(s, tmpA);
+        const onCrossing = set.crossings.some(([cx, cz]) => Math.hypot(cx - mid.x, cz - mid.z) < this.carLen / 2 + 5);
+        set.slotMatrix.push(onCrossing ? ZERO.toArray() : carMatrix(t.track, s, this.carLen, h, new THREE.Matrix4()).toArray());
         set.slotColour.push(colour.setHex(hex).toArray());
         set.slots++;
       }
@@ -196,6 +199,9 @@ class Yard {
     this.loco.matrix.makeRotationY(ang).setPosition(this.pos.x, y, this.pos.z);
     this.loco.matrixWorldNeedsUpdate = true;
     this.loco.visible = true;
+    // where the switcher and its cut are, for trucks waiting at level crossings
+    this.railPts = [{ x: this.pos.x, z: this.pos.z }];
+    this.railMoving = !!(this.motion?.n && st.u < this.motion.T);
     if (this.highlight) {
       const k = pulse();
       this.glow.material.opacity = 0.55 + 0.4 * k;
@@ -212,6 +218,7 @@ class Yard {
         // car j of the cut is the one for slot lo + j (counted from the far end of the track)
         const s = st.cut - (j + 0.5) * this.pitch;
         this.cut.setMatrixAt(j, carMatrix(P, s, this.carLen, tr.types[lo + j].h, M));
+        this.railPts.push({ x: M.elements[12], z: M.elements[14] });
       }
       this.cut.count = n;
       this.cut.instanceMatrix.needsUpdate = true;
@@ -222,7 +229,9 @@ class Yard {
 }
 
 export class YardSet {
-  constructor(group, yards, cfg = {}) {
+  /** crossings: level crossings [[x, z], ...] in world metres, kept clear of parked cars. */
+  constructor(group, yards, cfg = {}, crossings = []) {
+    this.crossings = crossings;
     this.group = new THREE.Group();
     group.add(this.group);
     this.carGeom = unitCar();

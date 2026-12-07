@@ -8,7 +8,8 @@ import { makeProjection, clipPolyline } from './osm-process.mjs';
 import { harbourLanes } from './harbour.mjs';
 import { parseCallsCsv, callsFromRows } from './port-calls.mjs';
 import { findYards } from './yards.mjs';
-import { truckRoutes, yardSlots } from './trucks.mjs';
+import { truckRoutes } from './trucks.mjs';
+import { levelCrossings, yardRoutes, crossingsAlong } from './truck-yard.mjs';
 
 const q = (v) => Math.round(v * 10);
 const flat = (pts) => pts.flatMap(([x, y]) => [q(x), q(y)]);
@@ -384,20 +385,36 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
     }
   }
 
+  // Level crossings (roads over track on the level): trucks wait there for trains, and stored
+  // cars are never left standing across one
+  const crossings = map?.roads ? levelCrossings(map.roads, rail) : [];
+
   // Container trucks: real streets from the terminal gate to where the main roads leave the map,
-  // and drives across the yard to spots beside the stacks
+  // and a way across the yard (clear of track, buildings, water and stacks) to transfer rows
+  // at the ends of the stack blocks, where reach stackers load them
   let trucks = null;
   let truckProblems = [];
   const tc = settings.trucks;
   if (tc && map?.roads && harbour?.terminal) {
     const exits = (tc.exits || []).map((e) => { const [x, y] = proj.project(e.lat, e.lon); return { ...e, x, y }; });
     const found = truckRoutes(map.roads, { gate: proj.project(tc.gate.lat, tc.gate.lon), exits, rect: r });
+    truckProblems = found.problems || [];
     if (found.exits?.length) {
       const t = harbour.terminal;
-      const slots = yardSlots(found.gate, [t, ...(t.more || [])]);
-      trucks = { exits: found.exits.map(({ name, to, share, in: i, out: o }) => ({ name, to, share, in: i, out: o })), slots };
+      // the way the street runs into the gate
+      const ip = found.exits[0].in.p;
+      const n = ip.length;
+      const gateDir = n >= 4 ? [ip[n - 2] - ip[n - 4], ip[n - 1] - ip[n - 3]] : null;
+      const yard = yardRoutes(found.gate, [t, ...(t.more || [])], { buildings: map.buildings, water: map.water, rail, crossings, gateDir });
+      truckProblems.push(...yard.problems);
+      const withX = (route) => ({ ...route, x: crossingsAlong(route.p, crossings) });
+      if (yard.slots.length) {
+        trucks = {
+          exits: found.exits.map(({ name, to, share, in: i, out: o }) => ({ name, to, share, in: withX(i), out: withX(o) })),
+          slots: yard.slots.map((sl) => ({ ...sl, in: withX(sl.in), out: withX(sl.out) })),
+        };
+      }
     }
-    truckProblems = found.problems || [];
   }
 
   // The ferry: the longest joined route with one end inside the map, starting from that end.
@@ -428,5 +445,6 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
     yardProblems,
     trucks,
     truckProblems,
+    crossings: crossings.map(([x, y]) => [q(x), q(y)]),
   };
 }

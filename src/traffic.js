@@ -393,6 +393,8 @@ export class TrafficLayer {
     this.buildContainerTrain(data.routes?.find((r) => r.name === 'container'), settings.harbour, harbour);
     this.buildFerry(data.ferry, settings.ferry);
     this.buildTerminal(data.harbour, settings.harbour, harbour);
+    // level crossings in world metres (x, z)
+    this.crossings = (data.crossings || []).map(([x, y]) => [x / 10, -y / 10]);
     this.buildYards(data.yards, settings.yards);
     this.buildTrucks(data.trucks, settings, harbour);
   }
@@ -407,6 +409,7 @@ export class TrafficLayer {
     const both = s2 ? { around: (a, b) => [...sched.around(a, b), ...s2.around(a, b)] } : sched;
     this.trucks = new TruckFleet(this, data, settings.trucks, tc, both);
     this.vehicles.push(this.trucks);
+    this.vehicles.push(...this.trucks.stackers);
   }
 
   buildMainTrain(route, cfg = {}) {
@@ -471,7 +474,7 @@ export class TrafficLayer {
 
   buildYards(yards, cfg) {
     if (!yards?.length) return;
-    this.yardSet = new YardSet(this.group, yards, cfg || {});
+    this.yardSet = new YardSet(this.group, yards, cfg || {}, this.crossings);
     this.vehicles.push(...this.yardSet.yards);
   }
 
