@@ -322,22 +322,34 @@ function clampToMap(p) {
   return { x: Math.min(Math.max(p.x, r.minX), r.maxX), z: Math.min(Math.max(p.z, r.minZ), r.maxZ) };
 }
 const followDelta = new THREE.Vector3();
-// King's Square, uptown: where the view goes back to when a followed ship leaves Saint John
+// When a followed ship leaves Saint John, the view goes back to the last place it lay still while
+// selected (usually its berth); if it never stopped while selected, to King's Square, uptown.
 const CITY_CENTRE = new THREE.Vector3(-30, 0, -345);
-function backToCity(msg) {
+let lastStill = null; // { vehicle, at: Vector3 }
+function rememberStill(v) {
+  const p = v.position();
+  if (p.offMap) return;
+  if (lastFollow && Math.hypot(p.x - lastFollow.x, p.z - lastFollow.z) < 0.02) {
+    if (!lastStill || lastStill.vehicle !== v) lastStill = { vehicle: v, at: new THREE.Vector3() };
+    lastStill.at.set(p.x, 0, p.z);
+  }
+}
+function backTo(where, msg) {
   setFollowing(false);
   const off = camera.position.clone().sub(controls.target);
   if (off.length() > 900) off.setLength(900);
-  fly = { t: 0, fromTarget: controls.target.clone(), fromPos: camera.position.clone(), toTarget: CITY_CENTRE.clone(), toPos: CITY_CENTRE.clone().add(off) };
+  fly = { t: 0, fromTarget: controls.target.clone(), fromPos: camera.position.clone(), toTarget: where.clone(), toPos: where.clone().add(off) };
   if (msg) toast(msg, 3500);
 }
 function followVehicle() {
   if (!followed) { setFollowing(false); return; }
   // a ship that sails out of the map has left Saint John: nothing real to show about it at sea
   if (followed.isShip && followed.position().offMap) {
-    backToCity(`The ${followed.name} has left Saint John. Back to the city centre.`);
+    const still = lastStill?.vehicle === followed ? lastStill.at : null;
+    backTo(still || CITY_CENTRE, `The ${followed.name} has left Saint John. ${still ? 'Back to where it was.' : 'Back to the city centre.'}`);
     return;
   }
+  if (followed.isShip) rememberStill(followed);
   const c = clampToMap(followed.position()); // off the map: wait at the edge where it left
   // Move the view by however far the vehicle moved since last frame. If the person dragged the
   // map to look around, that offset is kept: the view still paces it, and it stays selected.
