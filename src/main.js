@@ -16,7 +16,9 @@ const SKY = 0xa9c8e8;
 // ---------- renderer, scene, camera ----------
 const canvas = $('view');
 const dpr = window.devicePixelRatio || 1;
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 2, powerPreference: 'high-performance' });
+// Logarithmic depth: even depth precision near and far. iPhones (Metal) show the ground poking
+// through roads with the ordinary depth buffer; this keeps roads cleanly on top of the hills.
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 2, powerPreference: 'high-performance', logarithmicDepthBuffer: true });
 renderer.setPixelRatio(Math.min(dpr, 2));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);

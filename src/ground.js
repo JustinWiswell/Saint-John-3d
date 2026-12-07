@@ -11,12 +11,14 @@
 import * as THREE from 'three';
 
 const DECK_CELL = 40;
+const RAMP = 0.07; // steepest climb onto a bridge (7 %)
 
 export const ground = {
   ready: false,
   x0: 0, z0: 0, cell: 20, nx: 0, nz: 0,
   h: null,
   decks: new Map(), // grid key -> [deck segment]
+  deckId: 0,
 
   /** Load the height grid described by meta = map.json "terrain". */
   async load(url, meta) {
@@ -79,10 +81,20 @@ export const ground = {
    * the ground at one end to the ground at the other (lines already joined into whole bridges).
    */
   addDecks(lines) {
+    // ends shared by two pieces of the same bridge stay as measured; the others ramp to the ground
+    const endKey = (p, kind) => `${kind}:${Math.round(p[0])},${Math.round(p[1])}`;
+    const ends = new Map();
+    for (const { pts, kind } of lines) {
+      if (pts.length < 2) continue;
+      for (const p of [pts[0], pts[pts.length - 1]]) ends.set(endKey(p, kind), (ends.get(endKey(p, kind)) || 0) + 1);
+    }
+    const added = [];
     for (const line of lines) {
       const { pts, kind, hw } = line;
       if (pts.length < 2) continue;
-      let ys = line.ys;
+      const id = ++this.deckId;
+      let ys = line.ys && despike(line.ys);
+      if (ys) ys = this.rampEnds(pts, ys, [0, pts.length - 1].map((k) => ends.get(endKey(pts[k], kind)) < 2));
       if (!ys) {
         const cum = [0];
         for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
@@ -92,7 +104,7 @@ export const ground = {
         ys = pts.map((p, i) => Math.max(y0 + ((y1 - y0) * cum[i]) / L, this.heightAt(p[0], p[1]) + 0.3));
       }
       for (let i = 1; i < pts.length; i++) {
-        const seg = { ax: pts[i - 1][0], az: pts[i - 1][1], ay: ys[i - 1], bx: pts[i][0], bz: pts[i][1], by: ys[i], kind, hw };
+        const seg = { ax: pts[i - 1][0], az: pts[i - 1][1], ay: ys[i - 1], bx: pts[i][0], bz: pts[i][1], by: ys[i], kind, hw, id };
         const pad = hw + 2;
         const g = DECK_CELL;
         for (let a = Math.floor((Math.min(seg.ax, seg.bx) - pad) / g); a <= Math.floor((Math.max(seg.ax, seg.bx) + pad) / g); a++) {
@@ -103,8 +115,91 @@ export const ground = {
             list.push(seg);
           }
         }
+        added.push(seg);
       }
     }
+    // twin decks (two carriageways of one bridge, side by side): give both the average height so
+    // they join into one level deck (see the bridge ribbon in world.js)
+    const fixed = added.map((s) => {
+      const dx = s.bx - s.ax; const dz = s.bz - s.az;
+      const l = Math.hypot(dx, dz) || 1;
+      const ta = this.twinDeck(s.ax, s.az, s.kind, dx / l, dz / l, s.id);
+      const tb = this.twinDeck(s.bx, s.bz, s.kind, dx / l, dz / l, s.id);
+      return [ta ? (s.ay + ta.y) / 2 : s.ay, tb ? (s.by + tb.y) / 2 : s.by];
+    });
+    added.forEach((s, i) => { [s.ay, s.by] = fixed[i]; });
+  },
+
+  /**
+   * The other carriageway of a bridge beside (x, z): the nearest deck of this kind that is not
+   * the one at (x, z) itself (or not `own`), runs the opposite way, lies right beside it
+   * (at most 4 m of gap between the two decks' edges) and within 4 m of height. A ramp leaving
+   * the bridge is further away than that as soon as it splits off, so it is not a twin.
+   * Returns { d, x, z, y, s, own } or null.
+   */
+  twinDeck(x, z, kind, dx, dz, own = null) {
+    const g = DECK_CELL;
+    const cx = Math.floor(x / g); const cz = Math.floor(z / g);
+    const near = [];
+    for (let a = cx - 1; a <= cx + 1; a++) for (let b = cz - 1; b <= cz + 1; b++) for (const s of this.decks.get(`${a},${b}`) || []) if (s.kind === kind) near.push(s);
+    const proj = (s) => {
+      const sx = s.bx - s.ax; const sz = s.bz - s.az;
+      const l2 = sx * sx + sz * sz || 1e-9;
+      const t = Math.max(0, Math.min(1, ((x - s.ax) * sx + (z - s.az) * sz) / l2));
+      const px = s.ax + sx * t; const pz = s.az + sz * t;
+      return { d: Math.hypot(x - px, z - pz), x: px, z: pz, y: s.ay + (s.by - s.ay) * t, s };
+    };
+    let self = null;
+    if (own == null) {
+      for (const s of near) { const p = proj(s); if (!self || p.d < self.d) self = p; }
+      if (!self || self.d > 1) return null;
+      own = self.s.id;
+    } else {
+      for (const s of near) if (s.id === own) { const p = proj(s); if (!self || p.d < self.d) self = p; }
+    }
+    // twins carry traffic in opposite directions (OSM draws one-way carriageways in their
+    // direction of travel); a ramp splitting off runs the same way as its bridge
+    if (self) {
+      const sx = self.s.bx - self.s.ax; const sz = self.s.bz - self.s.az;
+      const l = Math.hypot(sx, sz) || 1;
+      dx = sx / l; dz = sz / l;
+    }
+    let best = null;
+    for (const s of near) {
+      if (s.id === own) continue;
+      const sx = s.bx - s.ax; const sz = s.bz - s.az;
+      const l = Math.hypot(sx, sz) || 1;
+      if ((sx * dx + sz * dz) / l > -0.9) continue;
+      const p = proj(s);
+      if (p.d > (self ? self.s.hw : 0) + s.hw + 4 || p.d < 2) continue;
+      if (self && Math.abs(p.y - self.y) > 4) continue;
+      if (!best || p.d < best.d) best = { ...p, own };
+    }
+    return best;
+  },
+
+  /**
+   * Blend a measured deck into the ground at its free ends: from the road on the ground, the deck
+   * climbs at most RAMP (a steep highway grade) until it meets its measured height, so there is
+   * never a step where a bridge starts (the lidar often reads an abutment or an approach viaduct
+   * higher than the road beside it). free: [start is free, end is free].
+   */
+  rampEnds(pts, ys, free) {
+    const out = ys.slice();
+    const n = pts.length;
+    for (const [k, dir] of [[0, 1], [n - 1, -1]]) {
+      if (!free[k === 0 ? 0 : 1]) continue;
+      const g = this.heightAt(pts[k][0], pts[k][1]);
+      let d = 0;
+      for (let i = k; i >= 0 && i < n; i += dir) {
+        if (i !== k) d += Math.hypot(pts[i][0] - pts[i - dir][0], pts[i][1] - pts[i - dir][1]);
+        const cap = g + RAMP * d;
+        if (cap >= out[i] && d > 0) break;
+        out[i] = Math.min(out[i], cap);
+      }
+    }
+    // never under the ground
+    return out.map((y, i) => Math.max(y, this.heightAt(pts[i][0], pts[i][1])));
   },
 
   /**
@@ -163,6 +258,22 @@ export const ground = {
     return null;
   },
 };
+
+/**
+ * Measured deck heights without single-reading spikes (a lamp post, a sign gantry or a truck in
+ * the lidar): a running median of 5, ends kept as measured so joined pieces still meet.
+ */
+function despike(ys) {
+  const n = ys.length;
+  if (n < 5) return ys.slice();
+  const out = ys.slice();
+  for (let i = 1; i < n - 1; i++) {
+    const r = Math.min(2, i, n - 1 - i);
+    const w = ys.slice(i - r, i + r + 1).sort((a, b) => a - b);
+    out[i] = w[r];
+  }
+  return out;
+}
 
 // Same light as the scene (main.js): hemisphere sky + sun from the north-west, high up.
 const SUN = new THREE.Vector3(-0.6, 1, 0.35).normalize();
