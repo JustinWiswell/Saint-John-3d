@@ -222,7 +222,6 @@ export class Terminal {
       numbered[c.fleet] = (numbered[c.fleet] || 0) + 1;
       return new CraneUnit(this, c, fleet[c.fleet], numbered[c.fleet], a2 != null && Math.abs(c.home - a2) < Math.abs(c.home) ? 'south' : 'north');
     });
-    for (const u of this.units) group.add(u.glow);
     const ends = [...this.cranes.map((c) => c.home), ...this.plans.flatMap((p) => [p.a - (shipType.length || 200) / 2, p.a + (shipType.length || 200) / 2])];
     const r0 = Math.min(...ends) - 40;
     const r1 = Math.max(...ends) + 40;
@@ -370,10 +369,6 @@ export class CraneUnit {
     this.spec = spec || {};
     this.where = where;
     this.name = `${this.spec.short ? this.spec.short.replace(/ pair$/, '') : 'Ship-to-shore'} crane ${n}`;
-    this.glow = new THREE.Mesh(flatQuad(), glowMaterial());
-    this.glow.matrixAutoUpdate = false;
-    this.glow.visible = false;
-    this.glow.renderOrder = 1;
   }
 
   /** A point given in crane terms (a along the quay from the crane, w out over the water), in world x/z. */
@@ -384,18 +379,8 @@ export class CraneUnit {
     return { x: quay.x + quay.along[0] * a - quay.land[0] * w, z: quay.z + quay.along[1] * a - quay.land[1] * w };
   }
 
-  update() {
-    if (!this.highlight) return;
-    const T = this.terminal;
-    const k = pulse();
-    this.glow.material.opacity = 0.45 + 0.35 * k;
-    // footprint: between the legs, from the landside back-reach out to the boom tip
-    const back = -2 - T.gauge - 16;
-    const out = (this.spec.outreach || 50) - 2;
-    const m = this.at(0, (back + out) / 2);
-    this.glow.matrix.makeRotationY(T.craneAng).multiply(S.makeScale(30, 1, out - back + 6)).setPosition(m.x, 0.35, m.z);
-    this.glow.matrixWorldNeedsUpdate = true;
-  }
+  // the terminal moves and draws the cranes; the selection sparkle (main.js) marks this one
+  update() {}
 
   get visible() { return true; }
   points() {

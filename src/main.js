@@ -753,10 +753,20 @@ function updateDriveCamera(dt) {
 }
 
 // ---------- main loop ----------
+// While nobody is touching the map, it is drawn 30 times a second instead of 60: ships and trains
+// still move smoothly, and the phone's GPU (and battery) does half the work. Touching, the camera
+// glide, the time lever and driving all get the full 60.
+let activeUntil = 0;
+const wake = () => { activeUntil = performance.now() + 1200; }; // covers the camera's glide to a stop
+for (const ev of ['pointerdown', 'pointermove', 'wheel']) canvas.addEventListener(ev, wake, { passive: true });
+window.addEventListener('keydown', wake);
+let tick = 0;
 const clock = new THREE.Timer();
 let frame = 0;
 let lastStreet = '';
 renderer.setAnimationLoop(() => {
+  const idle = (mode === 'map' || mode === 'place') && !fly && !scrub && performance.now() > activeUntil;
+  if (idle && (tick++ & 1)) return;
   clock.update();
   const dt = Math.min(0.05, clock.getDelta());
   frame++;
