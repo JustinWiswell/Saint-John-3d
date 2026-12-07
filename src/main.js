@@ -6,6 +6,8 @@ import { ParcelLayer, pointIn } from './parcels.js';
 import { VehicleSparkle } from './vehicle-sparkle.js';
 import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './maplink.js';
 import { TrafficLayer } from './traffic.js';
+import { createTelegraph } from './telegraph.js';
+import { localSeconds } from './traffic-sim.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = 0xa9c8e8;
@@ -100,6 +102,7 @@ function setMode(m) {
   show('drive-ui', m === 'drive');
   if (m !== 'map') showHint(false);
   show('traffic-bar', m === 'map' && trafficOn);
+  show('time-bar', m === 'map' && traffic.loaded);
   if (m !== 'map' && following) setFollowing(false);
   if (m !== 'map') closeCard();
   controls.enabled = m !== 'drive';
@@ -142,7 +145,7 @@ async function load() {
     $('loading-label').textContent = label;
   });
   if (data.generated) $('data-date').textContent = `Data from ${data.generated.slice(0, 10)}.`;
-  if (data.name) document.title = `${data.name} Property Finder`;
+  if (data.name) document.title = `${data.name} Digital Twin`;
 
   const [sx, sy] = data.start || [0, 0];
   const start = new THREE.Vector3(sx / 10, 0, -sy / 10);
@@ -179,7 +182,7 @@ let trafficLoading = null;
 function startTraffic() {
   if (!trafficLoading) {
     trafficLoading = traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`)
-      .then(() => { traffic.setVisible(true); show('btn-cruise', traffic.realCalls?.length > 0); return true; })
+      .then(() => { traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', (traffic.realCalls || []).some((c) => traffic.range && c.arrive >= localSeconds(traffic.range.min) && c.arrive <= localSeconds(traffic.range.max))); return true; })
       .catch((err) => { console.warn('No traffic data', err); trafficLoading = null; return false; });
   }
   return trafficLoading;
@@ -192,56 +195,77 @@ async function setTraffic(on) {
     if (!ok) { toast('Traffic data is not available in this version of the map.'); return; }
   }
   if (on) {
-    if (traffic.vehicles.length) showHint(mode === 'map', false, 'Hold ⏪ ⏩ to change time · tap a train or ship to follow');
+    if (traffic.vehicles.length) showHint(mode === 'map', false, 'Tap a train or ship to follow it');
     else toast('No railway, port or ferry found in the map area.');
   } else {
     showHint(false);
-    // back to the calm background: real time, now, nothing followed
-    setFollowing(false);
-    scrubStop();
-    traffic.setSpeed(1);
-    traffic.resetToNow();
-    lastClock = '';
+    setFollowing(false); // the clock is separate now: it stays wherever it was set
   }
   trafficOn = on;
   $('btn-traffic').classList.toggle('on', on);
   show('traffic-bar', mode === 'map' && on);
-  if (on) updateTrafficClock();
 }
 $('btn-traffic').addEventListener('click', () => setTraffic(!trafficOn));
-// Time scrubbing, like holding fast-forward on a video: hold ⏩ or ⏪ and time runs faster
-// the longer you hold (30x, then 2 min a second, 8 min ... up to 2 hours a second). Let go and it plays
-// on at normal speed from there. Tap the clock to come back to now.
-let scrub = null; // { dir, since }
-function scrubStart(dir, e) {
-  e.preventDefault();
-  scrub = { dir, since: performance.now() };
-  e.currentTarget.classList.add('on');
-  scrubTick();
+// Time: a ship's engine-order telegraph (see telegraph.js). Push the lever towards AHEAD and time
+// runs forward, towards ASTERN and it runs back; let go and it springs back to STOP (real time) from
+// wherever time got to. Tap the clock to come back to now.
+let scrub = false; // the lever is held
+createTelegraph($('telegraph'), {
+  onSpeed: (x) => { traffic.setSpeed(x); lastClock = ''; updateTrafficClock(); },
+  onHold: (on) => { scrub = on; lastClock = ''; updateTrafficClock(); },
+});
+const scrubLabel = (x) => (x >= 3600 ? `${(x / 3600).toFixed(x >= 36000 ? 0 : 1)} h/s` : x >= 60 ? `${Math.round(x / 60)} min/s` : `${Math.round(x)}×`);
+// Ship hops, like chapter skips on a video: jump to the next (or previous) real ship arrival or
+// departure, from the port's schedules and live AIS, and follow that ship.
+let shipEvents = [];
+const HOP_LEAD = { docks: 20 * 60, sails: 5 * 60 }; // land a little before, to watch it happen
+const hopAt = (e) => e.t - HOP_LEAD[e.verb];
+function buildShipEvents() {
+  shipEvents = [];
+  for (const c of [...(traffic.realCalls || []), ...(traffic.liveCalls || [])]) {
+    if (!c.ship) continue;
+    shipEvents.push({ t: c.arrive, verb: 'docks', c });
+    if (!c.open) shipEvents.push({ t: c.depart, verb: 'sails', c });
+  }
+  // only events the clock can reach: inside the span of the real ship data
+  const rg = traffic.range;
+  shipEvents = rg ? shipEvents.filter((e) => hopAt(e) >= localSeconds(rg.min) && e.t <= localSeconds(rg.max)) : [];
+  shipEvents.sort((p, q) => hopAt(p) - hopAt(q));
+  show('hop-row', shipEvents.length > 0);
 }
-function scrubStop() {
-  if (!scrub) return;
-  scrub = null;
-  document.querySelectorAll('#traffic-bar .scrub').forEach((o) => o.classList.remove('on'));
+const nextHop = (t) => shipEvents.find((e) => hopAt(e) > t + 30);
+const prevHop = (t) => { for (let k = shipEvents.length - 1; k >= 0; k--) if (hopAt(shipEvents[k]) < t - 30) return shipEvents[k]; return null; };
+// "CMA CGM SURABAYA" -> "CMA CGM Surabaya": short words stay as initials, the rest title case
+const shipName = (n) => (n === n.toUpperCase() ? n.split(' ').map((w) => (w.length <= 3 ? w : w[0] + w.slice(1).toLowerCase())).join(' ') : n);
+function inWords(sec) {
+  const s = Math.abs(sec);
+  const w = s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : s < 48 * 3600 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`;
+  return sec >= 0 ? `in ${w}` : `${w} ago`;
+}
+let hopText = '';
+function updateHops() {
+  if (!shipEvents.length) return;
+  const t = localSeconds(traffic.now());
+  const e = nextHop(t);
+  const txt = e ? `${shipName(e.c.ship)} ${e.verb} ${inWords(e.t - t)} ›` : 'No more ships on the schedule';
+  if (txt !== hopText) { $('hop-next').textContent = txt; hopText = txt; }
+  $('hop-next').disabled = !e;
+  $('hop-prev').disabled = !prevHop(t);
+}
+function hopTo(e) {
+  if (!e) return;
   traffic.setSpeed(1);
+  traffic.jumpTo(hopAt(e));
+  traffic.update();
+  const ship = traffic.vehicles.find((v) => v.state?.c === e.c);
+  if (ship) { if (!trafficOn) setTraffic(true); follow(ship, true); }
   lastClock = '';
   updateTrafficClock();
+  updateHops();
 }
-function scrubTick() {
-  if (!scrub) return;
-  const held = (performance.now() - scrub.since) / 1000;
-  const x = Math.min(7200, 30 * 4 ** held);
-  if (Math.abs(traffic.speed - scrub.dir * x) > 0.5) traffic.setSpeed(scrub.dir * x);
-}
-const scrubLabel = (x) => (x >= 3600 ? `${(x / 3600).toFixed(x >= 36000 ? 0 : 1)} h/s` : x >= 60 ? `${Math.round(x / 60)} min/s` : `${Math.round(x)}×`);
-for (const [id, dir] of [['btn-rew', -1], ['btn-ffw', 1]]) {
-  const el = $(id);
-  el.addEventListener('pointerdown', (e) => { el.setPointerCapture?.(e.pointerId); scrubStart(dir, e); });
-  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, scrubStop);
-  el.addEventListener('contextmenu', (e) => e.preventDefault());
-}
+$('hop-next').addEventListener('click', () => hopTo(nextHop(localSeconds(traffic.now()))));
+$('hop-prev').addEventListener('click', () => hopTo(prevHop(localSeconds(traffic.now()))));
 $('traffic-time').addEventListener('click', () => {
-  scrubStop();
   traffic.setSpeed(1);
   traffic.resetToNow();
   lastClock = '';
@@ -387,7 +411,10 @@ function updateTrafficClock() {
   let txt = d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
   if (offToday()) txt = `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${txt}`;
   const live = !scrub && Math.abs(traffic.now() - Date.now()) < 90000;
-  if (scrub) txt = `${scrubLabel(Math.abs(traffic.speed))} · ${offToday() ? `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ` : ''}${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
+  const edge = scrub ? traffic.atLimit() : 0;
+  if (scrub && !traffic.range) txt = 'No ship data to move through';
+  else if (edge) txt = `${edge > 0 ? 'End' : 'Start'} of ship data · ${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
+  else if (scrub) txt = `${scrubLabel(Math.abs(traffic.speed))} · ${offToday() ? `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ` : ''}${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
   else if (!live) txt = `${txt} ↺`; // not now: tap to come back
   $('traffic-time').classList.toggle('live', live);
   if (txt !== lastClock) { $('traffic-time').textContent = txt; lastClock = txt; }
@@ -508,7 +535,7 @@ function openArea() {
   const W = window.innerWidth;
   const H = window.innerHeight;
   const a = { left: 0, top: 0, right: W, bottom: H };
-  for (const el of [document.querySelector('#map-ui .topbar'), $('prop-hint')]) {
+  for (const el of [document.querySelector('#map-ui .topbar'), document.querySelector('#map-ui .toprow'), $('prop-hint'), $('veh-card')]) {
     if (!el || el.offsetParent === null || el.classList.contains('fading')) continue;
     a.top = Math.max(a.top, el.getBoundingClientRect().bottom);
   }
@@ -757,10 +784,12 @@ renderer.setAnimationLoop(() => {
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
   }
   traffic.update(); // always running (does nothing until loaded)
+  if (traffic.loaded) {
+    if (frame % (scrub ? 3 : 10) === 0) { updateTrafficClock(); updateHops(); }
+  }
   if (trafficOn) {
     if (following && mode === 'map') followVehicle();
-    scrubTick();
-    if (frame % 10 === 0) { updateTrafficClock(); updateCard(); }
+    if (frame % 10 === 0) updateCard();
   }
   renderer.render(scene, camera);
 });

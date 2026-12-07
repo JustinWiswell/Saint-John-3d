@@ -11,7 +11,7 @@ import {
 import {
   Path, trainPlan, ferryPlan, makeConsist, localSeconds, extendFlat,
   trapezoid, timedTrip, berthSchedule, containerTrainPlan, rand, realSchedule, avoiding, latestOf,
-  together, liveCallsFor,
+  together, liveCallsFor, isLiveFresh,
 } from './traffic-sim.js';
 import { YardSet } from './yards.js';
 import { Terminal } from './terminal.js';
@@ -416,6 +416,21 @@ export class TrafficLayer {
     const realKinds = new Set((h.calls || []).map((c) => c.kind));
     this.realCalls = [];
     this.liveCalls = [];
+    const liveFresh = isLiveFresh(this.live, Date.now());
+    this.liveFresh = liveFresh;
+    // How far the real ship data reaches: from the first arrival in it to the last known sailing.
+    // The clock can't be moved outside this (no simulating beyond the data).
+    this.range = null;
+    if (liveFresh) {
+      let lo = Infinity; let hi = -Infinity;
+      for (const c of this.live.calls) {
+        const a = Date.parse(c.arrive); const d = Date.parse(c.depart);
+        if (!(a > 0)) continue;
+        lo = Math.min(lo, a);
+        hi = Math.max(hi, a, c.open || !(d > a) ? a : d);
+      }
+      if (lo < hi) this.range = { min: lo, max: hi };
+    }
     h.berths.forEach((b, index) => {
       names.set(b.id, b.name);
       // the lane starts near the harbour mouth: carry it back out past the edge of the map
@@ -439,11 +454,15 @@ export class TrafficLayer {
         this.liveCalls.push(...liveSched.calls);
         ships.push({ sched: liveSched, type, kind: b.ships });
       }
-      if (type && !b.liveOnly && !realKinds.has(b.ships)) {
+      // Real ships replace the made-up ones: while the live feed is fresh (the port's daily report,
+      // DP World and the pilot board list every call), a cargo berth shows real ships only, and is
+      // empty between them. Simulated ships only fill in when the feed is stale or missing.
+      if (type && !b.liveOnly && !realKinds.has(b.ships) && !liveFresh) {
         const sched = avoiding(berthSchedule(index, type, trip.T), together(realSched, liveSched));
         schedules.set(b.id, liveSched ? latestOf([sched, liveSched]) : sched);
         ships.push({ sched, type, kind: b.ships });
-      } else if (b.liveOnly && liveSched) schedules.set(b.id, liveSched);
+      } else if (liveSched) schedules.set(b.id, liveSched);
+      else if (liveFresh && type) schedules.set(b.id, realSchedule([], trip.T)); // no real calls: berth stays empty
       for (const sh of ships) this.addBerthShip(b, path, trip, sh);
       if (b.tug && ships.length) this.addTugs(b, latestOf(ships.map((sh) => sh.sched)), ships[0].type);
     });
@@ -570,7 +589,21 @@ export class TrafficLayer {
   }
 
   /** Simulated time in ms. Anchored to the real clock, so it stays right even if frames are skipped. */
-  now() { return this.anchorSim + (Date.now() - this.anchorReal) * this.speed; }
+  now() {
+    const t = this.anchorSim + (Date.now() - this.anchorReal) * this.speed;
+    const r = this.range;
+    if (!r) return Date.now(); // no real data to move through: the clock stays at now
+    return Math.min(Math.max(t, Math.min(r.min, Date.now())), Math.max(r.max, Date.now()));
+  }
+  /** -1 or 1 when the clock is held at the start or end of the data, else 0. */
+  atLimit() {
+    const r = this.range;
+    if (!r) return 0;
+    const t = this.now();
+    if (t <= Math.min(r.min, Date.now()) + 1000) return -1;
+    if (t >= Math.max(r.max, Date.now()) - 1000) return 1;
+    return 0;
+  }
   setSpeed(x) {
     this.anchorSim = this.now();
     this.anchorReal = Date.now();

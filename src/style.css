@@ -18,7 +18,7 @@ button.round { width: 44px; height: 44px; padding: 0; border-radius: 50%; font-w
 
 .topbar { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
 .topbar > * { pointer-events: auto; }
-.title { background: rgba(255,255,255,.9); padding: 8px 14px; border-radius: 12px; font-weight: 700; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+.title { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; background: rgba(255,255,255,.9); padding: 7px 14px 6px; border-radius: 12px; font-weight: 700; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
 .bottombar { position: fixed; bottom: calc(env(safe-area-inset-bottom) + 34px); left: 0; right: 0; display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; padding: 0 12px; }
 .bottombar .primary { font-size: 20px; padding: 14px 28px; }
 .hint { position: fixed; top: calc(env(safe-area-inset-top) + 12px); left: 50%; transform: translateX(-50%); background: #1f6feb; color: #fff; padding: 10px 16px; border-radius: 12px; font-weight: 600; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
@@ -57,21 +57,36 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #prop-body .units td.n { text-align: right; font-variant-numeric: tabular-nums; }
 #prop-body .src { margin-top: 10px; font-size: 11px; color: #889; }
 @media (min-width: 700px) { #prop-card { left: auto; width: 380px; right: 12px; } }
-#prop-hint { top: calc(env(safe-area-inset-top) + 64px); background: #ffc400; color: #1c2430; transition: opacity .6s ease; white-space: normal; width: max-content; max-width: calc(100vw - 32px); text-align: center; }
+#prop-hint { top: calc(env(safe-area-inset-top) + 128px); background: #ffc400; color: #1c2430; transition: opacity .6s ease; white-space: normal; width: max-content; max-width: calc(100vw - 32px); text-align: center; }
 #prop-hint.fading { opacity: 0; pointer-events: none; }
 
-/* Driving is a secondary feature: a small button in the corner. */
-#btn-drive.secondary { position: fixed; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 34px); padding: 10px 14px; font-size: 15px; }
-
-/* Traffic layer: toggle above the Drive button, time controls bottom-left. */
-#btn-traffic.secondary { position: fixed; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 86px); padding: 10px 14px; font-size: 15px; }
-#traffic-bar { position: fixed; left: 12px; bottom: calc(env(safe-area-inset-bottom) + 34px); display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.92); padding: 6px 8px; border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
-#traffic-bar button { padding: 7px 10px; font-size: 14px; border-radius: 10px; box-shadow: none; background: #eef1f5; font-weight: 600; }
-#traffic-bar button.on { background: #ffc400; }
-#traffic-bar #traffic-time { flex: 1; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; font-size: 14px; background: #fff3c4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#traffic-bar #traffic-time.live { background: transparent; }
-#traffic-bar .scrub { font-size: 16px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-#veh-card { position: fixed; top: calc(env(safe-area-inset-top) + 64px); left: 50%; transform: translateX(-50%); width: min(92vw, 420px); display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 14px; padding: 8px 8px 8px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.2); border-left: 5px solid #ff1fcf; z-index: 12; }
+/* Second row under the title: 🚆 Traffic (with 🔍 🛳 when open) on the left, 🚗 Drive on the right. */
+.toprow { position: fixed; top: calc(env(safe-area-inset-top) + 76px); left: 12px; right: 12px; display: flex; align-items: center; gap: 8px; pointer-events: none; }
+.toprow > * { pointer-events: auto; }
+.toprow .spacer { flex: 1; pointer-events: none; }
+#btn-drive.secondary, #btn-traffic.secondary { padding: 10px 14px; font-size: 15px; }
+/* Time control: centred along the bottom. */
+#time-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 36px); flex-direction: column; gap: 4px; }
+#time-bar, #traffic-bar { display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.92); padding: 6px 8px; border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+#time-bar button, #traffic-bar button { padding: 7px 10px; font-size: 14px; border-radius: 10px; box-shadow: none; background: #eef1f5; font-weight: 600; }
+#time-bar button.on, #traffic-bar button.on { background: #ffc400; }
+#time-bar { width: max-content; max-width: calc(100vw - 24px); background: none !important; box-shadow: none !important; padding: 0 !important; }
+/* everything floats on the map: dark glass pills with white text */
+#time-bar button { background: rgba(16,22,32,.55) !important; color: #fff !important; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.25) !important; border-radius: 999px !important; }
+/* Ship's telegraph */
+#telegraph { width: 150px; line-height: 0; filter: drop-shadow(0 1px 3px rgba(0,0,0,.3)); }
+#telegraph .telegraph { width: 100%; height: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; overflow: visible; }
+#telegraph .telegraph.held { cursor: grabbing; }
+#telegraph .telegraph.held .lever { filter: drop-shadow(0 0 4px rgba(255,196,0,.9)); }
+/* the clock sits under the title, small; gold and tappable (back to now) when away from now */
+.title #traffic-time { padding: 0; margin: 1px 0 0; background: none; box-shadow: none; border-radius: 0; font-size: 12.5px; font-weight: 600; color: #556; font-variant-numeric: tabular-nums; text-align: left; white-space: nowrap; }
+.title #traffic-time:not(.live) { color: #b07a00; }
+#hop-row { display: flex; gap: 4px; max-width: calc(100vw - 40px); }
+#time-bar #hop-row button { padding: 5px 8px; font-size: 12.5px; }
+#time-bar #hop-next { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; font-weight: 600; }
+#time-bar #hop-row button:disabled { opacity: .4; }
+#traffic-bar { padding: 4px 6px; }
+#veh-card { position: fixed; top: calc(env(safe-area-inset-top) + 128px); left: 50%; transform: translateX(-50%); width: min(92vw, 420px); display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 14px; padding: 8px 8px 8px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.2); border-left: 5px solid #ff1fcf; z-index: 12; }
 #veh-card .veh-text { flex: 1; min-width: 0; }
 #veh-card #veh-name { font-size: 15px; }
 #veh-card #veh-status { font-size: 13px; color: #445; line-height: 1.3; }
@@ -81,7 +96,5 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #veh-card #veh-facts dd { margin: 0; color: #223; }
 #veh-card #veh-close { width: 34px; height: 34px; font-size: 14px; box-shadow: none; background: #eef1f5; flex: none; }
 /* With the traffic bar showing, it takes the full width at the bottom and the buttons sit above it */
-body:has(#traffic-bar:not(.hidden)) #traffic-bar { right: 12px; justify-content: space-between; }
-body:has(#traffic-bar:not(.hidden)) #btn-drive.secondary { bottom: calc(env(safe-area-inset-bottom) + 86px); }
-body:has(#traffic-bar:not(.hidden)) #btn-traffic.secondary { bottom: calc(env(safe-area-inset-bottom) + 138px); }
-#traffic-bar button { padding: 7px 9px; }
+#traffic-bar { bottom: calc(env(safe-area-inset-bottom) + 86px); } /* 🔍 🛳 sit above the clock, level with 🚆 Traffic */
+#time-bar button, #traffic-bar button { padding: 7px 9px; }
