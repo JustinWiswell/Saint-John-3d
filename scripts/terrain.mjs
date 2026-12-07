@@ -1,0 +1,256 @@
+// Real ground heights for the map: a regular height grid (metres above sea level) sampled from
+// the free lidar bare-earth model HRDEM (Natural Resources Canada, CanElevation series), which in
+// New Brunswick is built from the province's GeoNB lidar. It is read straight from the public
+// cloud-optimised GeoTIFF on AWS (no account, no key), only the few MB around the map are fetched.
+// Licence: Open Government Licence - Canada.
+//
+// The grid is shared by the app for drawing the ground and for putting everything on it, so a
+// road, a building or a car sits exactly on the drawn ground.
+import { makeProjection } from './osm-process.mjs';
+
+export const TERRAIN_ATTRIBUTION = 'Elevation: HRDEM (NRCan, from GeoNB lidar), Open Government Licence – Canada';
+
+// NAD83(CSRS) / Canada Atlas Lambert, the projection of the HRDEM mosaic
+const EPSG3979 = '+proj=lcc +lat_0=49 +lon_0=-95 +lat_1=49 +lat_2=77 +x_0=0 +y_0=0 +ellps=GRS80 +units=m +no_defs';
+const HRDEM = 'https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-mosaic-2m';
+// The mosaic is cut into 500 km tiles named <col>_<row> in its projection.
+const tileUrl = (ex, ey, kind) => `${HRDEM}/${Math.floor(ex / 500000) + 6}_${Math.floor(ey / 500000) + 3}-mosaic-2m-${kind}.tif`;
+const NODATA = -32767;
+
+/** Local map metres (x east, y north) -> [lat, lon]; the inverse of makeProjection. */
+export function unproject(proj, x, y) {
+  return [proj.lat0 + y / proj.mLat, proj.lon0 + x / proj.mLon];
+}
+
+/** Grid layout for the map rectangle: vertex (i, j) is at x = x0 + i*cell, world z = z0 + j*cell (z = -north). */
+export function gridFor(rect, cell) {
+  const minX = rect.minX / 10; const maxX = rect.maxX / 10;
+  const minY = rect.minY / 10; const maxY = rect.maxY / 10;
+  const nx = Math.ceil((maxX - minX) / cell) + 1;
+  const nz = Math.ceil((maxY - minY) / cell) + 1;
+  return { x0: minX, z0: -maxY, cell, nx, nz };
+}
+
+/**
+ * Download heights for every grid vertex. Each vertex gets the mean of the lidar cells within
+ * half a grid cell of it (a fair height for the patch of ground the vertex stands for).
+ * Returns the grid plus h: Float32Array (NaN where the lidar has no data).
+ */
+export async function downloadTerrain(bbox, cell, { log = console.log } = {}) {
+  const [{ fromUrl }, { default: proj4 }] = await Promise.all([import('geotiff'), import('proj4')]);
+  const proj = makeProjection(bbox);
+  const grid = gridFor({ minX: proj.rect.minX * 10, maxX: proj.rect.maxX * 10, minY: proj.rect.minY * 10, maxY: proj.rect.maxY * 10 }, cell);
+  const toLcc = proj4('EPSG:4326', EPSG3979);
+
+  // the map corners in the mosaic's projection, with a margin
+  let ex0 = Infinity; let ey0 = Infinity; let ex1 = -Infinity; let ey1 = -Infinity;
+  for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0], [0.5, 1], [0, 0.5], [1, 0.5]]) {
+    const [lat, lon] = unproject(proj, grid.x0 + x * (grid.nx - 1) * cell, -grid.z0 - y * (grid.nz - 1) * cell);
+    const [ex, ey] = toLcc.forward([lon, lat]);
+    ex0 = Math.min(ex0, ex); ex1 = Math.max(ex1, ex); ey0 = Math.min(ey0, ey); ey1 = Math.max(ey1, ey);
+  }
+  ex0 -= 2 * cell; ey0 -= 2 * cell; ex1 += 2 * cell; ey1 += 2 * cell;
+
+  const url = tileUrl(ex0, ey0, 'dtm');
+  if (url !== tileUrl(ex1, ey1, 'dtm')) throw new Error('map area straddles two HRDEM tiles (not handled)');
+  log(`Reading lidar elevation from ${url}`);
+  const tiff = await fromUrl(url);
+  // read at about a quarter of a grid cell (geotiff picks the matching overview level)
+  const res = Math.max(2, cell / 4);
+  const W = Math.ceil((ex1 - ex0) / res);
+  const H = Math.ceil((ey1 - ey0) / res);
+  const [band] = await tiff.readRasters({ bbox: [ex0, ey0, ex1, ey1], width: W, height: H, resampleMethod: 'nearest', fillValue: NODATA });
+
+  const h = new Float32Array(grid.nx * grid.nz);
+  const r = Math.max(1, Math.round(cell / 2 / res));
+  let missing = 0;
+  for (let j = 0; j < grid.nz; j++) {
+    for (let i = 0; i < grid.nx; i++) {
+      const [lat, lon] = unproject(proj, grid.x0 + i * cell, -(grid.z0 + j * cell));
+      const [ex, ey] = toLcc.forward([lon, lat]);
+      const pc = Math.floor((ex - ex0) / res);
+      const pr = Math.floor((ey1 - ey) / res);
+      let sum = 0; let n = 0;
+      for (let b = pr - r; b <= pr + r; b++) {
+        if (b < 0 || b >= H) continue;
+        for (let a = pc - r; a <= pc + r; a++) {
+          if (a < 0 || a >= W) continue;
+          const v = band[b * W + a];
+          if (v > -1000 && v < 10000) { sum += v; n++; }
+        }
+      }
+      h[j * grid.nx + i] = n ? sum / n : NaN;
+      if (!n) missing++;
+    }
+  }
+  log(`Elevation grid ${grid.nx} x ${grid.nz} at ${cell} m, ${missing} points without lidar data`);
+  return { ...grid, h };
+}
+
+/** Even-odd scanline fill of polygons on the grid. rings: arrays of [x, worldZ]. Calls fn(index). */
+export function fillRings(grid, rings, fn) {
+  let zMin = Infinity; let zMax = -Infinity;
+  for (const ring of rings) for (const p of ring) { zMin = Math.min(zMin, p[1]); zMax = Math.max(zMax, p[1]); }
+  const j0 = Math.max(0, Math.ceil((zMin - grid.z0) / grid.cell));
+  const j1 = Math.min(grid.nz - 1, Math.floor((zMax - grid.z0) / grid.cell));
+  for (let j = j0; j <= j1; j++) {
+    const z = grid.z0 + j * grid.cell;
+    const xs = [];
+    for (const ring of rings) {
+      for (let k = 0, m = ring.length - 1; k < ring.length; m = k++) {
+        const [ax, az] = ring[m]; const [bx, bz] = ring[k];
+        if ((az > z) !== (bz > z)) xs.push(ax + ((z - az) / (bz - az)) * (bx - ax));
+      }
+    }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const i0 = Math.max(0, Math.ceil((xs[k] - grid.x0) / grid.cell));
+      const i1 = Math.min(grid.nx - 1, Math.floor((xs[k + 1] - grid.x0) / grid.cell));
+      for (let i = i0; i <= i1; i++) fn(j * grid.nx + i);
+    }
+  }
+}
+
+/** Decimetre flat [x, north, ...] -> [[x, worldZ], ...] in metres. */
+const ringXZ = (flat) => {
+  const out = [];
+  for (let k = 0; k < flat.length; k += 2) out.push([flat[k] / 10, -flat[k + 1] / 10]);
+  return out;
+};
+
+function percentile(values, q) {
+  if (!values.length) return NaN;
+  const s = Float32Array.from(values).sort();
+  return s[Math.min(s.length - 1, Math.floor(q * s.length))];
+}
+
+/**
+ * Give every water area its surface height and dig the ground under it, so water lies flat and
+ * the shore rises out of it:
+ *  - sea, harbour and tidal river (lowest lidar ground in it near sea level): y = 0
+ *  - lakes and ponds: the lidar water surface (a low percentile of the heights inside)
+ *  - narrow streams running downhill (heights inside spread more than `slopeSpread`): d = 1,
+ *    drawn on the ground instead of flat
+ * Holes (islands) are left alone. Missing lidar heights become sea level first.
+ * Sets w.y or w.d on each water item, and changes terrain.h in place.
+ */
+export function fitWater(terrain, water, { below = 1.5, slopeSpread = 4, seaLevel = 1.5 } = {}) {
+  const { h } = terrain;
+  for (let k = 0; k < h.length; k++) if (Number.isNaN(h[k])) h[k] = 0;
+  const stats = { sea: 0, lakes: 0, streams: 0 };
+  for (const w of water) {
+    const rings = [ringXZ(w.p), ...(w.h || []).map(ringXZ)];
+    const idx = [];
+    fillRings(terrain, rings, (i) => idx.push(i));
+    const vals = idx.map((i) => h[i]);
+    const low = percentile(vals, 0.1);
+    const high = percentile(vals, 0.9);
+    let level;
+    if (!idx.length) { w.d = 1; stats.streams++; continue; } // too small to sample: lies on the ground
+    if (low < seaLevel) { level = 0; stats.sea++; } // sea, harbour, tidal river
+    else if (high - low > slopeSpread) { w.d = 1; stats.streams++; continue; }
+    else { level = Math.round(low * 10) / 10; stats.lakes++; }
+    if (level) w.y = level;
+    for (const i of idx) if (h[i] > level - below) h[i] = level - below;
+  }
+  return stats;
+}
+
+/** Heights as little-endian Int16 decimetres, the app's terrain.bin. */
+export function encodeHeights(h) {
+  const buf = Buffer.alloc(h.length * 2);
+  for (let k = 0; k < h.length; k++) buf.writeInt16LE(Math.max(-32000, Math.min(32000, Math.round(h[k] * 10))), k * 2);
+  return buf;
+}
+
+/**
+ * Bridge deck heights, measured: the lidar surface model (DSM, which keeps bridges, unlike the
+ * bare-earth model) read along each bridge's centre line. lines: [{ pts: [[x, north], ...] metres,
+ * kind, hw }]. Returns [{ k: kind, w: hw, p: [x, north, ...] decimetres every ~step m, h: [deck
+ * height dm, ...] }]. Where the DSM has no reading, or reads below the ground, the deck runs
+ * straight between its neighbours (or meets the ground at an end).
+ */
+export async function sampleDecks(bbox, lines, terrain, { step = 8, log = console.log } = {}) {
+  if (!lines.length) return [];
+  const [{ fromUrl }, { default: proj4 }] = await Promise.all([import('geotiff'), import('proj4')]);
+  const proj = makeProjection(bbox);
+  const toLcc = proj4('EPSG:4326', EPSG3979);
+  const tiffs = new Map();
+  const out = [];
+  const groundAt = (x, north) => sampleGrid(terrain, x, -north);
+  for (const line of lines) {
+    // points every `step` metres along the line
+    const pts = [];
+    for (let i = 0; i < line.pts.length; i++) {
+      const q = line.pts[i];
+      const p = pts[pts.length - 1];
+      if (p) {
+        const n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / step);
+        for (let k = 1; k < n; k++) pts.push([p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n]);
+      }
+      pts.push(q);
+    }
+    const lcc = pts.map(([x, y]) => { const [lat, lon] = unproject(proj, x, y); return toLcc.forward([lon, lat]); });
+    let ex0 = Infinity; let ey0 = Infinity; let ex1 = -Infinity; let ey1 = -Infinity;
+    for (const [ex, ey] of lcc) { ex0 = Math.min(ex0, ex); ex1 = Math.max(ex1, ex); ey0 = Math.min(ey0, ey); ey1 = Math.max(ey1, ey); }
+    ex0 = Math.floor(ex0 / 2) * 2 - 6; ey0 = Math.floor(ey0 / 2) * 2 - 6; ex1 = Math.ceil(ex1 / 2) * 2 + 6; ey1 = Math.ceil(ey1 / 2) * 2 + 6;
+    const url = tileUrl(ex0, ey0, 'dsm');
+    if (!tiffs.has(url)) tiffs.set(url, await fromUrl(url));
+    const W = Math.round((ex1 - ex0) / 2);
+    const H = Math.round((ey1 - ey0) / 2);
+    const [band] = await tiffs.get(url).readRasters({ bbox: [ex0, ey0, ex1, ey1], width: W, height: H, resampleMethod: 'nearest', fillValue: NODATA });
+    // median of the 3 x 3 lidar cells (6 m) at each point: the deck, not a lamp post or the water beside it
+    const hs = lcc.map(([ex, ey], i) => {
+      const c = Math.floor((ex - ex0) / 2);
+      const r = Math.floor((ey1 - ey) / 2);
+      const v = [];
+      for (let b = r - 1; b <= r + 1; b++) for (let a = c - 1; a <= c + 1; a++) {
+        const z = band[b * W + a];
+        if (b >= 0 && b < H && a >= 0 && a < W && z > -1000 && z < 10000) v.push(z);
+      }
+      if (v.length < 5) return NaN;
+      v.sort((p, q) => p - q);
+      const z = v[v.length >> 1];
+      const g = groundAt(pts[i][0], pts[i][1]);
+      return z < g + 0.3 ? NaN : z;
+    });
+    // ends with no reading sit on the ground; gaps filled in a straight line; a light running
+    // median for noise. (An end can be in mid-air: OSM often splits one bridge into pieces.)
+    if (Number.isNaN(hs[0])) hs[0] = groundAt(pts[0][0], pts[0][1]);
+    if (Number.isNaN(hs[hs.length - 1])) hs[hs.length - 1] = groundAt(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+    let missing = 0;
+    for (let i = 1; i < hs.length - 1; i++) {
+      if (!Number.isNaN(hs[i])) continue;
+      missing++;
+      let j = i + 1;
+      while (Number.isNaN(hs[j])) j++;
+      const a = hs[i - 1];
+      hs[i] = a + (hs[j] - a) / (j - i + 1);
+    }
+    const sm = hs.map((h, i) => {
+      if (i === 0 || i === hs.length - 1) return h;
+      const w = hs.slice(Math.max(0, i - 2), i + 3).sort((p, q) => p - q);
+      return w[w.length >> 1];
+    });
+    out.push({
+      k: line.kind, w: Math.round(line.hw * 10) / 10,
+      p: pts.flatMap(([x, y]) => [Math.round(x * 10), Math.round(y * 10)]),
+      h: sm.map((h) => Math.round(h * 10)),
+      missing,
+    });
+  }
+  log(`Bridge decks from the lidar surface model: ${out.length} bridges, highest ${Math.max(...out.map((d) => Math.max(...d.h) / 10)).toFixed(0)} m`);
+  return out.map(({ missing, ...d }) => d);
+}
+
+/** Height of the terrain grid at world (x, z) (same triangles as the app's ground.heightAt). */
+export function sampleGrid(t, x, z) {
+  let fx = Math.max(0, Math.min(t.nx - 1.0001, (x - t.x0) / t.cell));
+  let fz = Math.max(0, Math.min(t.nz - 1.0001, (z - t.z0) / t.cell));
+  const i = Math.floor(fx); const j = Math.floor(fz);
+  const u = fx - i; const v = fz - j;
+  const o = j * t.nx + i;
+  const h = t.h;
+  if (u >= v) return h[o] + u * (h[o + 1] - h[o]) + v * (h[o + t.nx + 1] - h[o + 1]);
+  return h[o] + v * (h[o + t.nx] - h[o]) + u * (h[o + t.nx + 1] - h[o + t.nx]);
+}

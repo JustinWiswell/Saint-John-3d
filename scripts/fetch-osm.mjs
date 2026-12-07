@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { processOverpass, makeProjection } from './osm-process.mjs';
 import { downloadParcels, parcelsToMap } from './parcels.mjs';
 import { processTraffic } from './traffic-process.mjs';
+import { downloadTerrain, fitWater, encodeHeights, sampleDecks, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -105,6 +106,36 @@ if (config.clearAreas?.length) {
   console.log(`Cleared ${cleared} out-of-date buildings from ${config.clearAreas.map((a) => a.name).join(', ')}`);
 }
 await mkdir(dirname(outFile), { recursive: true });
+
+// Real ground heights from lidar (a small binary grid next to map.json). Read straight from the
+// public HRDEM files on AWS (about 10 s, no key), so it isn't cached. If it fails the map is flat.
+let terrain = null;
+const bridgeLines = (items, kind, hw) => items.map((r) => {
+  const pts = [];
+  for (let i = 0; i < r.p.length; i += 2) pts.push([r.p[i] / 10, r.p[i + 1] / 10]);
+  return { pts, kind, hw: hw ?? r.w / 2 };
+});
+try {
+  const cell = config.terrainCell || 20;
+  terrain = await downloadTerrain(config.bbox, cell);
+  const w = fitWater(terrain, map.water);
+  console.log(`Water levels: ${w.sea} sea/harbour areas at 0 m, ${w.lakes} lakes and ponds at their own level, ${w.streams} streams on the ground`);
+  await writeFile(join(root, 'public/data/terrain.bin'), encodeHeights(terrain.h));
+  map.terrain = { file: 'terrain.bin', x0: terrain.x0, z0: terrain.z0, cell, nx: terrain.nx, nz: terrain.nz, scale: 0.1 };
+  map.attribution = `${map.attribution}; ${TERRAIN_ATTRIBUTION}`;
+  map.sources.push('hrdem');
+} catch (err) {
+  terrain = null;
+  console.warn(`Elevation unavailable, the ground will be flat: ${err.message}`);
+}
+// Road bridge decks measured from the lidar surface model (the app falls back to straight decks)
+if (terrain) {
+  try {
+    map.decks = await sampleDecks(config.bbox, bridgeLines(map.roads.filter((r) => (r.f || 0) & 2), 'road'), terrain);
+  } catch (err) {
+    console.warn(`Bridge deck heights unavailable, decks will run straight: ${err.message}`);
+  }
+}
 const text = JSON.stringify(map);
 await writeFile(outFile, text);
 console.log(
@@ -155,6 +186,13 @@ try {
   const callsFile = settings.harbour?.realCalls?.file;
   const callsCsv = callsFile ? await readFile(join(root, callsFile), 'utf8').catch(() => null) : null;
   const traffic = processTraffic(traw, config, settings, map, callsCsv);
+  if (terrain) {
+    try {
+      traffic.decks = await sampleDecks(config.bbox, bridgeLines(traffic.rail.filter((r) => r.b), 'rail', 2.5), terrain);
+    } catch (err) {
+      console.warn(`Railway bridge deck heights unavailable: ${err.message}`);
+    }
+  }
   const ttext = JSON.stringify(traffic);
   await writeFile(join(root, 'public/data/traffic.json'), ttext);
   const km = (traffic.routes[0]?.len || 0) / 1000;

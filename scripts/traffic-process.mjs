@@ -287,6 +287,7 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
       if (piece.pts.length < 2) continue;
       const item = { p: flat(piece.pts) };
       if (w.tags.service) item.s = 1;
+      if (w.tags.bridge && w.tags.bridge !== 'no') item.b = 1; // the deck runs between its ends
       rail.push(item);
     }
   }

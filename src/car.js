@@ -1,6 +1,7 @@
-// A simple arcade car: bicycle-model steering, stays on the flat ground,
-// stops when it hits a building, and slows down off the road.
+// A simple arcade car: bicycle-model steering, follows the hills (and bridge decks), stops
+// when it hits a building, and slows down off the road.
 import * as THREE from 'three';
+import { ground } from './ground.js';
 
 const WHEELBASE = 2.7;
 const MAX_SPEED = 27; // m/s, about 97 km/h
@@ -14,7 +15,9 @@ export class Car {
   constructor(world) {
     this.world = world;
     this.x = 0;
+    this.y = 0;
     this.z = 0;
+    this.pitch = 0; // nose up (+) or down, radians
     this.heading = 0; // radians, 0 = facing north (-z), positive = turned left
     this.speed = 0;
     this.steer = 0;
@@ -34,6 +37,7 @@ export class Car {
     this.heading = Math.atan2(-dirX, -dirZ);
     this.speed = 0;
     this.steer = 0;
+    this.y = this.surface(x, z, null);
     this.object.visible = true;
     this.sync();
   }
@@ -87,9 +91,23 @@ export class Car {
     this.sync(dt);
   }
 
+  /** Height of the road under (x, z): a bridge deck near the car's height, else the ground. */
+  surface(x, z, near) {
+    const deck = ground.deckAt(x, z, 'road', near);
+    return deck ?? ground.heightAt(x, z);
+  }
+
   sync(dt = 0) {
-    this.object.position.set(this.x, 0, this.z);
-    this.object.rotation.set(0, this.heading, 0);
+    // wheels on the road: height under the middle, tilt from the front and back axles
+    const y = this.surface(this.x, this.z, this.y);
+    const half = WHEELBASE / 2 + 0.3;
+    const yf = this.surface(this.x + this.fx * half, this.z + this.fz * half, y);
+    const yb = this.surface(this.x - this.fx * half, this.z - this.fz * half, y);
+    this.y = y;
+    const pitch = Math.atan2(yf - yb, half * 2);
+    this.pitch += (pitch - this.pitch) * Math.min(1, dt * 12 || 1);
+    this.object.position.set(this.x, y, this.z);
+    this.object.rotation.set(this.pitch, this.heading, 0, 'YXZ');
     const spin = this.speed * dt / 0.34;
     for (const w of this.object.userData.wheels) {
       w.rotation.x -= spin;

@@ -14,6 +14,8 @@ import {
   together, liveCallsFor, isLiveFresh, deckSlots, deckLoad, terminalPlan,
 } from './traffic-sim.js';
 import { YardSet } from './yards.js';
+import { ground, onGround, decksFromData } from './ground.js';
+import { joinLines } from './world.js';
 import { Terminal } from './terminal.js';
 
 // Live ship calls worked out from the free Open Waters AIS feed every 15 minutes by a GitHub
@@ -38,6 +40,7 @@ const TRACK_ORDER = -3.5; // above roads, below road markings (see LAYERS in wor
 // setHighlight(on), name, status(t, fmt).
 
 const bm = new THREE.Matrix4();
+const tilt = new THREE.Matrix4();
 const bt = new THREE.Matrix4();
 const bs = new THREE.Matrix4();
 const TM = new THREE.Matrix4();
@@ -115,12 +118,18 @@ class Train {
         ctr.x = cx; ctr.z = cz;
         ctr.on = this.layer.onMap(cx, cz);
         if (ctr.on) {
+          // on the rails: height under each truck, tilted on a grade
+          const y1 = ground.railY(p1.x, p1.z);
+          const y2 = ground.railY(p2.x, p2.z);
+          const cy = (y1 + y2) / 2;
+          ctr.y = cy + 3;
           anyOn = true;
           m.makeRotationY(Math.atan2(-(p2.z - p1.z), p2.x - p1.x));
-          m.setPosition(cx, 0, cz);
+          m.multiply(tilt.makeRotationZ(Math.atan2(y2 - y1, Math.hypot(p2.x - p1.x, p2.z - p1.z) || 1)));
+          m.setPosition(cx, cy, cz);
           if (glowOn) {
             gm.makeScale(c.len + 16, 1, 22).premultiply(m);
-            gm.elements[13] = 0.3;
+            gm.elements[13] = cy + 0.3;
             this.glow.setMatrixAt(c.index, gm);
           }
         } else {
@@ -358,13 +367,20 @@ export class TrafficLayer {
     // the map area in world coordinates; trains and ships outside it are hidden
     this.rect = R ? { minX: R.minX / 10, maxX: R.maxX / 10, minZ: -R.maxY / 10, maxZ: -R.minY / 10 } : null;
 
-    // track bed
+    // railway bridges (the lidar ground is bare earth, so under a bridge it is the river or the
+    // valley floor): measured deck heights, or else straight between the bridge's ends
+    const flatXZ = (p) => { const o = []; for (let i = 0; i < p.length; i += 2) o.push([p[i] / 10, -p[i + 1] / 10]); return o; };
+    if (data.decks?.length) ground.addDecks(decksFromData(data.decks)); // measured from lidar
+    else ground.addDecks(joinLines((data.rail || []).filter((r) => r.b).map((r) => ({ pts: flatXZ(r.p), hw: 2.5 }))).map((l) => ({ ...l, kind: 'rail' })));
+
+    // track bed, on the ground (or bridge)
     const pos = [];
-    for (const r of data.rail || []) ribbon(pos, r.p, r.s ? 1.4 : 1.8);
+    const bedY = (x, z) => ground.railY(x, z) + 0.18;
+    for (const r of data.rail || []) ribbon(pos, r.p, r.s ? 1.4 : 1.8, bedY, 10);
     if (pos.length) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      const m = new THREE.MeshBasicMaterial({ color: TRACK_COLOR, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
+      const m = onGround(new THREE.MeshBasicMaterial({ color: TRACK_COLOR, side: THREE.DoubleSide, depthWrite: false }));
       const mesh = new THREE.Mesh(g, m);
       mesh.renderOrder = TRACK_ORDER;
       mesh.matrixAutoUpdate = false;

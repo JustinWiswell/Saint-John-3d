@@ -2,16 +2,19 @@
 // for "nearest road" and "did the car hit a building" queries.
 //
 // World axes: x = east, z = south (so north is -z), y = up. Units are metres.
-// The ground is flat (y = 0) in this version: no terrain yet.
+// The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
+import { ground, onGround, decksFromData } from './ground.js';
 
 const CHUNK = 500; // metres per side of a mesh chunk
 
-// Flat layers are drawn first, without depth testing, in this order.
-// Everything solid sits above y = 0, so it always correctly covers them,
-// and the flat layers never flicker against each other.
+// The ground is drawn first. The layers lying on it (water, parks, roads...) follow in this
+// order, tested against the ground but not against each other, so they never flicker into the
+// ground or into each other, and hills still hide what is behind them. Each is lifted a little
+// and pulled towards the camera (onGround) so it stays on top of the ground under it.
 const LAYERS = {
-  ground: { order: -10, color: 0x9fb48a },
+  terrain: { order: -11, color: 0x9fb48a },
+  ground: { order: -12, color: 0x9fb48a },
   water: { order: -9, color: 0x4f86b5 },
   land: { order: -8, color: 0x9fb48a },
   park: { order: -7, color: 0x86ad6d },
@@ -22,7 +25,16 @@ const LAYERS = {
   road: { order: -5, color: 0x45484e },
   major: { order: -4, color: 0x3b3e44 },
   marking: { order: -3, color: 0xe8c547 },
+  bridge: { order: -2, color: 0x55585e },
 };
+// how far each layer sits above the ground (metres)
+const LIFT = { water: 0.3, land: 0.3, park: 0.3, wood: 0.3, scrub: 0.3, pitch: 0.3, path: 0.12, road: 0.15, major: 0.15, marking: 0.2, bridge: 0 };
+// longest edge of a draped piece (metres): short enough to follow the ground's shape, long
+// enough to stay cheap on a phone. Roads follow it closely; woods and parks (huge areas) more
+// loosely, sitting a little higher and pulled further towards the camera to make up for it.
+const DRAPE = 20;
+const DRAPE_AREA = 40;
+const AREA = new Set(['land', 'park', 'wood', 'scrub', 'pitch', 'water']);
 
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link']);
 const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
@@ -98,6 +110,7 @@ function areaXZ(pts) {
 }
 
 function addFlatPolygon(b, outer, holes, y = 0) {
+  const shade = [204, 204, 204];
   if (outer.length < 3) return;
   const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
   const holeV = (holes || []).filter((h) => h.length >= 3).map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
@@ -109,7 +122,7 @@ function addFlatPolygon(b, outer, holes, y = 0) {
   }
   const all = contour.concat(...holeV);
   const base = b.nv;
-  for (const p of all) b.vert(p.x, y, p.y);
+  for (const p of all) b.vert(p.x, y, p.y, shade);
   for (const [i, j, k] of tris) b.tri(base + i, base + j, base + k);
 }
 
@@ -126,14 +139,126 @@ export class World {
     this.gridSize = 40;
     this.materials = {};
     this.buildingMeshes = [];
+    this.terrainBlocks = [];
+  }
+
+  /**
+   * The ground mesh, in blocks of 24 x 24 grid cells. Each block has a full-detail version and a
+   * half-detail one (every other grid point) for when it is far away, plus a short skirt hanging
+   * down from its edges so the two never leave a gap where they meet.
+   */
+  addTerrain() {
+    const { nx, nz, cell, x0, z0 } = ground;
+    const B = 24;
+    const mat = this.material('terrain');
+    this.terrainBlocks = [];
+    for (let bj = 0; bj < nz - 1; bj += B) {
+      for (let bi = 0; bi < nx - 1; bi += B) {
+        const i1 = Math.min(nx - 1, bi + B);
+        const j1 = Math.min(nz - 1, bj + B);
+        const w = i1 - bi + 1;
+        const h = j1 - bj + 1;
+        const pos = [];
+        const col = [];
+        for (let j = bj; j <= j1; j++) {
+          for (let i = bi; i <= i1; i++) {
+            pos.push(x0 + i * cell, ground.at(i, j), z0 + j * cell);
+            const s = Math.round(Math.min(255, (255 * ground.shadeVertex(i, j)) / 1.25));
+            col.push(s, s, s);
+          }
+        }
+        // skirt: a copy of the edge points, 12 m lower
+        const edge = [];
+        for (let i = 0; i < w; i++) edge.push([i, 0]);
+        for (let j = 1; j < h; j++) edge.push([w - 1, j]);
+        for (let i = w - 2; i >= 0; i--) edge.push([i, h - 1]);
+        for (let j = h - 2; j > 0; j--) edge.push([0, j]);
+        const skirt0 = pos.length / 3;
+        for (const [i, j] of edge) {
+          const o = (j * w + i) * 3;
+          pos.push(pos[o], pos[o + 1] - 12, pos[o + 2]);
+          col.push(col[o], col[o + 1], col[o + 2]);
+        }
+        const index = (step) => {
+          const idx = [];
+          const cols = [];
+          for (let i = 0; i < w - 1; i += step) cols.push(i);
+          cols.push(w - 1);
+          const rows = [];
+          for (let j = 0; j < h - 1; j += step) rows.push(j);
+          rows.push(h - 1);
+          // split along the (0,0)-(1,1) diagonal, like ground.heightAt
+          for (let r = 0; r < rows.length - 1; r++) {
+            for (let c = 0; c < cols.length - 1; c++) {
+              const a = rows[r] * w + cols[c];
+              const b = rows[r] * w + cols[c + 1];
+              const d = rows[r + 1] * w + cols[c];
+              const e = rows[r + 1] * w + cols[c + 1];
+              idx.push(a, b, e, a, e, d);
+            }
+          }
+          // the skirt all round (on the points this detail level uses)
+          const used = edge.map(([i, j], k) => ((cols.includes(i) && rows.includes(j)) ? k : -1)).filter((k) => k >= 0);
+          for (let k = 0; k < used.length; k++) {
+            const p = used[k];
+            const q = used[(k + 1) % used.length];
+            const [pi, pj] = edge[p];
+            const [qi, qj] = edge[q];
+            const top0 = pj * w + pi;
+            const top1 = qj * w + qi;
+            idx.push(top0, top1, skirt0 + q, top0, skirt0 + q, skirt0 + p);
+          }
+          return idx;
+        };
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(col), 3, true));
+        geo.setIndex(index(1));
+        geo.computeBoundingSphere();
+        const far = new THREE.BufferGeometry();
+        far.setAttribute('position', geo.attributes.position);
+        far.setAttribute('color', geo.attributes.color);
+        far.setIndex(index(2));
+        far.boundingSphere = geo.boundingSphere;
+        const block = { cx: x0 + ((bi + i1) / 2) * cell, cz: z0 + ((bj + j1) / 2) * cell, meshes: [] };
+        for (const g of [geo, far]) {
+          const m = new THREE.Mesh(g, mat);
+          m.renderOrder = LAYERS.terrain.order;
+          m.matrixAutoUpdate = false;
+          m.updateMatrixWorld(true);
+          this.scene.add(m);
+          block.meshes.push(m);
+        }
+        block.meshes[1].visible = false;
+        this.terrainBlocks.push(block);
+      }
+    }
+  }
+
+  /** Bridge decks for the roads, so the car (and the road ribbon) can cross over valleys and water. */
+  addBridges(roads, decks) {
+    if (decks?.length) { ground.addDecks(decksFromData(decks)); return; } // measured from lidar
+    const lines = joinLines(roads.filter((r) => (r.f || 0) & 2).map((r) => ({ pts: toXZ(r.p), hw: r.w / 2 })));
+    ground.addDecks(lines.map((l) => ({ ...l, kind: 'road' })));
   }
 
   material(layer) {
     if (!this.materials[layer]) {
-      const m = new THREE.MeshBasicMaterial({ color: LAYERS[layer].color, side: THREE.DoubleSide, depthTest: false, depthWrite: false });
-      this.materials[layer] = m;
+      // vertex colours carry the hill shading (1 = flat ground in full light)
+      const solid = layer === 'terrain' || layer === 'ground' || layer === 'bridge';
+      const m = new THREE.MeshBasicMaterial({ color: LAYERS[layer].color, vertexColors: layer !== 'ground', side: THREE.DoubleSide, depthWrite: solid });
+      // vertex colours hold shade / 1.25 (room for sunlit slopes), so the colour is 1.25x
+      if (layer !== 'ground') m.color.multiplyScalar(1.25);
+      this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'bridge' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
     }
     return this.materials[layer];
+  }
+
+  /** Vertex on the ground at (x, z), lifted by `lift`, shaded for the slope. */
+  gv(b, x, z, lift) {
+    const s = Math.round(Math.min(255, 255 * ground.shadeAt(x, z) / 1.25));
+    SH[0] = SH[1] = SH[2] = s;
+    return b.vert(x, ground.heightAt(x, z) + lift, z, SH);
   }
 
   chunk(x, z, global = false) {
@@ -149,7 +274,7 @@ export class World {
 
   builder(x, z, layer, global = false) {
     const c = this.chunk(x, z, global);
-    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer === 'buildings');
+    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground');
     return c.builders[layer];
   }
 
@@ -161,14 +286,16 @@ export class World {
     this.rect = { minX: r.minX / 10, maxX: r.maxX / 10, minZ: -r.maxY / 10, maxZ: -r.minY / 10 };
     const tick = () => new Promise((res) => requestAnimationFrame(() => res()));
 
-    // ground
+    // ground: flat beyond the map's edges, real hills inside
     const R = this.rect;
     const groundGeo = new THREE.PlaneGeometry(R.maxX - R.minX + 4000, R.maxZ - R.minZ + 4000);
     groundGeo.rotateX(-Math.PI / 2);
-    const ground = new THREE.Mesh(groundGeo, this.material('ground'));
-    ground.position.set((R.minX + R.maxX) / 2, 0, (R.minZ + R.maxZ) / 2);
-    ground.renderOrder = LAYERS.ground.order;
-    this.scene.add(ground);
+    const plane = new THREE.Mesh(groundGeo, this.material('ground'));
+    plane.position.set((R.minX + R.maxX) / 2, ground.ready ? -3 : 0, (R.minZ + R.maxZ) / 2);
+    plane.renderOrder = LAYERS.ground.order;
+    this.scene.add(plane);
+    if (ground.ready) this.addTerrain();
+    this.addBridges(data.roads || [], data.decks);
 
     onProgress(0.05, 'Water and parks');
     await tick();
@@ -193,6 +320,7 @@ export class World {
     onProgress(0.92, 'Uploading to graphics');
     await tick();
     const bMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+
     for (const c of this.chunks.values()) {
       for (const [layer, b] of Object.entries(c.builders)) {
         if (b.empty) continue;
@@ -224,17 +352,51 @@ export class World {
     cz /= outer.length;
     // big areas (sea, river) are never hidden by distance
     const big = maxX - minX > CHUNK || maxZ - minZ > CHUNK;
-    addFlatPolygon(this.builder(cx, cz, layer, big), outer, holes);
+    const b = this.builder(cx, cz, layer, big);
+    // water lies flat at its own level (lakes above the sea); streams and everything else lie on the ground
+    if (!ground.ready || (layer === 'water' && !item.d)) addFlatPolygon(b, outer, holes, item.y || 0);
+    else this.addDraped(b, outer, holes, LIFT[layer] ?? 0.05);
+  }
+
+  /** A polygon laid on the ground: triangulated, then split into small triangles that follow it. */
+  addDraped(b, outer, holes, lift) {
+    const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
+    const holeV = (holes || []).filter((h) => h.length >= 3).map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
+    let tris;
+    try { tris = THREE.ShapeUtils.triangulateShape(contour, holeV); } catch { return; }
+    const all = contour.concat(...holeV);
+    const stack = [];
+    for (const [i, j, k] of tris) {
+      stack.push(all[i].x, all[i].y, all[j].x, all[j].y, all[k].x, all[k].y);
+      while (stack.length) {
+        const cz = stack.pop(); const cx = stack.pop();
+        const bz = stack.pop(); const bx = stack.pop();
+        const az = stack.pop(); const ax = stack.pop();
+        const ab = (bx - ax) ** 2 + (bz - az) ** 2;
+        const bc = (cx - bx) ** 2 + (cz - bz) ** 2;
+        const ca = (ax - cx) ** 2 + (az - cz) ** 2;
+        const m = Math.max(ab, bc, ca);
+        if (m <= DRAPE_AREA * DRAPE_AREA) {
+          b.tri(this.gv(b, ax, az, lift), this.gv(b, bx, bz, lift), this.gv(b, cx, cz, lift));
+          continue;
+        }
+        // split the longest edge in half (both triangles sharing it split it the same way)
+        if (m === ab) { const mx = (ax + bx) / 2; const mz = (az + bz) / 2; stack.push(ax, az, mx, mz, cx, cz, mx, mz, bx, bz, cx, cz); }
+        else if (m === bc) { const mx = (bx + cx) / 2; const mz = (bz + cz) / 2; stack.push(ax, az, bx, bz, mx, mz, ax, az, mx, mz, cx, cz); }
+        else { const mx = (cx + ax) / 2; const mz = (cz + az) / 2; stack.push(ax, az, bx, bz, mx, mz, mx, mz, bx, bz, cx, cz); }
+      }
+    }
   }
 
   addRoad(road) {
     const f = road.f || 0;
-    // Tunnels are drawn as normal streets: the ground is flat, and in the city they
-    // are short covered stretches under buildings (which are raised over them).
+    // Tunnels are drawn as normal streets on the ground: in the city they are short covered
+    // stretches under buildings (which are raised over them).
     const all = toXZ(road.p);
     if (all.length < 2) return;
     if (!(f & 8)) this.indexRoad(road, all);
-    const dense = densify(all, 100);
+    // short pieces so the ribbon follows the hills
+    const dense = densify(all, ground.ready ? DRAPE : 100);
     // split long roads so each piece lands in the chunk it is in
     let piece = [dense[0]];
     let len = 0;
@@ -242,33 +404,58 @@ export class World {
       len += Math.hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]);
       piece.push(dense[i]);
       if (len > 150 && i < dense.length - 1) {
-        this.addRoadPiece(road, piece);
-        piece = [dense[i]];
+        this.addRoadPiece(road, piece, piece[0] === dense[0], false);
+        // the next piece overlaps this one by a step, so the join needs no cap
+        piece = [dense[i - 1], dense[i]];
         len = 0;
       }
     }
-    this.addRoadPiece(road, piece);
+    this.addRoadPiece(road, piece, piece[0] === dense[0], true);
   }
 
-  addRoadPiece(road, pts) {
+  addRoadPiece(road, pts, first = true, last = true) {
     const f = road.f || 0;
     const drivable = !(f & 8);
-    const layer = !drivable ? 'path' : MAJOR.has(road.k) ? 'major' : 'road';
+    // a bridge deck runs straight between its ends (see ground.addDecks), drawn solid
+    const bridge = ground.ready && f & 2;
+    const layer = bridge ? 'bridge' : !drivable ? 'path' : MAJOR.has(road.k) ? 'major' : 'road';
     const hw = road.w / 2;
     const mid = pts[Math.floor(pts.length / 2)];
     const b = this.builder(mid[0], mid[1], layer);
-    ribbon(b, pts, hw);
+    const lift = LIFT[layer];
+    // y at a point: the deck for a bridge, else the ground (each vertex on its own spot)
+    const ys = bridge ? pts.map(([x, z]) => (ground.deckAt(x, z, 'road') ?? ground.heightAt(x, z)) + 0.05) : null;
+    const put = (bb, x, z, i, up) => (ys ? bb.vert(x, ys[i] + up, z, FULL) : this.gv(bb, x, z, lift + up));
+    ribbon(b, pts, hw, put);
+    // a bridge's deck edge: a dark band down each side, so it reads as a bridge from the side
+    if (ys) {
+      for (const side of [1, -1]) {
+        for (let i = 0; i < pts.length - 1; i++) {
+          const [ax, az] = pts[i]; const [bx, bz] = pts[i + 1];
+          const l = Math.hypot(bx - ax, bz - az) || 1;
+          const nx = (-(bz - az) / l) * hw * side; const nz = ((bx - ax) / l) * hw * side;
+          const v = b.vert(ax + nx, ys[i], az + nz, EDGE);
+          b.vert(bx + nx, ys[i + 1], bz + nz, EDGE);
+          b.vert(bx + nx, ys[i + 1] - 1.8, bz + nz, EDGE);
+          b.vert(ax + nx, ys[i] - 1.8, az + nz, EDGE);
+          b.tri(v, v + 1, v + 2);
+          b.tri(v, v + 2, v + 3);
+        }
+      }
+    }
     // round-ish caps so joins and intersections look filled
-    disc(b, pts[0], hw);
-    disc(b, pts[pts.length - 1], hw);
+    if (first) disc(b, pts, 0, hw, put);
+    if (last) disc(b, pts, pts.length - 1, hw, put);
     for (let i = 1; i < pts.length - 1; i++) {
-      if (turnAngle(pts[i - 1], pts[i], pts[i + 1]) > 0.5) disc(b, pts[i], hw);
+      if (turnAngle(pts[i - 1], pts[i], pts[i + 1]) > 0.5) disc(b, pts, i, hw, put);
     }
     if (drivable && CENTER_LINE.has(road.k) && !(f & 1) && road.w >= 6) {
       const solid = MAJOR.has(road.k);
       const m = this.builder(mid[0], mid[1], 'marking');
-      if (solid) ribbon(m, pts, 0.12);
-      else dashes(m, pts, 0.1, 3, 6);
+      const up = LIFT.marking - lift;
+      const putM = (bb, x, z, i) => put(bb, x, z, i, up);
+      if (solid) ribbon(m, pts, 0.12, putM);
+      else dashes(m, pts, 0.1, 3, 6, putM);
     }
   }
 
@@ -299,19 +486,24 @@ export class World {
     if (outer.length < 3) return;
     if (areaXZ(outer) > 0) outer.reverse(); // walls face outward
     const holes = (item.h || []).map(toXZ).filter((h) => h.length >= 3).map((h) => (areaXZ(h) < 0 ? h.reverse() : h));
-    const bottom = item.m || 0;
-    const top = Math.max(bottom + 2, item.z || 8);
-
     let cx = 0;
     let cz = 0;
     let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
+    // heights are above the lowest ground the building stands on (lidar heights are measured
+    // that way), so on a slope the walls reach down to the low side and the roof stays level
+    let base = Infinity;
     for (const [x, z] of outer) {
       cx += x; cz += z;
       if (x < minX) minX = x; if (x > maxX) maxX = x;
       if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+      base = Math.min(base, ground.heightAt(x, z));
     }
     cx /= outer.length;
     cz /= outer.length;
+    base = Math.min(base, ground.heightAt(cx, cz));
+    const lift = item.m || 0;
+    const bottom = base + lift;
+    const top = base + Math.max(lift + 2, item.z || 8);
     const b = this.builder(cx, cz, 'buildings');
     const hash = (index * 2654435761) >>> 0;
     const wall = rgb8(WALL_COLORS[hash % WALL_COLORS.length]);
@@ -350,7 +542,7 @@ export class World {
     // collision index (outer ring only)
     const flat = new Float32Array(outer.length * 2);
     outer.forEach(([x, z], i) => { flat[i * 2] = x; flat[i * 2 + 1] = z; });
-    const bld = { pts: flat, minX, maxX, minZ, maxZ, bottom, top };
+    const bld = { pts: flat, minX, maxX, minZ, maxZ, bottom, top, lift };
     const g = this.gridSize;
     for (let x = Math.floor(minX / g); x <= Math.floor(maxX / g); x++) {
       for (let z = Math.floor(minZ / g); z <= Math.floor(maxZ / g); z++) {
@@ -429,7 +621,7 @@ export class World {
     const list = this.bldGrid.get(`${Math.floor(x / g)},${Math.floor(z / g)}`);
     if (!list) return false;
     for (const b of list) {
-      if (b.bottom > 2.5) continue; // raised parts (overhangs, skywalks) don't block the street
+      if (b.lift > 2.5) continue; // raised parts (overhangs, skywalks) don't block the street
       if (x < b.minX - radius || x > b.maxX + radius || z < b.minZ - radius || z > b.maxZ + radius) continue;
       if (pointInPoly(x, z, b.pts) || distToPoly(x, z, b.pts) < radius) return true;
     }
@@ -443,6 +635,13 @@ export class World {
       if (c.global) continue;
       const vis = Math.hypot(c.cx - x, c.cz - z) < lim;
       for (const m of c.meshes) m.visible = vis;
+    }
+    // the ground: full detail nearby, half detail further away
+    const fine = Math.max(1800, maxDist * 0.35);
+    for (const b of this.terrainBlocks) {
+      const d = Math.hypot(b.cx - x, b.cz - z);
+      b.meshes[0].visible = d < fine;
+      b.meshes[1].visible = d >= fine && d < lim;
     }
   }
 }
@@ -468,7 +667,49 @@ function turnAngle(a, b, c) {
   return d;
 }
 
-function ribbon(b, pts, hw, y = 0) {
+/**
+ * Join polylines that meet end to end into longer lines (a bridge drawn in OSM as several pieces
+ * becomes one, so its deck runs from the real ends). items: [{ pts, hw }].
+ */
+export function joinLines(items) {
+  const key = (p) => `${Math.round(p[0] * 10)},${Math.round(p[1] * 10)}`;
+  const ends = new Map();
+  const add = (k, it) => { if (!ends.has(k)) ends.set(k, []); ends.get(k).push(it); };
+  for (const it of items) { add(key(it.pts[0]), it); add(key(it.pts[it.pts.length - 1]), it); }
+  const used = new Set();
+  const out = [];
+  const other = (k, it) => {
+    const list = ends.get(k);
+    return list.length === 2 ? list.find((o) => o !== it && !used.has(o)) : null;
+  };
+  for (const it of items) {
+    if (used.has(it)) continue;
+    used.add(it);
+    let pts = it.pts.slice();
+    let hw = it.hw;
+    // grow forwards, then backwards, through ends shared by exactly two pieces
+    for (let dir = 0; dir < 2; dir++) {
+      for (;;) {
+        const k = key(pts[pts.length - 1]);
+        const o = other(k, it);
+        if (!o) break;
+        used.add(o);
+        hw = Math.max(hw, o.hw);
+        const op = key(o.pts[0]) === k ? o.pts : o.pts.slice().reverse();
+        pts = pts.concat(op.slice(1));
+      }
+      pts.reverse();
+    }
+    out.push({ pts, hw });
+  }
+  return out;
+}
+
+const SH = [255, 255, 255];
+const FULL = [204, 204, 204]; // shade 1 (vertex colours are scaled by 1/1.25)
+const EDGE = [130, 130, 130]; // bridge sides, in shadow
+
+function ribbon(b, pts, hw, put) {
   const n = pts.length;
   const base = b.nv;
   for (let i = 0; i < n; i++) {
@@ -486,8 +727,8 @@ function ribbon(b, pts, hw, y = 0) {
     if (ml < 1e-6) { mx = n1x; mz = n1z; } else { mx /= ml; mz /= ml; }
     const cos = mx * n1x + mz * n1z;
     const scale = Math.min(2.5, 1 / Math.max(cos, 0.4));
-    b.vert(p[0] + mx * hw * scale, y, p[1] + mz * hw * scale);
-    b.vert(p[0] - mx * hw * scale, y, p[1] - mz * hw * scale);
+    put(b, p[0] + mx * hw * scale, p[1] + mz * hw * scale, i, 0);
+    put(b, p[0] - mx * hw * scale, p[1] - mz * hw * scale, i, 0);
   }
   for (let i = 0; i < n - 1; i++) {
     const a = base + i * 2;
@@ -496,16 +737,17 @@ function ribbon(b, pts, hw, y = 0) {
   }
 }
 
-function disc(b, p, r, y = 0, seg = 10) {
-  const c = b.vert(p[0], y, p[1]);
+function disc(b, pts, k, r, put, seg = 8) {
+  const p = pts[k];
+  const c = put(b, p[0], p[1], k, 0);
   for (let i = 0; i < seg; i++) {
     const a = (i / seg) * Math.PI * 2;
-    b.vert(p[0] + Math.cos(a) * r, y, p[1] + Math.sin(a) * r);
+    put(b, p[0] + Math.cos(a) * r, p[1] + Math.sin(a) * r, k, 0);
   }
   for (let i = 0; i < seg; i++) b.tri(c, c + 1 + i, c + 1 + ((i + 1) % seg));
 }
 
-function dashes(b, pts, hw, on, off) {
+function dashes(b, pts, hw, on, off, put) {
   let phase = 0;
   for (let i = 0; i < pts.length - 1; i++) {
     const [ax, az] = pts[i];
@@ -522,10 +764,10 @@ function dashes(b, pts, hw, on, off) {
       if (inDash && step > 0.05) {
         const x0 = ax + ux * s; const z0 = az + uz * s;
         const x1 = ax + ux * (s + step); const z1 = az + uz * (s + step);
-        const v = b.vert(x0 - uz * hw, 0, z0 + ux * hw);
-        b.vert(x0 + uz * hw, 0, z0 - ux * hw);
-        b.vert(x1 - uz * hw, 0, z1 + ux * hw);
-        b.vert(x1 + uz * hw, 0, z1 - ux * hw);
+        const v = put(b, x0 - uz * hw, z0 + ux * hw, i);
+        put(b, x0 + uz * hw, z0 - ux * hw, i);
+        put(b, x1 - uz * hw, z1 + ux * hw, i + 1);
+        put(b, x1 + uz * hw, z1 - ux * hw, i + 1);
         b.tri(v, v + 1, v + 3);
         b.tri(v, v + 3, v + 2);
       }

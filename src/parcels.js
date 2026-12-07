@@ -1,5 +1,9 @@
 // Property lines on the ground, and lookup of the property under a tap.
 import * as THREE from 'three';
+import { ground, onGround } from './ground.js';
+
+const LINE_STEP = 12; // metres: lot lines are split this finely so they follow the hills
+const onLot = (x, z) => ground.heightAt(x, z) + 0.3;
 
 const CELL = 500; // decimetres (50 m) per index cell
 
@@ -25,7 +29,16 @@ export class ParcelLayer {
       for (let k = 0; k < n; k++) {
         const x = pts[k * 2]; const y = pts[k * 2 + 1];
         const j = (k + 1) % n;
-        pos.push(x / 10, 0.05, -y / 10, pts[j * 2] / 10, 0.05, -pts[j * 2 + 1] / 10);
+        const ax = x / 10; const az = -y / 10;
+        const bx = pts[j * 2] / 10; const bz = -pts[j * 2 + 1] / 10;
+        const steps = ground.ready ? Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / LINE_STEP)) : 1;
+        let px = ax; let pz = az; let py = onLot(ax, az);
+        for (let s = 1; s <= steps; s++) {
+          const qx = ax + ((bx - ax) * s) / steps; const qz = az + ((bz - az) * s) / steps;
+          const qy = onLot(qx, qz);
+          pos.push(px, py, pz, qx, qy, qz);
+          px = qx; pz = qz; py = qy;
+        }
         if (x < minX) minX = x; if (x > maxX) maxX = x;
         if (y < minY) minY = y; if (y > maxY) maxY = y;
       }
@@ -45,7 +58,7 @@ export class ParcelLayer {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    this.lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xfff3c4 }));
+    this.lines = new THREE.LineSegments(geo, onGround(new THREE.LineBasicMaterial({ color: 0xfff3c4 })));
     this.lines.visible = this.visible;
     this.scene.add(this.lines);
 
@@ -98,13 +111,23 @@ export class ParcelLayer {
     for (let k = 0; k < p.p.length; k += 2) shape.push(new THREE.Vector2(p.p[k] / 10, -p.p[k + 1] / 10));
     const tris = THREE.ShapeUtils.triangulateShape(shape, []);
     const pos = [];
-    for (const t of tris) for (const i of t) pos.push(shape[i].x, 0.06, shape[i].y);
+    // small triangles, so the fill lies on the hills
+    const put = (x, z) => pos.push(x, onLot(x, z) - 0.1, z);
+    const split = (ax, az, bx, bz, cx, cz) => {
+      const ab = Math.hypot(bx - ax, bz - az); const bc = Math.hypot(cx - bx, cz - bz); const ca = Math.hypot(ax - cx, az - cz);
+      const m = Math.max(ab, bc, ca);
+      if (m <= LINE_STEP || !ground.ready) { put(ax, az); put(bx, bz); put(cx, cz); return; }
+      if (m === ab) { const mx = (ax + bx) / 2; const mz = (az + bz) / 2; split(ax, az, mx, mz, cx, cz); split(mx, mz, bx, bz, cx, cz); }
+      else if (m === bc) { const mx = (bx + cx) / 2; const mz = (bz + cz) / 2; split(ax, az, bx, bz, mx, mz); split(ax, az, mx, mz, cx, cz); }
+      else { const mx = (cx + ax) / 2; const mz = (cz + az) / 2; split(ax, az, bx, bz, mx, mz); split(mx, mz, bx, bz, cx, cz); }
+    };
+    for (const [i, j, k] of tris) split(shape[i].x, shape[i].y, shape[j].x, shape[j].y, shape[k].x, shape[k].y);
     const fill = new THREE.BufferGeometry();
     fill.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    this.highlight.add(new THREE.Mesh(fill, new THREE.MeshBasicMaterial({
+    this.highlight.add(new THREE.Mesh(fill, onGround(new THREE.MeshBasicMaterial({
       color: 0xff2bd6, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
-    })));
-    this.lot = new Sparkle(this.highlight, shape, 0);
+    }))));
+    this.lot = new Sparkle(this.highlight, shape, onLot);
     this.highlight.visible = true;
   }
 
@@ -143,16 +166,32 @@ export class ParcelLayer {
 /**
  * A glowing magenta outline with sparkles that rise from it and fade, drifting along it.
  * Used for the selected lot (on the ground) and the selected building (at roof height).
+ * y: a height, or a function (x, z) -> height for an outline lying on the ground.
  */
 export class Sparkle {
   constructor(group, shape, y) {
     this.group = group;
+    if (typeof y === 'function') {
+      // split long sides so the outline follows the hills
+      const dense = [];
+      for (let i = 0; i < shape.length; i++) {
+        const a = shape[i];
+        const b = shape[(i + 1) % shape.length];
+        const n = ground.ready ? Math.max(1, Math.ceil(a.distanceTo(b) / LINE_STEP)) : 1;
+        for (let k = 0; k < n; k++) dense.push(new THREE.Vector2(a.x + ((b.x - a.x) * k) / n, a.y + ((b.y - a.y) * k) / n));
+      }
+      shape = dense;
+      this.ys = shape.map((p) => y(p.x, p.y));
+      this.y = 0;
+    } else {
+      this.ys = null;
+      this.y = y;
+    }
     this.shape = shape;
-    this.y = y;
     this.glowWidth = 0; // rebuilt for the current zoom in update()
-    this.glow = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
+    this.glow = new THREE.Mesh(new THREE.BufferGeometry(), onGround(new THREE.MeshBasicMaterial({
       vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
-    }));
+    })));
     group.add(this.glow);
 
     const n = shape.length;
@@ -186,7 +225,7 @@ export class Sparkle {
   update(dt, w, pulse) {
     if (Math.abs(w - this.glowWidth) > this.glowWidth * 0.15) {
       this.glow.geometry.dispose();
-      this.glow.geometry = glowBand(this.shape, w, this.y + 0.12);
+      this.glow.geometry = glowBand(this.shape, w, this.ys || this.y + 0.12);
       this.glowWidth = w;
     }
     this.glow.material.opacity = pulse;
@@ -213,7 +252,8 @@ export class Sparkle {
       const len = cum[lo + 1] - cum[lo] || 1;
       const t = (p.s - cum[lo]) / len;
       pos[i * 3] = a.x + (b.x - a.x) * t + p.jx * w * 0.4;
-      pos[i * 3 + 1] = this.y + 0.2 + p.life * rise;
+      const base = this.ys ? this.ys[lo] + (this.ys[(lo + 1) % shape.length] - this.ys[lo]) * t : this.y;
+      pos[i * 3 + 1] = base + 0.2 + p.life * rise;
       pos[i * 3 + 2] = a.y + (b.y - a.y) * t + p.jz * w * 0.4;
       const fade = Math.sin(Math.PI * p.life); // fade in, then out
       col[i * 4] = 1; col[i * 4 + 1] = 0.45 - p.life * 0.35; col[i * 4 + 2] = 0.9 - p.life * 0.1; col[i * 4 + 3] = fade;
@@ -251,7 +291,7 @@ function sparkTexture() {
  * A band along a closed ring: bright in the middle (on the property line),
  * fading to nothing on both sides, so it reads as a soft glow.
  */
-function glowBand(ring, w, y) {
+function glowBand(ring, w, yv) {
   const n = ring.length;
   const pos = [];
   const col = [];
@@ -273,7 +313,10 @@ function glowBand(ring, w, y) {
     // five rows across the band: edge, soft, core, soft, edge
     const rows = [[-1, glow, 0], [-0.18, glow, 0.55], [0, core, 1], [0.18, glow, 0.55], [1, glow, 0]];
     for (const [t, c, alpha] of rows) {
-      pos.push(p.x + mx * w * t * k, y, p.y + my * w * t * k);
+      const x = p.x + mx * w * t * k;
+      const z = p.y + my * w * t * k;
+      // on the ground: each vertex on the ground under it, so a wide glow doesn't cut into a slope
+      pos.push(x, Array.isArray(yv) ? ground.heightAt(x, z) + 0.4 : yv, z);
       col.push(c.r, c.g, c.b, alpha);
     }
   }

@@ -1,0 +1,203 @@
+// The shape of the ground: real heights from lidar (public/data/terrain.bin, made at build time
+// by scripts/terrain.mjs), shared by everything that stands on it.
+//
+// The heights are a regular grid. The ground mesh is drawn from the same grid split into the
+// same triangles that heightAt() interpolates, so anything placed with heightAt() sits exactly
+// on the drawn ground. Without the file (older data) the ground is flat at y = 0.
+//
+// Bridges: the ground model is bare earth (bridges removed). Deck heights come with the data,
+// measured from the lidar surface model (see sampleDecks in scripts/terrain.mjs); without them
+// a deck runs straight from one end to the other. deckAt() finds a road or rail deck under a point.
+import * as THREE from 'three';
+
+const DECK_CELL = 40;
+
+export const ground = {
+  ready: false,
+  x0: 0, z0: 0, cell: 20, nx: 0, nz: 0,
+  h: null,
+  decks: new Map(), // grid key -> [deck segment]
+
+  /** Load the height grid described by meta = map.json "terrain". */
+  async load(url, meta) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`terrain ${res.status}`);
+    const buf = await res.arrayBuffer();
+    const raw = new Int16Array(buf);
+    if (raw.length !== meta.nx * meta.nz) throw new Error('terrain size mismatch');
+    const h = new Float32Array(raw.length);
+    const k = meta.scale || 0.1;
+    for (let i = 0; i < raw.length; i++) h[i] = raw[i] * k;
+    Object.assign(this, { x0: meta.x0, z0: meta.z0, cell: meta.cell, nx: meta.nx, nz: meta.nz, h, ready: true });
+  },
+
+  /** Ground height at (x, z), on the same triangles the ground mesh draws. */
+  heightAt(x, z) {
+    if (!this.ready) return 0;
+    const { nx, nz, cell, h } = this;
+    let fx = (x - this.x0) / cell;
+    let fz = (z - this.z0) / cell;
+    fx = fx < 0 ? 0 : fx > nx - 1.0001 ? nx - 1.0001 : fx;
+    fz = fz < 0 ? 0 : fz > nz - 1.0001 ? nz - 1.0001 : fz;
+    const i = Math.floor(fx);
+    const j = Math.floor(fz);
+    const u = fx - i;
+    const v = fz - j;
+    const o = j * nx + i;
+    const h00 = h[o];
+    const h11 = h[o + nx + 1];
+    // each cell is split along its (0,0)-(1,1) diagonal
+    if (u >= v) return h00 + u * (h[o + 1] - h00) + v * (h11 - h[o + 1]);
+    return h00 + v * (h[o + nx] - h00) + u * (h11 - h[o + nx]);
+  },
+
+  /** Ground height at grid vertex (i, j). */
+  at(i, j) {
+    i = i < 0 ? 0 : i >= this.nx ? this.nx - 1 : i;
+    j = j < 0 ? 0 : j >= this.nz ? this.nz - 1 : j;
+    return this.h[j * this.nx + i];
+  },
+
+  /** Lighting for a point of the ground: 1 on flat ground, darker on slopes facing away from the sun. */
+  shadeAt(x, z) {
+    if (!this.ready) return 1;
+    const d = this.cell;
+    const gx = (this.heightAt(x + d, z) - this.heightAt(x - d, z)) / (2 * d);
+    const gz = (this.heightAt(x, z + d) - this.heightAt(x, z - d)) / (2 * d);
+    return shade(gx, gz);
+  },
+
+  /** Shade of grid vertex (i, j), from its neighbours. */
+  shadeVertex(i, j) {
+    const d = 2 * this.cell;
+    return shade((this.at(i + 1, j) - this.at(i - 1, j)) / d, (this.at(i, j + 1) - this.at(i, j - 1)) / d);
+  },
+
+  /**
+   * Add bridge decks. lines: [{ pts: [[x, z], ...], kind: 'road' | 'rail', hw, ys? }]. With ys
+   * (measured deck heights, one per point) the deck follows them; without, it runs straight from
+   * the ground at one end to the ground at the other (lines already joined into whole bridges).
+   */
+  addDecks(lines) {
+    for (const line of lines) {
+      const { pts, kind, hw } = line;
+      if (pts.length < 2) continue;
+      let ys = line.ys;
+      if (!ys) {
+        const cum = [0];
+        for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+        const L = cum[cum.length - 1] || 1;
+        const y0 = this.heightAt(pts[0][0], pts[0][1]);
+        const y1 = this.heightAt(pts[pts.length - 1][0], pts[pts.length - 1][1]);
+        ys = pts.map((p, i) => Math.max(y0 + ((y1 - y0) * cum[i]) / L, this.heightAt(p[0], p[1]) + 0.3));
+      }
+      for (let i = 1; i < pts.length; i++) {
+        const seg = { ax: pts[i - 1][0], az: pts[i - 1][1], ay: ys[i - 1], bx: pts[i][0], bz: pts[i][1], by: ys[i], kind, hw };
+        const pad = hw + 2;
+        const g = DECK_CELL;
+        for (let a = Math.floor((Math.min(seg.ax, seg.bx) - pad) / g); a <= Math.floor((Math.max(seg.ax, seg.bx) + pad) / g); a++) {
+          for (let b = Math.floor((Math.min(seg.az, seg.bz) - pad) / g); b <= Math.floor((Math.max(seg.az, seg.bz) + pad) / g); b++) {
+            const k = `${a},${b}`;
+            let list = this.decks.get(k);
+            if (!list) this.decks.set(k, (list = []));
+            list.push(seg);
+          }
+        }
+      }
+    }
+  },
+
+  /**
+   * Height of a bridge deck of this kind over (x, z), or null. With near (a height), only a deck
+   * within 4 m of it counts, so a car under a bridge stays under it.
+   */
+  deckAt(x, z, kind, near = null) {
+    const list = this.decks.get(`${Math.floor(x / DECK_CELL)},${Math.floor(z / DECK_CELL)}`);
+    if (!list) return null;
+    let best = null;
+    let bestD = Infinity;
+    for (const s of list) {
+      if (s.kind !== kind) continue;
+      const dx = s.bx - s.ax;
+      const dz = s.bz - s.az;
+      const l2 = dx * dx + dz * dz || 1e-9;
+      const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / l2));
+      const d = Math.hypot(x - (s.ax + dx * t), z - (s.az + dz * t));
+      if (d > s.hw + 1) continue;
+      const y = s.ay + (s.by - s.ay) * t;
+      if (near != null && Math.abs(y - near) > 4) continue;
+      if (d < bestD) { bestD = d; best = y; }
+    }
+    return best;
+  },
+
+  /** Height of the rails at (x, z): on a railway bridge, its deck, else the ground. */
+  railY(x, z) {
+    const d = this.decks.size ? this.deckAt(x, z, 'rail') : null;
+    return d ?? this.heightAt(x, z);
+  },
+
+  /** Where a ray first meets the ground (or null). Marches in half-cell steps, then refines. */
+  intersectRay(ray, out = new THREE.Vector3(), maxDist = 30000) {
+    if (!this.ready) {
+      if (Math.abs(ray.direction.y) < 1e-9) return null;
+      const t = -ray.origin.y / ray.direction.y;
+      return t > 0 ? ray.at(t, out) : null;
+    }
+    const o = ray.origin;
+    const d = ray.direction;
+    const step = this.cell / 2;
+    let prev = 0;
+    const above = (t) => o.y + d.y * t - this.heightAt(o.x + d.x * t, o.z + d.z * t);
+    if (above(0) < 0) return null;
+    for (let t = step; t < maxDist; t += step) {
+      if (above(t) < 0) {
+        let lo = prev; let hi = t;
+        for (let k = 0; k < 20; k++) { const m = (lo + hi) / 2; if (above(m) < 0) hi = m; else lo = m; }
+        return ray.at(hi, out);
+      }
+      prev = t;
+      // past the lowest ground and heading up: no hit
+      if (d.y >= 0 && o.y + d.y * t > 400) return null;
+    }
+    return null;
+  },
+};
+
+// Same light as the scene (main.js): hemisphere sky + sun from the north-west, high up.
+const SUN = new THREE.Vector3(-0.6, 1, 0.35).normalize();
+const FLAT = 0.45 + 0.55 * SUN.y;
+function shade(gx, gz) {
+  // slopes are shaded as if twice as steep, so hills read clearly from above
+  gx *= 2; gz *= 2;
+  // surface normal of y = h(x, z) is (-gx, 1, -gz) normalised
+  const l = Math.hypot(gx, 1, gz);
+  const ndl = (-gx * SUN.x + SUN.y - gz * SUN.z) / l;
+  const sky = 0.45 * (0.6 + 0.4 / l); // steeper slopes see less sky
+  return Math.min(1.25, (sky + 0.55 * Math.max(0, ndl)) / FLAT);
+}
+
+/**
+ * Make a material draw on top of the ground it lies on: pulls every vertex towards the camera
+ * by a small fraction of its distance (the picture doesn't change, only the depth), so a road
+ * or a park never flickers into the ground under it, near or far.
+ */
+export function onGround(material, f = 0.0025) {
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `#include <project_vertex>\nmvPosition.xyz *= ${(1 - f).toFixed(5)};\ngl_Position = projectionMatrix * mvPosition;`,
+    );
+  };
+  material.customProgramCacheKey = () => `onGround${f}`;
+  return material;
+}
+
+/** Decks as stored in map.json / traffic.json ({ k, w, p: [x, north] dm, h: dm }) -> addDecks lines. */
+export function decksFromData(list = []) {
+  return list.map((d) => {
+    const pts = [];
+    for (let i = 0; i < d.p.length; i += 2) pts.push([d.p[i] / 10, -d.p[i + 1] / 10]);
+    return { pts, ys: d.h.map((h) => h / 10), kind: d.k, hw: d.w };
+  });
+}
