@@ -503,7 +503,7 @@ function openArea() {
   const W = window.innerWidth;
   const H = window.innerHeight;
   const a = { left: 0, top: 0, right: W, bottom: H };
-  for (const el of [document.querySelector('#map-ui .topbar'), $('prop-hint')]) {
+  for (const el of [document.querySelector('#map-ui .topbar'), document.querySelector('#map-ui .toprow'), $('prop-hint'), $('veh-card')]) {
     if (!el || el.offsetParent === null || el.classList.contains('fading')) continue;
     a.top = Math.max(a.top, el.getBoundingClientRect().bottom);
   }

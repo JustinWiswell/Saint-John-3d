@@ -57,22 +57,25 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #prop-body .units td.n { text-align: right; font-variant-numeric: tabular-nums; }
 #prop-body .src { margin-top: 10px; font-size: 11px; color: #889; }
 @media (min-width: 700px) { #prop-card { left: auto; width: 380px; right: 12px; } }
-#prop-hint { top: calc(env(safe-area-inset-top) + 64px); background: #ffc400; color: #1c2430; transition: opacity .6s ease; white-space: normal; width: max-content; max-width: calc(100vw - 32px); text-align: center; }
+#prop-hint { top: calc(env(safe-area-inset-top) + 116px); background: #ffc400; color: #1c2430; transition: opacity .6s ease; white-space: normal; width: max-content; max-width: calc(100vw - 32px); text-align: center; }
 #prop-hint.fading { opacity: 0; pointer-events: none; }
 
-/* Driving is a secondary feature: a small button in the corner. */
-#btn-drive.secondary { position: fixed; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 34px); padding: 10px 14px; font-size: 15px; }
-
-/* Traffic layer: toggle above the Drive button, time controls bottom-left. */
-#btn-traffic.secondary { position: fixed; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 86px); padding: 10px 14px; font-size: 15px; }
-#time-bar, #traffic-bar { position: fixed; left: 12px; bottom: calc(env(safe-area-inset-bottom) + 34px); display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.92); padding: 6px 8px; border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+/* Second row under the title: 🚆 Traffic (with 🔍 🛳 when open) on the left, 🚗 Drive on the right. */
+.toprow { position: fixed; top: calc(env(safe-area-inset-top) + 64px); left: 12px; right: 12px; display: flex; align-items: center; gap: 8px; pointer-events: none; }
+.toprow > * { pointer-events: auto; }
+.toprow .spacer { flex: 1; pointer-events: none; }
+#btn-drive.secondary, #btn-traffic.secondary { padding: 10px 14px; font-size: 15px; }
+/* Time control: centred along the bottom. */
+#time-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 34px); }
+#time-bar, #traffic-bar { display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.92); padding: 6px 8px; border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
 #time-bar button, #traffic-bar button { padding: 7px 10px; font-size: 14px; border-radius: 10px; box-shadow: none; background: #eef1f5; font-weight: 600; }
 #time-bar button.on, #traffic-bar button.on { background: #ffc400; }
-#time-bar { max-width: calc(100vw - 150px); }
+#time-bar { width: max-content; max-width: calc(100vw - 24px); }
+#traffic-bar { padding: 4px 6px; }
 #time-bar #traffic-time { flex: 1; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; font-size: 14px; background: #fff3c4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #time-bar #traffic-time.live { background: transparent; }
 #time-bar .scrub { font-size: 16px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-#veh-card { position: fixed; top: calc(env(safe-area-inset-top) + 64px); left: 50%; transform: translateX(-50%); width: min(92vw, 420px); display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 14px; padding: 8px 8px 8px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.2); border-left: 5px solid #ff1fcf; z-index: 12; }
+#veh-card { position: fixed; top: calc(env(safe-area-inset-top) + 116px); left: 50%; transform: translateX(-50%); width: min(92vw, 420px); display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 14px; padding: 8px 8px 8px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.2); border-left: 5px solid #ff1fcf; z-index: 12; }
 #veh-card .veh-text { flex: 1; min-width: 0; }
 #veh-card #veh-name { font-size: 15px; }
 #veh-card #veh-status { font-size: 13px; color: #445; line-height: 1.3; }
