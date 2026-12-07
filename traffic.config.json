@@ -232,6 +232,22 @@
       ]
     }
   },
+  "trucks": {
+    "comment": "Container trucks to and from the DP World terminal. Estimates, not tracked trucks: about 60% of the terminal's boxes go by road (40% by rail, see harbour.terminal), so the trucks follow the same crane plan as the stacks: export boxes trucked in over the days before each container ship, import boxes trucked out over the days after. That works out to roughly 150 to 350 trucks a weekday and 40,000 to 90,000 trips a year (Justin's estimate from 2025 cargo volumes). The gate is where the terminal's access road leaves the roundabout on Gateway Street; gate hours are an estimate. Destinations are simulated: the main truck routes off the map, shared out by share.",
+    "name": "Container truck",
+    "gate": { "lat": 45.25991, "lon": -66.06695 },
+    "roadShare": 0.6,
+    "dualShare": 0.3,
+    "baseTrucksPerWeekday": 25,
+    "hours": { "weekday": [6, 22], "saturday": [7, 15], "saturdayWeight": 0.4, "sunday": null },
+    "dwellMinutes": [5, 12],
+    "exits": [
+      { "name": "Route 1 west", "to": "St. Stephen, the US border or Fredericton", "lat": 45.22981, "lon": -66.135, "share": 0.45 },
+      { "name": "Route 1 east", "to": "Sussex, Moncton and Halifax", "lat": 45.315, "lon": -66.03808, "share": 0.35 },
+      { "name": "Grandview Avenue", "to": "East Saint John industrial parks", "lat": 45.29111, "lon": -65.985, "share": 0.12 },
+      { "name": "Rothesay Avenue", "to": "McAllister and Rothesay", "lat": 45.315, "lon": -66.02579, "share": 0.08 }
+    ]
+  },
   "yards": {
     "comment": "Stored rail cars and yard switching. Track comes from OpenStreetMap (railway=rail with service=yard/siding/spur). Each track goes to the nearest anchor below within its radius. fill = share of the yard's room that is usually taken: Island Yard's comes from the 2020 GeoNB aerial photo; the others are estimates. Car counts and switching moves are simulated.",
     "carPitch": 19,

@@ -17,6 +17,7 @@ import { YardSet } from './yards.js';
 import { ground, onGround, decksFromData } from './ground.js';
 import { joinLines } from './world.js';
 import { Terminal } from './terminal.js';
+import { TruckFleet } from './trucks.js';
 
 // Live ship calls worked out from the free Open Waters AIS feed every 15 minutes by a GitHub
 // Action (scripts/live-ships.mjs), kept on the repo's live-data branch. Public data, no key.
@@ -392,7 +393,23 @@ export class TrafficLayer {
     this.buildContainerTrain(data.routes?.find((r) => r.name === 'container'), settings.harbour, harbour);
     this.buildFerry(data.ferry, settings.ferry);
     this.buildTerminal(data.harbour, settings.harbour, harbour);
+    // level crossings in world metres (x, z)
+    this.crossings = (data.crossings || []).map(([x, y]) => [x / 10, -y / 10]);
     this.buildYards(data.yards, settings.yards);
+    this.buildTrucks(data.trucks, settings, harbour);
+  }
+
+  /** Container trucks between the terminal gate and the main roads off the map. */
+  buildTrucks(data, settings, harbour) {
+    const tc = settings.harbour?.terminal;
+    const sched = harbour?.schedules?.get(tc?.berth);
+    if (!data?.exits?.length || !data.slots?.length || !sched) return;
+    // ships at the second berth (real ones only) bring trucks too
+    const s2 = harbour.schedules.get(tc.secondBerth);
+    const both = s2 ? { around: (a, b) => [...sched.around(a, b), ...s2.around(a, b)] } : sched;
+    this.trucks = new TruckFleet(this, data, settings.trucks, tc, both);
+    this.vehicles.push(this.trucks);
+    this.vehicles.push(...this.trucks.stackers);
   }
 
   buildMainTrain(route, cfg = {}) {
@@ -457,7 +474,7 @@ export class TrafficLayer {
 
   buildYards(yards, cfg) {
     if (!yards?.length) return;
-    this.yardSet = new YardSet(this.group, yards, cfg || {});
+    this.yardSet = new YardSet(this.group, yards, cfg || {}, this.crossings);
     this.vehicles.push(...this.yardSet.yards);
   }
 
@@ -708,7 +725,8 @@ export class TrafficLayer {
     const p = new THREE.Vector3();
     let best = null;
     let bd = maxPx;
-    for (const v of this.vehicles) {
+    const trucks = this.trucks && !shipsOnly ? this.trucks.visibleTrucks() : [];
+    for (const v of [...this.vehicles, ...trucks]) {
       const ship = v instanceof Ship;
       if (shipsOnly && !ship) continue;
       // Ships win close calls: they sit under the cranes and over big harbour lots, and are

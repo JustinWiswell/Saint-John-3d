@@ -199,6 +199,7 @@ try {
   console.log(`Wrote traffic.json: ${(ttext.length / 1e3).toFixed(0)} kB, ${traffic.rail.length} track pieces, ` +
     `${traffic.routes.length} train routes (${traffic.routes.map((r) => `${r.name} ${(r.len / 1000).toFixed(1)} km`).join(', ')}), ` +
     `harbour: ${traffic.harbour ? `${traffic.harbour.berths.length} berths with lanes (${traffic.harbour.berths.map((b) => `${b.id} ${b.laneLen} m${b.tug ? ' +tugs' : ''}`).join(', ')}), OSM names matched: ${traffic.harbour.osmMatched.join(', ') || 'none'}, real calls: ${traffic.harbour.calls.length}${traffic.harbour.problems.length ? `, problems: ${traffic.harbour.problems.join('; ')}` : ''}` : 'none'}, ` +
+    `trucks: ${traffic.trucks ? `${traffic.trucks.exits.map((e) => `${e.name} ${(e.out.len / 1000).toFixed(1)} km`).join(', ')}, ${traffic.trucks.slots.length} yard spots` : 'none'}${traffic.truckProblems?.length ? ` (${traffic.truckProblems.join('; ')})` : ''}, ` +
     `yards: ${(traffic.yards || []).map((y) => `${y.name} ${y.tracks.length} tracks/${y.tracks.reduce((a, t) => a + t.cap, 0)} cars`).join(', ') || 'none'}${traffic.yardProblems?.length ? ` (${traffic.yardProblems.length} tracks need a switchback or have no way in)` : ''}, ` +
     `main train route ${km.toFixed(1)} km (leaves the map at ${['start', 'end'].filter((_, i) => traffic.routes[0]?.[`e${i}`]).join(' and ') || 'neither end'}), ferry ${traffic.ferry ? `${(traffic.ferry.osmLen / 1000).toFixed(1)} km in OSM` : 'not found'}`);
 } catch (err) {
