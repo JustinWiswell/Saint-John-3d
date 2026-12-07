@@ -566,10 +566,13 @@ export function terminalPlan(schedule, cfg = {}) {
  * (metres along the quay, in rail order); jobs: ships being worked, { centre, n cranes, f 0..1 =
  * how far the cranes have travelled from home to the ship }. Each job takes the n free cranes in
  * a row whose homes are closest to it; cranes can't pass each other, so idle ones are nudged
- * out of the way, keeping at least `gap` metres between neighbours.
+ * out of the way, keeping at least `gap` metres between neighbours. reach (optional): each
+ * crane's outreach in metres, same order as homes. When two rows of cranes are about as close,
+ * the row with the longer reach works the ship (terminals put their biggest cranes on a ship),
+ * and a crane that can't reach across the ship (job.beam) is only used when nothing else can.
  * Returns [{ x, job }] per crane (job = index into jobs, or -1 when idle).
  */
-export function craneLayout(homes, jobs, { spacing = 45, gap = 30 } = {}) {
+export function craneLayout(homes, jobs, { spacing = 45, gap = 30, reach = null } = {}) {
   const N = homes.length;
   const out = homes.map((x) => ({ x, job: -1 }));
   const order = jobs.map((j, i) => i).sort((a, b) => jobs[a].centre - jobs[b].centre);
@@ -582,10 +585,18 @@ export function craneLayout(homes, jobs, { spacing = 45, gap = 30 } = {}) {
     // best window of n cranes starting at or after `from`, leaving room for the jobs further on
     let best = from;
     let bestCost = Infinity;
+    let bestReach = -Infinity;
     for (let s = from; s + n <= N - left; s++) {
       let cost = 0;
-      for (let i = 0; i < n; i++) cost += Math.abs(homes[s + i] - (j.centre + (i - (n - 1) / 2) * spacing));
-      if (cost < bestCost) { bestCost = cost; best = s; }
+      let r = 0;
+      for (let i = 0; i < n; i++) {
+        cost += Math.abs(homes[s + i] - (j.centre + (i - (n - 1) / 2) * spacing));
+        const o = reach?.[s + i] ?? 0;
+        r += o;
+        if (reach && j.beam && o < j.beam + 4) cost += 1000; // boom too short for this ship
+      }
+      // the travel is what counts; within a couple of metres (a tie) the longer-reaching row wins
+      if (cost < bestCost - 2 || (cost <= bestCost + 2 && r > bestReach)) { bestCost = cost; best = s; bestReach = r; }
     }
     for (let i = 0; i < n; i++) {
       const target = j.centre + (i - (n - 1) / 2) * spacing;

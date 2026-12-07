@@ -156,3 +156,17 @@ test('stack footprints are blocked by tracks and buildings, and free elsewhere',
   assert.equal(blocks(45, 0, 0), true); // end pokes into the shed
   assert.equal(blocks(30, 40, 0), false);
 });
+
+test('craneLayout: a lone ship gets the longest-reaching cranes when the rows are equally close', async () => {
+  const { craneLayout } = await import('../src/traffic-sim.js');
+  // Saint John's rail order: 2017 pair (south berth), Charleston pair, Virginia pair (north end)
+  const homes = [-347.5, -302.5, -67.5, -22.5, 22.5, 67.5];
+  const reach = [44, 44, 57.9, 57.9, 65, 65];
+  const one = craneLayout(homes, [{ centre: 0, n: 3, f: 1, beam: 32 }], { spacing: 45, reach });
+  assert.deepEqual(one.map((c) => c.job), [-1, -1, -1, 0, 0, 0]); // the northernmost crane works
+  const both = craneLayout(homes, [{ centre: 0, n: 3, f: 1 }, { centre: -325, n: 3, f: 1 }], { spacing: 45, reach });
+  assert.deepEqual(both.map((c) => c.job), [1, 1, 1, 0, 0, 0]);
+  // a crane whose boom can't reach across the ship is left out when another can go
+  const wide = craneLayout([0, 45, 90, 135], [{ centre: 45, n: 3, f: 1, beam: 45 }], { spacing: 45, reach: [44, 65, 65, 65] });
+  assert.deepEqual(wide.map((c) => c.job), [-1, 0, 0, 0]);
+});

@@ -286,9 +286,9 @@ export class Terminal {
     works.forEach((w, pi) => {
       if (!w) return;
       const f = ease((t - (w.w.a - PAD)) / PAD) * (1 - ease((t - w.w.end) / PAD));
-      jobs.push({ centre: this.plans[pi].a, n: working, f, w, lifting: t >= w.w.a && t < w.w.end });
+      jobs.push({ centre: this.plans[pi].a, n: working, f, w, beam: w.c?.size?.beam || 0, lifting: t >= w.w.a && t < w.w.end });
     });
-    const at = craneLayout(this.cranes.map((c) => c.home), jobs, { spacing: Math.min(45, ((this.shipLength || 200) - 20) / working), gap: 27 });
+    const at = craneLayout(this.cranes.map((c) => c.home), jobs, { spacing: Math.min(45, ((this.shipLength || 200) - 20) / working), gap: 27, reach: this.cranes.map((c) => this.fleet[c.fleet]?.outreach || 0) });
     for (let j = 0; j < this.cranes.length; j++) {
       const c = this.cranes[j];
       const job = jobs[at[j].job];
