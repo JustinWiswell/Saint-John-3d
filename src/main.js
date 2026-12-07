@@ -266,7 +266,7 @@ function setFollowing(on, vehicle = null) {
 }
 function follow(v, quiet = false) {
   if (v.isShip && v.position().offMap) {
-    toast(`The ${v.name} isn't in Saint John right now.`, 3000);
+    showHint(true, false, `${v.name} isn't in Saint John right now`);
     return;
   }
   fly = null; // following a vehicle takes over from any camera glide to a lot
@@ -339,14 +339,14 @@ function backTo(where, msg) {
   const off = camera.position.clone().sub(controls.target);
   if (off.length() > 900) off.setLength(900);
   fly = { t: 0, fromTarget: controls.target.clone(), fromPos: camera.position.clone(), toTarget: where.clone(), toPos: where.clone().add(off) };
-  if (msg) toast(msg, 3500);
+  if (msg) showHint(true, false, msg); // same yellow pill as the other hints, fades after 4.5 s
 }
 function followVehicle() {
   if (!followed) { setFollowing(false); return; }
   // a ship that sails out of the map has left Saint John: nothing real to show about it at sea
   if (followed.isShip && followed.position().offMap) {
     const still = lastStill?.vehicle === followed ? lastStill.at : null;
-    backTo(still || CITY_CENTRE, `The ${followed.name} has left Saint John. ${still ? 'Back to where it was.' : 'Back to the city centre.'}`);
+    backTo(still || CITY_CENTRE, `${followed.name} has left Saint John`);
     return;
   }
   if (followed.isShip) rememberStill(followed);
