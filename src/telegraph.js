@@ -52,42 +52,35 @@ export function createTelegraph(host, { onSpeed, onHold }) {
   el('stop', { offset: '0', 'stop-color': '#f6dc8a' }, brass);
   el('stop', { offset: '.55', 'stop-color': '#c9973a' }, brass);
   el('stop', { offset: '1', 'stop-color': '#8a5f1c' }, brass);
-  const face = el('radialGradient', { id: 'tg-face', cx: '.5', cy: '1', r: '1' }, defs);
-  el('stop', { offset: '0', 'stop-color': '#fffaf0' }, face);
-  el('stop', { offset: '1', 'stop-color': '#efe3c8' }, face);
-
-  // brass rim and cream face
-  el('path', { d: arc(0, R + 6, -90, 90), fill: 'url(#tg-brass)' }, svg);
-  el('path', { d: arc(0, R, -90, 90), fill: 'url(#tg-face)' }, svg);
-  // ASTERN (red) and AHEAD (green) bands, STOP band in the middle
-  const d0 = (DEAD * MAX_DEG);
-  el('path', { d: arc(R - 16, R - 2, -MAX_DEG - 4, -d0), fill: '#c8443a' }, svg);
-  el('path', { d: arc(R - 16, R - 2, d0, MAX_DEG + 4), fill: '#2f8a4c' }, svg);
-  el('path', { d: arc(R - 16, R - 2, -d0, d0), fill: '#1c2430' }, svg);
+  // Floats straight on the map: a dark glass half-dial with a thin brass rim, so it reads over
+  // both water and land without a card behind it.
+  el('path', { d: arc(0, R, -90, 90), fill: 'rgba(16,22,32,.5)' }, svg);
+  el('path', { d: `M${PX - R} ${PY}A${R} ${R} 0 0 1 ${PX + R} ${PY}`, fill: 'none', stroke: 'url(#tg-brass)', 'stroke-width': 2 }, svg);
+  // thin ASTERN (red) and AHEAD (green) bands, a gap at STOP
+  const d0 = DEAD * MAX_DEG;
+  el('path', { d: arc(R - 7, R - 3, -MAX_DEG - 4, -d0), fill: '#ff6b5e' }, svg);
+  el('path', { d: arc(R - 7, R - 3, d0, MAX_DEG + 4), fill: '#4fd27a' }, svg);
   // ticks: speed steps
   for (const s of [-1, 1]) for (let k = 1; k <= 4; k++) {
     const deg = s * (d0 + ((MAX_DEG - d0) * k) / 4);
-    const [x1, y1] = pt(deg, R - 16);
-    const [x2, y2] = pt(deg, R - 2);
-    el('line', { x1, y1, x2, y2, stroke: '#fff', 'stroke-width': 1.2, opacity: 0.8 }, svg);
+    const [x1, y1] = pt(deg, R - 12);
+    const [x2, y2] = pt(deg, R - 8);
+    el('line', { x1, y1, x2, y2, stroke: '#fff', 'stroke-width': 1, opacity: 0.6 }, svg);
   }
   const label = (txt, deg, r, size, colour) => {
     const [x, y] = pt(deg, r);
-    const t = el('text', { x, y, 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-size': size, 'font-weight': 800, fill: colour, transform: `rotate(${deg} ${x} ${y})` }, svg);
+    const t = el('text', { x, y, 'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-size': size, 'font-weight': 700, 'letter-spacing': '.06em', fill: colour, transform: `rotate(${deg} ${x} ${y})` }, svg);
     t.textContent = txt;
   };
-  label('ASTERN', -50, R - 9, 8, '#fff');
-  label('AHEAD', 50, R - 9, 8, '#fff');
-  label('STOP', 0, R - 9, 7, '#ffc400');
-  label('◀ PAST', -50, R - 28, 7.5, '#8a6a3a');
-  label('FUTURE ▶', 50, R - 28, 7.5, '#8a6a3a');
+  label('ASTERN', -52, R - 19, 7.5, 'rgba(255,255,255,.85)');
+  label('AHEAD', 52, R - 19, 7.5, 'rgba(255,255,255,.85)');
+  label('STOP', 0, R - 13, 6.5, '#ffc400');
 
-  // the lever
+  // the lever: slim brass rod and knob
   const lever = el('g', { class: 'lever' }, svg);
-  el('line', { x1: PX, y1: PY, x2: PX, y2: PY - R + 10, stroke: '#5c3d10', 'stroke-width': 7, 'stroke-linecap': 'round' }, lever);
-  el('line', { x1: PX, y1: PY, x2: PX, y2: PY - R + 10, stroke: 'url(#tg-brass)', 'stroke-width': 5, 'stroke-linecap': 'round' }, lever);
-  el('circle', { cx: PX, cy: PY - R + 6, r: 9, fill: 'url(#tg-brass)', stroke: '#5c3d10', 'stroke-width': 1.5 }, lever);
-  el('circle', { cx: PX, cy: PY, r: 9, fill: 'url(#tg-brass)', stroke: '#5c3d10', 'stroke-width': 1.5 }, svg);
+  el('line', { x1: PX, y1: PY, x2: PX, y2: PY - R + 14, stroke: '#e0b04e', 'stroke-width': 3.5, 'stroke-linecap': 'round' }, lever);
+  el('circle', { cx: PX, cy: PY - R + 12, r: 7, fill: 'url(#tg-brass)', stroke: 'rgba(0,0,0,.35)', 'stroke-width': 1 }, lever);
+  el('circle', { cx: PX, cy: PY, r: 5, fill: 'url(#tg-brass)', stroke: 'rgba(0,0,0,.35)', 'stroke-width': 1 }, svg);
   host.appendChild(svg);
 
   let f = 0; // lever position, -1..1
