@@ -6,7 +6,7 @@ name: Live ships
 # Every 15 minutes: read the Atlantic Pilotage Authority's public board, ask the free Open Waters AIS feed (no key, no account) which ships it hears
 # around the Bay of Fundy, remember them, work out which are in Port Saint John
 # (scripts/live-ships.mjs), and publish ships.json on the live-data branch. The app reads it from
-# raw.githubusercontent.com; if it is missing or more than 6 hours old, the app shows simulated
+# raw.githubusercontent.com; if it is missing or more than 24 hours old, the app shows simulated
 # ships instead.
 # Note: GitHub only runs schedules from the repository's default branch.
 

@@ -88,7 +88,8 @@ test('app side: stale or missing live data means no live calls (simulation takes
   const live = { updated: new Date(now - H).toISOString(), calls: [{ berth: 'longwharf', name: 'X', arrive: new Date(now - H).toISOString(), depart: new Date(now + H).toISOString() }] };
   assert.equal(liveCallsFor(live, 'longwharf', now).length, 1);
   assert.equal(liveCallsFor(live, 'rodney', now).length, 0);
-  assert.equal(liveCallsFor({ ...live, updated: new Date(now - 7 * H).toISOString() }, 'longwharf', now).length, 0);
+  assert.equal(liveCallsFor({ ...live, updated: new Date(now - 7 * H).toISOString() }, 'longwharf', now).length, 1); // a quiet night: still real
+  assert.equal(liveCallsFor({ ...live, updated: new Date(now - 25 * H).toISOString() }, 'longwharf', now).length, 0);
   assert.equal(liveCallsFor(null, 'longwharf', now).length, 0);
 });
 

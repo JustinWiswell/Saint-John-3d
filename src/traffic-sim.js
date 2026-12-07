@@ -314,12 +314,16 @@ export function together(...scheds) {
  * with this id, as call objects for realSchedule. Returns [] when the live data is missing or
  * stale, so the berth keeps its simulated ships (the failover).
  */
-/** True if the live ships file is there and was updated in the last few hours. */
-export function isLiveFresh(live, nowMs, maxAgeHours = 6) {
+// GitHub's scheduler can skip the 15-minute live ships job for hours at night, and berth
+// schedules don't change minute to minute, so real ships stay up for a day (Justin, Dec 7).
+export const LIVE_MAX_HOURS = 24;
+
+/** True if the live ships file is there and was updated in the last LIVE_MAX_HOURS. */
+export function isLiveFresh(live, nowMs, maxAgeHours = LIVE_MAX_HOURS) {
   return !!(live && Array.isArray(live.calls) && live.updated && nowMs - Date.parse(live.updated) < maxAgeHours * 3600e3);
 }
 
-export function liveCallsFor(live, berthId, nowMs, maxAgeHours = 6) {
+export function liveCallsFor(live, berthId, nowMs, maxAgeHours = LIVE_MAX_HOURS) {
   if (!isLiveFresh(live, nowMs, maxAgeHours)) return [];
   return live.calls
     .filter((c) => c.berth === berthId && Date.parse(c.depart) > Date.parse(c.arrive))
