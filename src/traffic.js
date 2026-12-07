@@ -469,7 +469,7 @@ export class TrafficLayer {
     const schedule2 = harbour.schedules.get(id2);
     this.terminal = new Terminal(this, { berth, berth2, t, schedule: sched, schedule2, shipType: cfg.ships?.[berth.ships] || {}, cfg: cfg.terminal || {}, rail: [...(this.data?.rail || []), ...(this.data?.yards || []).flatMap((y) => y.tracks || [])] });
     this.terminal.name = t.name || 'Container terminal';
-    this.vehicles.push(this.terminal, ...(this.terminal.units || []));
+    this.vehicles.push(this.terminal, ...(this.terminal.units || []), ...(this.terminal.tractors?.stackers || []));
   }
 
   buildYards(yards, cfg) {
@@ -725,7 +725,7 @@ export class TrafficLayer {
     const p = new THREE.Vector3();
     let best = null;
     let bd = maxPx;
-    const trucks = this.trucks && !shipsOnly ? this.trucks.visibleTrucks() : [];
+    const trucks = shipsOnly ? [] : [...(this.trucks?.visibleTrucks() || []), ...(this.terminal?.tractors?.visibleTrucks() || [])];
     for (const v of [...this.vehicles, ...trucks]) {
       const ship = v instanceof Ship;
       if (shipsOnly && !ship) continue;
