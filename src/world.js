@@ -26,6 +26,7 @@ const LAYERS = {
   major: { order: -4, color: 0x3b3e44 },
   marking: { order: -3, color: 0xe8c547 },
   bridge: { order: -2, color: 0x55585e },
+  barrier: { order: -1, color: 0xffffff }, // bridge sides and safety barriers (vertex colours)
 };
 // how far each layer sits above the ground (metres)
 const LIFT = { water: 0.3, land: 0.3, park: 0.3, wood: 0.3, scrub: 0.3, pitch: 0.3, path: 0.12, road: 0.15, major: 0.15, marking: 0.2, bridge: 0 };
@@ -276,11 +277,11 @@ export class World {
   material(layer) {
     if (!this.materials[layer]) {
       // vertex colours carry the hill shading (1 = flat ground in full light)
-      const solid = layer === 'terrain' || layer === 'ground' || layer === 'bridge';
+      const solid = layer === 'terrain' || layer === 'ground' || layer === 'bridge' || layer === 'barrier';
       const m = new THREE.MeshBasicMaterial({ color: LAYERS[layer].color, vertexColors: layer !== 'ground', side: THREE.DoubleSide, depthWrite: solid });
       // vertex colours hold shade / 1.25 (room for sunlit slopes), so the colour is 1.25x
       if (layer !== 'ground') m.color.multiplyScalar(1.25);
-      this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'bridge' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
+      this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'bridge' || layer === 'barrier' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
     }
     return this.materials[layer];
   }
@@ -445,6 +446,35 @@ export class World {
     this.addRoadPiece(road, piece, piece[0] === dense[0], true);
   }
 
+  /**
+   * The sides of a bridge deck: a concrete barrier along each outer edge with the deck's dark
+   * side face below it (down to the ground at most), and one barrier down the middle where two
+   * carriageways are joined into one deck. They go in their own layer, which is never lifted off
+   * the ground (see raiseAbove), so nothing pokes up through the deck where a ramp meets the road.
+   */
+  addBridgeSides(pts, ys, hw, wide, median) {
+    const mid = pts[Math.floor(pts.length / 2)];
+    const b = this.builder(mid[0], mid[1], 'barrier');
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [ax, az] = pts[i]; const [bx, bz] = pts[i + 1];
+      const l = Math.hypot(bx - ax, bz - az);
+      if (l < 0.01) continue;
+      const nx = -(bz - az) / l; const nz = (bx - ax) / l;
+      for (const [sign, k] of [[1, 0], [-1, 1]]) {
+        const joinedA = wide[i][k] > hw + 0.01; const joinedB = wide[i + 1][k] > hw + 0.01;
+        if (!joinedA && !joinedB) {
+          // outer edge: side face down from the deck, then the barrier on top
+          const ga = Math.min(ys[i] - 0.1, Math.max(ys[i] - 1.8, ground.heightAt(ax + nx * hw * sign, az + nz * hw * sign)));
+          const gb = Math.min(ys[i + 1] - 0.1, Math.max(ys[i + 1] - 1.8, ground.heightAt(bx + nx * hw * sign, bz + nz * hw * sign)));
+          quad(b, ax + nx * hw * sign, az + nz * hw * sign, bx + nx * hw * sign, bz + nz * hw * sign, ga, gb, ys[i], ys[i + 1], EDGE);
+          barrier(b, ax, az, bx, bz, nx, nz, sign * (hw - 0.25), ys[i], ys[i + 1]);
+        } else if (joinedA && joinedB && median[i][k] && median[i + 1][k]) {
+          barrier(b, ax, az, bx, bz, nx, nz, sign * (wide[i][k] - 0.6), ys[i], ys[i + 1], sign * (wide[i + 1][k] - 0.6));
+        }
+      }
+    }
+  }
+
   addRoadPiece(road, pts, first = true, last = true) {
     const f = road.f || 0;
     const drivable = !(f & 8);
@@ -461,7 +491,9 @@ export class World {
     // A bridge carrying two one-way carriageways is drawn in OSM as two lines a few metres apart:
     // widen each deck on the inside to meet the other, so it is one deck with no gap down the middle.
     let wide = null;
+    let median = null; // per point: [left, right] = this piece draws the barrier between the twins
     if (ys) {
+      median = pts.map(() => [false, false]);
       wide = pts.map((p, i) => {
         const q = pts[Math.min(pts.length - 1, i + 1)];
         const o = pts[Math.max(0, i - 1)];
@@ -469,31 +501,16 @@ export class World {
         const l = Math.hypot(dx, dz) || 1;
         const twin = ground.twinDeck(p[0], p[1], 'road', dx / l, dz / l);
         const w = [hw, hw]; // [left (+normal), right]
-        if (twin && twin.d < 30) {
+        if (twin) {
           const side = (twin.x - p[0]) * (-dz / l) + (twin.z - p[1]) * (dx / l) > 0 ? 0 : 1;
           w[side] = Math.max(hw, twin.d / 2 + 0.6);
+          median[i][side] = twin.own < twin.s.id; // one of the two twins draws it
         }
         return w;
       });
     }
     ribbon(b, pts, hw, put, wide);
-    // a bridge's deck edge: a dark band down each outer side, so it reads as a bridge from the side
-    if (ys) {
-      for (const [side, k] of [[1, 0], [-1, 1]]) {
-        for (let i = 0; i < pts.length - 1; i++) {
-          if (wide[i][k] > hw + 0.01 || wide[i + 1][k] > hw + 0.01) continue; // joined to its twin here
-          const [ax, az] = pts[i]; const [bx, bz] = pts[i + 1];
-          const l = Math.hypot(bx - ax, bz - az) || 1;
-          const nx = (-(bz - az) / l) * hw * side; const nz = ((bx - ax) / l) * hw * side;
-          const v = b.vert(ax + nx, ys[i], az + nz, EDGE);
-          b.vert(bx + nx, ys[i + 1], bz + nz, EDGE);
-          b.vert(bx + nx, ys[i + 1] - 1.8, bz + nz, EDGE);
-          b.vert(ax + nx, ys[i] - 1.8, az + nz, EDGE);
-          b.tri(v, v + 1, v + 2);
-          b.tri(v, v + 2, v + 3);
-        }
-      }
-    }
+    if (ys) this.addBridgeSides(pts, ys, hw, wide, median);
     // round-ish caps so joins and intersections look filled
     if (first) disc(b, pts, 0, hw, put);
     if (last) disc(b, pts, pts.length - 1, hw, put);
@@ -758,7 +775,38 @@ export function joinLines(items) {
 
 const SH = [255, 255, 255];
 const FULL = [204, 204, 204]; // shade 1 (vertex colours are scaled by 1/1.25)
-const EDGE = [130, 130, 130]; // bridge sides, in shadow
+const EDGE = [72, 72, 76]; // bridge sides, in shadow (barrier layer: white x vertex colour)
+const CONCRETE_SIDE = [150, 150, 146];
+const CONCRETE_TOP = [188, 188, 182];
+const BARRIER_H = 0.85; // jersey barrier height (m)
+const BARRIER_HW = 0.22;
+
+/** A vertical quad from (ax, az) to (bx, bz), bottom ya0 / yb0, top ya1 / yb1. */
+function quad(b, ax, az, bx, bz, ya0, yb0, ya1, yb1, col) {
+  if (ya1 - ya0 < 0.02 && yb1 - yb0 < 0.02) return;
+  const v = b.vert(ax, ya1, az, col);
+  b.vert(bx, yb1, bz, col);
+  b.vert(bx, yb0, bz, col);
+  b.vert(ax, ya0, az, col);
+  b.tri(v, v + 1, v + 2);
+  b.tri(v, v + 2, v + 3);
+}
+
+/** A concrete barrier along a deck segment, its centre `off` along the normal (offB at the far end). */
+function barrier(b, ax, az, bx, bz, nx, nz, off, ya, yb, offB = off) {
+  const pa = (o) => [ax + nx * o, az + nz * o];
+  const pb = (o) => [bx + nx * o, bz + nz * o];
+  const [a1x, a1z] = pa(off - BARRIER_HW); const [a2x, a2z] = pa(off + BARRIER_HW);
+  const [b1x, b1z] = pb(offB - BARRIER_HW); const [b2x, b2z] = pb(offB + BARRIER_HW);
+  quad(b, a1x, a1z, b1x, b1z, ya, yb, ya + BARRIER_H, yb + BARRIER_H, CONCRETE_SIDE);
+  quad(b, a2x, a2z, b2x, b2z, ya, yb, ya + BARRIER_H, yb + BARRIER_H, CONCRETE_SIDE);
+  const v = b.vert(a1x, ya + BARRIER_H, a1z, CONCRETE_TOP);
+  b.vert(b1x, yb + BARRIER_H, b1z, CONCRETE_TOP);
+  b.vert(b2x, yb + BARRIER_H, b2z, CONCRETE_TOP);
+  b.vert(a2x, ya + BARRIER_H, a2z, CONCRETE_TOP);
+  b.tri(v, v + 1, v + 2);
+  b.tri(v, v + 2, v + 3);
+}
 
 /** Ribbon along pts, hw each side; wide[i] = [left, right] half-widths per point overrides it. */
 function ribbon(b, pts, hw, put, wide = null) {

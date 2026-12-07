@@ -93,7 +93,7 @@ export const ground = {
       const { pts, kind, hw } = line;
       if (pts.length < 2) continue;
       const id = ++this.deckId;
-      let ys = line.ys;
+      let ys = line.ys && despike(line.ys);
       if (ys) ys = this.rampEnds(pts, ys, [0, pts.length - 1].map((k) => ends.get(endKey(pts[k], kind)) < 2));
       if (!ys) {
         const cum = [0];
@@ -132,8 +132,10 @@ export const ground = {
 
   /**
    * The other carriageway of a bridge beside (x, z): the nearest deck of this kind that is not
-   * the one at (x, z) itself (or not `own`), runs the same way (dx, dz), lies within 25 m and
-   * within 4 m of height. Returns { d, x, z, y } or null.
+   * the one at (x, z) itself (or not `own`), runs the same way (dx, dz), lies right beside it
+   * (at most 4 m of gap between the two decks' edges) and within 4 m of height. A ramp leaving
+   * the bridge is further away than that as soon as it splits off, so it is not a twin.
+   * Returns { d, x, z, y, s, own } or null.
    */
   twinDeck(x, z, kind, dx, dz, own = null) {
     const g = DECK_CELL;
@@ -162,9 +164,9 @@ export const ground = {
       const l = Math.hypot(sx, sz) || 1;
       if (Math.abs((sx * dx + sz * dz) / l) < 0.9) continue;
       const p = proj(s);
-      if (p.d > 25 || p.d < 2) continue;
+      if (p.d > (self ? self.s.hw : 0) + s.hw + 4 || p.d < 2) continue;
       if (self && Math.abs(p.y - self.y) > 4) continue;
-      if (!best || p.d < best.d) best = p;
+      if (!best || p.d < best.d) best = { ...p, own };
     }
     return best;
   },
@@ -249,6 +251,22 @@ export const ground = {
     return null;
   },
 };
+
+/**
+ * Measured deck heights without single-reading spikes (a lamp post, a sign gantry or a truck in
+ * the lidar): a running median of 5, ends kept as measured so joined pieces still meet.
+ */
+function despike(ys) {
+  const n = ys.length;
+  if (n < 5) return ys.slice();
+  const out = ys.slice();
+  for (let i = 1; i < n - 1; i++) {
+    const r = Math.min(2, i, n - 1 - i);
+    const w = ys.slice(i - r, i + r + 1).sort((a, b) => a - b);
+    out[i] = w[r];
+  }
+  return out;
+}
 
 // Same light as the scene (main.js): hemisphere sky + sun from the north-west, high up.
 const SUN = new THREE.Vector3(-0.6, 1, 0.35).normalize();
