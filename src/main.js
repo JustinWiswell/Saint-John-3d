@@ -100,6 +100,7 @@ function setMode(m) {
   show('drive-ui', m === 'drive');
   if (m !== 'map') showHint(false);
   show('traffic-bar', m === 'map' && trafficOn);
+  show('time-bar', m === 'map' && traffic.loaded);
   if (m !== 'map' && following) setFollowing(false);
   if (m !== 'map') closeCard();
   controls.enabled = m !== 'drive';
@@ -179,7 +180,7 @@ let trafficLoading = null;
 function startTraffic() {
   if (!trafficLoading) {
     trafficLoading = traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`)
-      .then(() => { traffic.setVisible(true); show('btn-cruise', traffic.realCalls?.length > 0); return true; })
+      .then(() => { traffic.setVisible(true); show('time-bar', mode === 'map'); updateTrafficClock(); show('btn-cruise', traffic.realCalls?.length > 0); return true; })
       .catch((err) => { console.warn('No traffic data', err); trafficLoading = null; return false; });
   }
   return trafficLoading;
@@ -192,21 +193,15 @@ async function setTraffic(on) {
     if (!ok) { toast('Traffic data is not available in this version of the map.'); return; }
   }
   if (on) {
-    if (traffic.vehicles.length) showHint(mode === 'map', false, 'Hold ⏪ ⏩ to change time · tap a train or ship to follow');
+    if (traffic.vehicles.length) showHint(mode === 'map', false, 'Tap a train or ship to follow it');
     else toast('No railway, port or ferry found in the map area.');
   } else {
     showHint(false);
-    // back to the calm background: real time, now, nothing followed
-    setFollowing(false);
-    scrubStop();
-    traffic.setSpeed(1);
-    traffic.resetToNow();
-    lastClock = '';
+    setFollowing(false); // the clock is separate now: it stays wherever it was set
   }
   trafficOn = on;
   $('btn-traffic').classList.toggle('on', on);
   show('traffic-bar', mode === 'map' && on);
-  if (on) updateTrafficClock();
 }
 $('btn-traffic').addEventListener('click', () => setTraffic(!trafficOn));
 // Time scrubbing, like holding fast-forward on a video: hold ⏩ or ⏪ and time runs faster
@@ -222,7 +217,7 @@ function scrubStart(dir, e) {
 function scrubStop() {
   if (!scrub) return;
   scrub = null;
-  document.querySelectorAll('#traffic-bar .scrub').forEach((o) => o.classList.remove('on'));
+  document.querySelectorAll('#time-bar .scrub').forEach((o) => o.classList.remove('on'));
   traffic.setSpeed(1);
   lastClock = '';
   updateTrafficClock();
@@ -757,10 +752,13 @@ renderer.setAnimationLoop(() => {
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
   }
   traffic.update(); // always running (does nothing until loaded)
+  if (traffic.loaded) {
+    scrubTick();
+    if (frame % 10 === 0) updateTrafficClock();
+  }
   if (trafficOn) {
     if (following && mode === 'map') followVehicle();
-    scrubTick();
-    if (frame % 10 === 0) { updateTrafficClock(); updateCard(); }
+    if (frame % 10 === 0) updateCard();
   }
   renderer.render(scene, camera);
 });
