@@ -237,7 +237,7 @@ export const ground = {
     return best;
   },
 
-  /** Is (x, z) on (or at the edge of) another deck's road (not `own` or `twin`) at about height y? */
+  /** Is (x, z) on another deck's road (not `own` or `twin`) at about height y? */
   onOtherDeck(x, z, kind, own, y, twin = null) {
     for (const s of this.decks.get(`${Math.floor(x / DECK_CELL)},${Math.floor(z / DECK_CELL)}`) || []) {
       if (s.kind !== kind || s.id === own || s.id === twin) continue;
@@ -245,7 +245,7 @@ export const ground = {
       const l2 = dx * dx + dz * dz || 1e-9;
       const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / l2));
       const d = Math.hypot(x - (s.ax + dx * t), z - (s.az + dz * t));
-      if (d < s.hw + 0.5 && Math.abs(s.ay + (s.by - s.ay) * t - y) < 2.5) return true;
+      if (d < s.hw - 0.5 && Math.abs(s.ay + (s.by - s.ay) * t - y) < 2.5) return true;
     }
     return false;
   },
