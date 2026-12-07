@@ -6,6 +6,8 @@ import { ParcelLayer, pointIn } from './parcels.js';
 import { VehicleSparkle } from './vehicle-sparkle.js';
 import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './maplink.js';
 import { TrafficLayer } from './traffic.js';
+import { createTelegraph } from './telegraph.js';
+import { localSeconds } from './traffic-sim.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = 0xa9c8e8;
@@ -180,7 +182,7 @@ let trafficLoading = null;
 function startTraffic() {
   if (!trafficLoading) {
     trafficLoading = traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`)
-      .then(() => { traffic.setVisible(true); show('time-bar', mode === 'map'); updateTrafficClock(); show('btn-cruise', traffic.realCalls?.length > 0); return true; })
+      .then(() => { traffic.setVisible(true); show('time-bar', mode === 'map'); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', traffic.realCalls?.length > 0); return true; })
       .catch((err) => { console.warn('No traffic data', err); trafficLoading = null; return false; });
   }
   return trafficLoading;
@@ -204,39 +206,63 @@ async function setTraffic(on) {
   show('traffic-bar', mode === 'map' && on);
 }
 $('btn-traffic').addEventListener('click', () => setTraffic(!trafficOn));
-// Time scrubbing, like holding fast-forward on a video: hold ⏩ or ⏪ and time runs faster
-// the longer you hold (30x, then 2 min a second, 8 min ... up to 2 hours a second). Let go and it plays
-// on at normal speed from there. Tap the clock to come back to now.
-let scrub = null; // { dir, since }
-function scrubStart(dir, e) {
-  e.preventDefault();
-  scrub = { dir, since: performance.now() };
-  e.currentTarget.classList.add('on');
-  scrubTick();
+// Time: a ship's engine-order telegraph (see telegraph.js). Push the lever towards AHEAD and time
+// runs forward, towards ASTERN and it runs back; let go and it springs back to STOP (real time) from
+// wherever time got to. Tap the clock to come back to now.
+let scrub = false; // the lever is held
+createTelegraph($('telegraph'), {
+  onSpeed: (x) => { traffic.setSpeed(x); lastClock = ''; updateTrafficClock(); },
+  onHold: (on) => { scrub = on; lastClock = ''; updateTrafficClock(); },
+});
+const scrubLabel = (x) => (x >= 3600 ? `${(x / 3600).toFixed(x >= 36000 ? 0 : 1)} h/s` : x >= 60 ? `${Math.round(x / 60)} min/s` : `${Math.round(x)}×`);
+// Ship hops, like chapter skips on a video: jump to the next (or previous) real ship arrival or
+// departure, from the port's schedules and live AIS, and follow that ship.
+let shipEvents = [];
+const HOP_LEAD = { docks: 20 * 60, sails: 5 * 60 }; // land a little before, to watch it happen
+const hopAt = (e) => e.t - HOP_LEAD[e.verb];
+function buildShipEvents() {
+  shipEvents = [];
+  for (const c of [...(traffic.realCalls || []), ...(traffic.liveCalls || [])]) {
+    if (!c.ship) continue;
+    shipEvents.push({ t: c.arrive, verb: 'docks', c });
+    if (!c.open) shipEvents.push({ t: c.depart, verb: 'sails', c });
+  }
+  shipEvents.sort((p, q) => hopAt(p) - hopAt(q));
+  show('hop-row', shipEvents.length > 0);
 }
-function scrubStop() {
-  if (!scrub) return;
-  scrub = null;
-  document.querySelectorAll('#time-bar .scrub').forEach((o) => o.classList.remove('on'));
+const nextHop = (t) => shipEvents.find((e) => hopAt(e) > t + 30);
+const prevHop = (t) => { for (let k = shipEvents.length - 1; k >= 0; k--) if (hopAt(shipEvents[k]) < t - 30) return shipEvents[k]; return null; };
+// "CMA CGM SURABAYA" -> "CMA CGM Surabaya": short words stay as initials, the rest title case
+const shipName = (n) => (n === n.toUpperCase() ? n.split(' ').map((w) => (w.length <= 3 ? w : w[0] + w.slice(1).toLowerCase())).join(' ') : n);
+function inWords(sec) {
+  const s = Math.abs(sec);
+  const w = s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : s < 48 * 3600 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`;
+  return sec >= 0 ? `in ${w}` : `${w} ago`;
+}
+let hopText = '';
+function updateHops() {
+  if (!shipEvents.length) return;
+  const t = localSeconds(traffic.now());
+  const e = nextHop(t);
+  const txt = e ? `${shipName(e.c.ship)} ${e.verb} ${inWords(e.t - t)} ›` : 'No more ships on the schedule';
+  if (txt !== hopText) { $('hop-next').textContent = txt; hopText = txt; }
+  $('hop-next').disabled = !e;
+  $('hop-prev').disabled = !prevHop(t);
+}
+function hopTo(e) {
+  if (!e) return;
   traffic.setSpeed(1);
+  traffic.jumpTo(hopAt(e));
+  traffic.update();
+  const ship = traffic.vehicles.find((v) => v.state?.c === e.c);
+  if (ship) { if (!trafficOn) setTraffic(true); follow(ship, true); }
   lastClock = '';
   updateTrafficClock();
+  updateHops();
 }
-function scrubTick() {
-  if (!scrub) return;
-  const held = (performance.now() - scrub.since) / 1000;
-  const x = Math.min(7200, 30 * 4 ** held);
-  if (Math.abs(traffic.speed - scrub.dir * x) > 0.5) traffic.setSpeed(scrub.dir * x);
-}
-const scrubLabel = (x) => (x >= 3600 ? `${(x / 3600).toFixed(x >= 36000 ? 0 : 1)} h/s` : x >= 60 ? `${Math.round(x / 60)} min/s` : `${Math.round(x)}×`);
-for (const [id, dir] of [['btn-rew', -1], ['btn-ffw', 1]]) {
-  const el = $(id);
-  el.addEventListener('pointerdown', (e) => { el.setPointerCapture?.(e.pointerId); scrubStart(dir, e); });
-  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, scrubStop);
-  el.addEventListener('contextmenu', (e) => e.preventDefault());
-}
+$('hop-next').addEventListener('click', () => hopTo(nextHop(localSeconds(traffic.now()))));
+$('hop-prev').addEventListener('click', () => hopTo(prevHop(localSeconds(traffic.now()))));
 $('traffic-time').addEventListener('click', () => {
-  scrubStop();
   traffic.setSpeed(1);
   traffic.resetToNow();
   lastClock = '';
@@ -753,8 +779,7 @@ renderer.setAnimationLoop(() => {
   }
   traffic.update(); // always running (does nothing until loaded)
   if (traffic.loaded) {
-    scrubTick();
-    if (frame % 10 === 0) updateTrafficClock();
+    if (frame % 10 === 0) { updateTrafficClock(); updateHops(); }
   }
   if (trafficOn) {
     if (following && mode === 'map') followVehicle();
