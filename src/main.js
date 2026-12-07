@@ -382,8 +382,37 @@ function closeCard() {
   parcels.clearHighlight();
 }
 
+// The harbour and Courtenay Bay are covered by huge port waterlots (kilometres across) that also
+// reach over unlotted land (roads, rail, wharves). Those only count for taps on the water within
+// SHORE metres of land, the band along the wharf faces: not out in the harbour, not on land.
+// Their outlines (and every other lot) are drawn as before.
+let waterIndex = null;
+function isWater(px, py) {
+  if (!waterIndex) waterIndex = (world.data?.water || []).map((w) => {
+    let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+    for (let i = 0; i < w.p.length; i += 2) {
+      minX = Math.min(minX, w.p[i]); maxX = Math.max(maxX, w.p[i]);
+      minY = Math.min(minY, w.p[i + 1]); maxY = Math.max(maxY, w.p[i + 1]);
+    }
+    return { p: w.p, bb: [minX, maxX, minY, maxY] };
+  });
+  return waterIndex.some((w) => px >= w.bb[0] && px <= w.bb[1] && py >= w.bb[2] && py <= w.bb[3] && pointIn(px, py, w.p));
+}
+const SHORE = 40; // metres: taps this close to land still pick a big waterlot
+function nearShoreWater(x, z) {
+  const px = x * 10;
+  const py = -z * 10;
+  if (!isWater(px, py)) return false;
+  for (let k = 0; k < 8; k++) {
+    const a = (k / 8) * Math.PI * 2;
+    if (!isWater(px + Math.cos(a) * SHORE * 10, py + Math.sin(a) * SHORE * 10)) return true;
+  }
+  return false;
+}
+const bigLot = (p) => Math.max(p.bb[1] - p.bb[0], p.bb[3] - p.bb[2]) > LARGE_LOT * 10;
+
 function showProperty(x, z, building = null) {
-  const hit = parcels.pick(x, z);
+  const hit = parcels.pick(x, z, (p) => bigLot(p) && !nearShoreWater(x, z));
   if (!hit) {
     closeCard();
     toast('No property record here (streets and water have none).');

@@ -62,7 +62,8 @@ export class ParcelLayer {
   }
 
   /** Property at world point (x, z), with any condo units inside it. */
-  pick(x, z) {
+  /** skip(parcel) -> true leaves a lot out of this pick (see the harbour waterlots in main.js). */
+  pick(x, z, skip = null) {
     const px = x * 10;
     const py = -z * 10;
     const list = this.grid.get(`${Math.floor(px / CELL)},${Math.floor(py / CELL)}`) || [];
@@ -72,6 +73,7 @@ export class ParcelLayer {
       const [minX, maxX, minY, maxY] = p.bb;
       if (px < minX || px > maxX || py < minY || py > maxY) continue;
       if (!pointIn(px, py, p.p)) continue;
+      if (skip && skip(p)) continue;
       // nested lots: prefer the smallest one containing the point
       const area = (maxX - minX) * (maxY - minY);
       if (!best || area < best.area) best = { parcel: p, area };
