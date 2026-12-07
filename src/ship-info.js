@@ -92,14 +92,26 @@ export function exampleRoute(kind, k = 0) {
  * Rows for the card: [label, value] pairs.
  * call: the schedule call (live AIS, published cruise call, or simulated); fmtWhen(ms) -> '5:04 p.m.'.
  */
+// Where the live and published calls come from: the Source row links to each page.
+export const SOURCES = {
+  report: { text: 'Port Saint John daily report', href: 'https://www.sjport.com/daily-vessel-report' },
+  dpworld: { text: 'DP World schedule', href: 'https://www.dpworld.com/en/ports-terminals/canada/saint-john/tools-resources/vessel-berth-schedule' },
+  pilot: { text: 'Pilot board', href: 'https://www.atlanticpilotage.com/operations/current-assignments' },
+  ais: { text: 'Open Waters AIS', href: 'https://openwaters.io/ais' },
+  cruise: { text: 'Port cruise schedule', href: 'https://www.sjport.com/cruise-schedule' },
+};
+
 export function shipFacts(call, kind, berthName, fmtWhen) {
   const rows = [];
   if (call?.live && !call.mmsi) {
     // from the port's report, DP World's schedule or the pilot board (no AIS)
     rows.push(['Type', kindLabel(call.kind || kind)]);
-    if (call.size) rows.push(['Size', sizeText(call.size, call.grt)]);
-    rows.push(['Source', [call.report && 'Port Saint John daily report', call.dpworld && 'DP World schedule', call.pilot && 'pilot board'].filter(Boolean).join(' + ') || 'live data']);
-    if (berthName) rows.push(['Berth', berthName]);
+    rows.push(['Size', call.size ? sizeText(call.size, call.grt) : NA]);
+    rows.push(['From', NA]);
+    rows.push(['Next', NA]);
+    if (call.cargo) rows.push(['Cargo', call.cargo.replace(/ (from|for|to and from) Foreign Ports/i, '')]);
+    rows.push(['Source', [call.report && SOURCES.report, call.dpworld && SOURCES.dpworld, call.pilot && SOURCES.pilot].filter(Boolean)]);
+    if (berthName) rows.push(['Berth', call.pilot && call.where && !call.report ? `${berthName} (pilot board: ${call.where})` : berthName]);
     return rows;
   }
   if (call?.live) {
@@ -109,26 +121,23 @@ export function shipFacts(call, kind, berthName, fmtWhen) {
     rows.push(['From', `Open sea: ${heard}${call.heard && fmtWhen ? ` at ${fmtWhen(Date.parse(call.heard))}` : ''} (AIS doesn't say its last port)`]);
     const to = portName(call.dest);
     rows.push(['To', `${to || 'Saint John, NB'}${call.dest ? ` (its AIS says "${call.dest}")` : ''} · ${berthName} (berth is a guess)`]);
-    rows.push(['Next', 'Not broadcast until it sails']);
-    if (call.size) rows.push(['Size', sizeText(call.size, call.grt)]);
+    rows.push(['Next', NA]);
+    rows.push(['Size', call.size ? sizeText(call.size, call.grt) : NA]);
+    rows.push(['Source', [SOURCES.ais]]);
     return rows;
   }
   if (call?.real) {
     rows.push(['Type', `${kindLabel(kind)}${call.line ? ` · ${call.line}` : ''}`]);
-    const r = exampleRoute(kind, call.k || 0);
-    if (r) {
-      rows.push(['From', `${r[0]} (typical; the port's schedule doesn't list it)`]);
-      rows.push(['Next', `${r[1]} (typical)`]);
-    }
+    if (call.pax) rows.push(['Passengers', call.pax.toLocaleString('en-CA')]);
+    rows.push(['From', NA]);
+    rows.push(['Next', NA]);
+    rows.push(['Source', [SOURCES.cruise]]);
     rows.push(['Berth', berthName]);
     return rows;
   }
   rows.push(['Type', `${kindLabel(kind)} (simulated)`]);
-  const r = exampleRoute(kind, call?.k || 0);
-  if (r) {
-    rows.push(['From', `${r[0]} (example)`]);
-    rows.push(['Next', `${r[1]} (example)`]);
-  }
+  rows.push(['From', NA]);
+  rows.push(['Next', NA]);
   if (berthName) rows.push(['Berth', berthName]);
   return rows;
 }
@@ -176,7 +185,10 @@ export function shipSize(call, kind, known = {}, fallback = {}) {
   return { length: fallback.length || 200, beam: fallback.beam || 30, from: 'default' };
 }
 
+const NA = 'Not available'; // cards say so rather than make something up
+
 function sizeText(z, grt) {
+  if (z.from === 'default') return NA;
   const how = z.from === 'known' ? '' : z.from === 'tonnage' ? ` (estimated from ${Math.round(grt).toLocaleString('en-CA')} gross tons)` : ' (model default)';
   return `${z.length} m long, ${z.beam} m wide${how}`;
 }

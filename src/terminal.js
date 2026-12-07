@@ -356,6 +356,7 @@ export class CraneUnit {
   constructor(terminal, c, spec, n, where) {
     this.terminal = terminal;
     this.c = c;
+    this.isCrane = true;
     this.spec = spec || {};
     this.where = where;
     this.name = `${this.spec.short ? this.spec.short.replace(/ pair$/, '') : 'Ship-to-shore'} crane ${n}`;
@@ -396,7 +397,24 @@ export class CraneUnit {
   }
 
   position() { const p = this.at(0, -2 - this.terminal.gauge / 2); return { x: p.x, z: p.z, offMap: false }; }
-  setHighlight(on) { this.highlight = on; this.glow.visible = on; }
+  setHighlight(on) { this.highlight = on; }
+
+  /** Outlines for the selection sparkle: the legs on the quay, and the boom at its height. */
+  footprint() {
+    const T = this.terminal;
+    if (!this.rings) {
+      const zl = -2 - T.gauge;
+      const out = (this.spec.outreach || 50) - 2;
+      const back = zl - 16;
+      this.rings = [
+        { y: 0, ring: [[-12, zl - 2], [12, zl - 2], [12, 0], [-12, 0]] },
+        { y: this.c.top + 3, ring: [[-4, back], [4, back], [4, out], [-4, out]] },
+      ];
+      this.fpMatrix = new THREE.Matrix4();
+    }
+    T.local(this.c.x, 0, 0, 1, 1, 1, this.fpMatrix);
+    return { rings: this.rings, matrix: this.fpMatrix };
+  }
 
   status(t, fmt) {
     const c = this.c;
@@ -412,9 +430,8 @@ export class CraneUnit {
     const rows = [];
     if (f.name) rows.push(['Pair', f.name]);
     if (f.outreach) rows.push(['Outreach', `${f.outreach} m (${Math.round(f.outreach * 3.281)} ft)${f.rowsWide ? `, ${f.rowsWide} boxes wide` : ''}`]);
-    if (f.lift) rows.push(['Lift height', `${f.lift} m${f.liftNote ? ` (${f.liftNote})` : ''}`]);
+    rows.push(['Lift height', f.lift && !f.liftNote ? `${f.lift} m` : 'Not available']);
     if (f.vessel) rows.push(['Built for', f.vessel]);
-    rows.push(['Rail gauge (model)', `${Math.round(this.terminal.gauge)} m`]);
     return rows;
   }
 }

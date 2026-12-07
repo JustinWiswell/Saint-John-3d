@@ -3,6 +3,7 @@ import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
 import { Car } from './car.js';
 import { ParcelLayer, pointIn } from './parcels.js';
+import { VehicleSparkle } from './vehicle-sparkle.js';
 import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './maplink.js';
 import { TrafficLayer } from './traffic.js';
 
@@ -250,11 +251,13 @@ $('traffic-time').addEventListener('click', () => {
 // card saying what it is. Drag, pinch or twist to look around: it stays selected and the view
 // keeps pace from wherever you put it. 🔍 re-centres, then moves on to the next one; ✕ stops.
 let followed = null;
+let vehicleSparkle = null; // magenta sparkles around the followed ship or crane
 function setFollowing(on, vehicle = null) {
   if (followed && followed !== vehicle) followed.setHighlight(false);
   following = on;
   followed = on ? vehicle : null;
   if (followed) followed.setHighlight(true);
+  vehicleSparkle?.set(followed);
   $('btn-find-train').classList.toggle('on', on);
   controls.zoomToCursor = !on; // zoom towards the middle while following, not towards a finger
   show('veh-card', on);
@@ -262,6 +265,10 @@ function setFollowing(on, vehicle = null) {
   if (on) showHint(false);
 }
 function follow(v, quiet = false) {
+  if (v.isShip && v.position().offMap) {
+    showHint(true, false, `${v.name} isn't in Saint John right now`);
+    return;
+  }
   fly = null; // following a vehicle takes over from any camera glide to a lot
   const p = v.position();
   const c = clampToMap(p);
@@ -294,7 +301,8 @@ let cardText = '';
 function updateCard(force = false) {
   if (!followed) return;
   const txt = traffic.statusOf(followed);
-  const rows = traffic.detailsOf(followed);
+  // a detail we don't have is left off the card (no "Not available" rows)
+  const rows = traffic.detailsOf(followed).filter(([, v]) => v != null && v !== 'Not available' && !(Array.isArray(v) && !v.length));
   const key = txt + JSON.stringify(rows);
   if (force || key !== cardText) {
     $('veh-name').textContent = followed.name;
@@ -302,7 +310,16 @@ function updateCard(force = false) {
     const box = $('veh-facts');
     box.replaceChildren(...rows.flatMap(([k, v]) => {
       const dt = document.createElement('dt'); dt.textContent = k;
-      const dd = document.createElement('dd'); dd.textContent = v;
+      const dd = document.createElement('dd');
+      if (Array.isArray(v)) {
+        // a list of sources, each a link to its page
+        v.forEach((l, i) => {
+          if (i) dd.append(' + ');
+          const a = document.createElement('a');
+          a.href = l.href; a.textContent = l.text; a.target = '_blank'; a.rel = 'noopener';
+          dd.append(a);
+        });
+      } else dd.textContent = v;
       return [dt, dd];
     }));
     box.classList.toggle('hidden', !rows.length);
@@ -315,8 +332,34 @@ function clampToMap(p) {
   return { x: Math.min(Math.max(p.x, r.minX), r.maxX), z: Math.min(Math.max(p.z, r.minZ), r.maxZ) };
 }
 const followDelta = new THREE.Vector3();
+// When a followed ship leaves Saint John, the view goes back to the last place it lay still while
+// selected (usually its berth); if it never stopped while selected, to King's Square, uptown.
+const CITY_CENTRE = new THREE.Vector3(-30, 0, -345);
+let lastStill = null; // { vehicle, at: Vector3 }
+function rememberStill(v) {
+  const p = v.position();
+  if (p.offMap) return;
+  if (lastFollow && Math.hypot(p.x - lastFollow.x, p.z - lastFollow.z) < 0.02) {
+    if (!lastStill || lastStill.vehicle !== v) lastStill = { vehicle: v, at: new THREE.Vector3() };
+    lastStill.at.set(p.x, 0, p.z);
+  }
+}
+function backTo(where, msg) {
+  setFollowing(false);
+  const off = camera.position.clone().sub(controls.target);
+  if (off.length() > 900) off.setLength(900);
+  fly = { t: 0, fromTarget: controls.target.clone(), fromPos: camera.position.clone(), toTarget: where.clone(), toPos: where.clone().add(off) };
+  if (msg) showHint(true, false, msg); // same yellow pill as the other hints, fades after 4.5 s
+}
 function followVehicle() {
   if (!followed) { setFollowing(false); return; }
+  // a ship that sails out of the map has left Saint John: nothing real to show about it at sea
+  if (followed.isShip && followed.position().offMap) {
+    const still = lastStill?.vehicle === followed ? lastStill.at : null;
+    backTo(still || CITY_CENTRE, `${followed.name} has left Saint John`);
+    return;
+  }
+  if (followed.isShip) rememberStill(followed);
   const c = clampToMap(followed.position()); // off the map: wait at the edge where it left
   // Move the view by however far the vehicle moved since last frame. If the person dragged the
   // map to look around, that offset is kept: the view still paces it, and it stays selected.
@@ -417,13 +460,27 @@ function showProperty(x, z, building = null) {
 
   // outline the tapped building too, then bring the lot (and building) into the open part of the screen
   parcels.showBuilding(building?.ring, building?.top);
-  const pts = [];
+  let pts = [];
   for (let k = 0; k < p.p.length; k += 2) pts.push(new THREE.Vector3(p.p[k] / 10, 0, -p.p[k + 1] / 10));
+  // Very large lots (the harbour, Courtenay Bay: several km across) would zoom right out to fit.
+  // For those, frame just the tapped spot (and building), keeping the zoom; the outline still
+  // shows the whole lot.
+  const lotBox = new THREE.Box3().setFromPoints(pts);
+  if (Math.max(lotBox.max.x - lotBox.min.x, lotBox.max.z - lotBox.min.z) > LARGE_LOT) pts = [new THREE.Vector3(x, 0, z)];
   if (building) for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, building.top, bz));
   if (following) setFollowing(false);
   frameSelection(pts);
 }
 
+/** With the Traffic controls closed, a tap squarely on a ship (not near it) still picks the ship. */
+function tapShip(x, y, r) {
+  const v = traffic.pick(camera, x, y, r.width, r.height, 22, { shipsOnly: true });
+  if (!v) return false;
+  setTraffic(true);
+  closeCard();
+  follow(v, true);
+  return true;
+}
 function tapVehicle(x, y, r) {
   const v = traffic.pick(camera, x, y, r.width, r.height, 36);
   if (!v) return false;
@@ -463,6 +520,7 @@ function openArea() {
 }
 const flyCam = new THREE.PerspectiveCamera();
 const flyRay = new THREE.Raycaster();
+const LARGE_LOT = 600; // metres across: bigger lots are framed at the tap, not as a whole
 function frameSelection(pts) {
   if (!pts.length) return;
   const area = openArea();
@@ -574,6 +632,8 @@ canvas.addEventListener('pointerup', (e) => {
       if (p) tryPlace(p.x, p.z);
     } else if (trafficOn && tapVehicle(e.clientX - r.left, e.clientY - r.top, r)) {
       // tapped a train or ship: follow it
+    } else if (!trafficOn && traffic.loaded && tapShip(e.clientX - r.left, e.clientY - r.top, r)) {
+      // controls closed, but the tap landed right on a ship: open them and follow it
     } else if (propertyOn && parcels.loaded) {
       // a tap on a roof means the lot under that roof
       raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
@@ -692,6 +752,8 @@ renderer.setAnimationLoop(() => {
     scene.fog.far = dist * 4 + 4000;
     chasePos.set(0, 0, 0);
     parcels.update(clock.getElapsed(), dist);
+    if (!vehicleSparkle) vehicleSparkle = new VehicleSparkle(scene);
+    vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
   }
   traffic.update(); // always running (does nothing until loaded)

@@ -164,6 +164,7 @@ const SCALE = new THREE.Matrix4();
 class Ship {
   constructor(layer, { name, kind, length, beam, solve, describe, facts }) {
     Object.assign(this, { layer, name, kind, solve, describe, facts, length, beam });
+    this.isShip = true;
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.mesh = new THREE.Mesh(shipGeometry(kind, length, beam), this.mat);
     this.mesh.matrixAutoUpdate = false;
@@ -190,7 +191,7 @@ class Ship {
     const on = this.layer.onMap(p.x, p.z);
     this.pos.offMap = !on;
     this.mesh.visible = on;
-    this.glow.visible = on && this.highlight;
+    this.glow.visible = false;
     if (!on) return;
     // heading from a chord around the ship's position, so it swings smoothly through turns
     const half = Math.min(60, this.length / 2);
@@ -208,9 +209,10 @@ class Ship {
       const e = st.swing * st.swing * (3 - 2 * st.swing);
       ang = berth + diff * (1 - e);
     }
+    this.ang = ang;
     // live calls carry the real ship's size (see shipSize): stretch the model to it, and keep a
     // wider ship's near side on the quay by moving it out by the extra half-beam
-    const z = st.c?.size;
+    const z = this.kind === 'tug' ? null : st.c?.size; // tugs carry the ship's call, not its size
     let px = p.x;
     let pz = p.z;
     if (z && (z.length !== this.length || z.beam !== this.beam)) {
@@ -225,6 +227,7 @@ class Ship {
       }
       this.mesh.matrix.makeRotationY(ang).multiply(SCALE.makeScale(sx, sy, sz)).setPosition(px, 0, pz);
     } else this.mesh.matrix.makeRotationY(ang).setPosition(px, 0, pz);
+    this.hull = { x: px, z: pz, ang, length: z?.length || this.length };
     this.mesh.matrixWorldNeedsUpdate = true;
     if (this.highlight) {
       const k = pulse();
@@ -236,12 +239,41 @@ class Ship {
   }
 
   get visible() { return this.mesh.visible; }
-  points() { return this.visible ? [this.pos] : []; }
+  points() {
+    if (!this.visible) return [];
+    const h = this.hull;
+    if (!h) return [this.pos];
+    // the whole hull is tappable, not just its middle: points every ~15 m from stern to bow
+    const n = Math.max(1, Math.round(h.length / 15));
+    const dx = Math.cos(h.ang);
+    const dz = -Math.sin(h.ang);
+    const out = [];
+    for (let i = 0; i <= n; i++) {
+      const u = (i / n - 0.5) * h.length * 0.9;
+      out.push({ x: h.x + dx * u, z: h.z + dz * u, y: 6 });
+    }
+    return out;
+  }
   position() { return { x: this.pos.x, z: this.pos.z, offMap: this.pos.offMap }; }
+
+  /** Hull outline (with a pointed bow) in the ship's own frame, for the selection sparkle. */
+  footprint() {
+    if (!this.mesh.visible) return { rings: this.rings || [] };
+    const h = this.hull || { x: this.pos.x, z: this.pos.z, ang: 0, length: this.length };
+    const z = this.kind === 'tug' ? null : this.state?.c?.size;
+    const L = (z?.length || this.length) / 2 + 3;
+    const B = (z?.beam || this.beam) / 2 + 3;
+    if (!this.rings || this.ringL !== L) {
+      this.ringL = L;
+      this.rings = [{ y: 0.5, ring: [[-L, -B], [L - B * 1.6, -B], [L, 0], [L - B * 1.6, B], [-L, B]] }];
+    }
+    this.fpMatrix = (this.fpMatrix || new THREE.Matrix4()).makeRotationY(h.ang).setPosition(h.x, 0, h.z);
+    return { rings: this.rings, matrix: this.fpMatrix };
+  }
 
   setHighlight(on) {
     this.highlight = on;
-    this.glow.visible = on && this.mesh.visible;
+    this.glow.visible = false; // the selection sparkle (main.js) marks it now
     if (!on) this.mat.emissive.setHex(0x000000);
   }
 
@@ -436,41 +468,23 @@ export class TrafficLayer {
       describe: (st, t, fmt) => {
         if (!st) return 'At sea';
         const c = st.c;
-        if (c.live && c.report) {
-          // Port Saint John's daily vessel report (who and where), with times from DP World or the pilot board
-          const src = ['Port report', c.dpworld && 'DP World', c.pilot && 'pilot board'].filter(Boolean).join(' + ');
-          const what = c.cargo ? ` · ${c.cargo.replace(/ (from|for|to and from) Foreign Ports/i, '').toLowerCase()}` : '';
+        // Short status only: the source, berth and cargo are rows on the card below.
+        if (c.live && !c.mmsi) {
+          // the port's daily report, DP World's schedule or the pilot board
+          const st8 = c.dpworld && c.status ? ` · ${c.status}` : '';
           const sails = c.open ? 'sailing not booked yet' : `sails ${fmt(c.depart)}`;
-          if (st.phase === 'in') return `${src}${what} · arriving at ${b.name}, alongside ${fmt(c.arrive)}`;
-          if (st.phase === 'berth') return `${src}${what} · alongside at ${b.name} · ${sails}`;
-          return `${src} · leaving for the Bay of Fundy`;
-        }
-        if (c.live && c.dpworld) {
-          // the container terminal's own schedule (credit: DP World Saint John)
-          const st8 = c.status ? ` · ${c.status}` : '';
-          const src = c.pilot ? 'DP World schedule + pilot board' : 'DP World berth schedule';
-          if (st.phase === 'in') return `${src} · arriving, alongside ${fmt(c.arrive)}${st8}`;
-          if (st.phase === 'berth') return `${src} · alongside at ${b.name} · sails ${fmt(c.depart)}${st8}`;
-          return `${src} · leaving for the Bay of Fundy`;
-        }
-        if (c.live && c.pilot) {
-          // real times from the Atlantic Pilotage Authority's board
-          const where = c.where ? ` (${c.where}${b.name && !c.where.toUpperCase().includes(b.name.split(' ')[0].toUpperCase()) ? `, shown at ${b.name}` : ''})` : '';
-          const sails = c.open ? 'no departure booked yet' : `sails ${fmt(c.depart)}`;
-          if (st.phase === 'in') return `Pilot board: arriving${where} · alongside about ${fmt(c.arrive)}`;
-          if (st.phase === 'berth') return `Pilot board: in port${where} · ${sails}`;
-          return 'Pilot board: leaving for the Bay of Fundy';
+          if (st.phase === 'in') return `Arriving · alongside ${fmt(c.arrive)}${st8}`;
+          if (st.phase === 'berth') return `Alongside · ${sails}${st8}`;
+          return 'Leaving for the Bay of Fundy';
         }
         if (c.live) {
-          const how = c.heardIn ? 'Live AIS: heard in the harbour' : `Live AIS: ${c.left ? 'heard coming and going' : 'heard heading here'}, berth is a guess`;
-          if (st.phase === 'in') return `${how} · due alongside about ${fmt(c.arrive)}`;
-          if (st.phase === 'berth') return `${how} · in port, likely sails around ${fmt(c.depart)}`;
-          return `${how} · leaving for the Bay of Fundy`;
+          if (st.phase === 'in') return `Due alongside about ${fmt(c.arrive)}`;
+          if (st.phase === 'berth') return `In port · likely sails around ${fmt(c.depart)}`;
+          return 'Leaving for the Bay of Fundy';
         }
-        const who = c.real ? `${c.line ? `${c.line} · ` : ''}${c.pax ? `${c.pax.toLocaleString('en-CA')} passengers · ` : ''}on the port's cruise schedule` : 'Simulated call';
-        if (st.phase === 'in') return `${who} · inbound to ${b.name} · alongside ${fmt(c.arrive)}`;
-        if (st.phase === 'berth') return `${who} · alongside at ${b.name} · sails ${fmt(c.depart)}`;
-        return `${who} · leaving ${b.name} for the Bay of Fundy`;
+        if (st.phase === 'in') return `Arriving · alongside ${fmt(c.arrive)}`;
+        if (st.phase === 'berth') return `Alongside · sails ${fmt(c.depart)}`;
+        return 'Leaving for the Bay of Fundy';
       },
       facts: (st, fmtMs) => shipFacts(st?.c, kind, b.name, fmtMs),
     });
@@ -594,15 +608,20 @@ export class TrafficLayer {
   }
 
   /** The vehicle drawn nearest to a screen point (within maxPx), for tapping. */
-  pick(camera, sx, sy, width, height, maxPx = 40) {
+  pick(camera, sx, sy, width, height, maxPx = 40, { shipsOnly = false } = {}) {
     const p = new THREE.Vector3();
     let best = null;
     let bd = maxPx;
     for (const v of this.vehicles) {
+      const ship = v instanceof Ship;
+      if (shipsOnly && !ship) continue;
+      // Ships win close calls: they sit under the cranes and over big harbour lots, and are
+      // what people usually mean to tap there. Cranes and the terminal give way a little.
+      const bias = ship ? -14 : v === this.terminal || v.isCrane ? 10 : 0;
       for (const q of v.points()) {
         p.set(q.x, q.y ?? 4, q.z).project(camera);
         if (p.z > 1) continue; // behind the camera
-        const d = Math.hypot(((p.x + 1) / 2) * width - sx, ((1 - p.y) / 2) * height - sy);
+        const d = Math.hypot(((p.x + 1) / 2) * width - sx, ((1 - p.y) / 2) * height - sy) + bias;
         if (d < bd) { bd = d; best = v; }
       }
     }

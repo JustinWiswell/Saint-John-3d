@@ -29,10 +29,11 @@ test('live ship card: type with flag, from where heard, to its AIS destination',
   assert.match(rows.To, /^Saint John, NB \(its AIS says "CASJB"\) · Long Wharf Terminal/);
 });
 
-test('simulated ships are labelled as examples', () => {
+test('simulated ships are labelled, and say Not available instead of made-up ports', () => {
   const rows = Object.fromEntries(shipFacts({ k: 3 }, 'container', 'Rodney Container Terminal'));
   assert.equal(rows.Type, 'Container ship (simulated)');
-  assert.match(rows.From, /\(example\)$/);
+  assert.equal(rows.From, 'Not available');
+  assert.equal(rows.Next, 'Not available');
   assert.deepEqual(exampleRoute('container', 3), exampleRoute('container', 7));
 });
 
