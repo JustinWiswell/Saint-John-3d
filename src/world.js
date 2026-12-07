@@ -444,6 +444,7 @@ export class World {
       }
     }
     this.addRoadPiece(road, piece, piece[0] === dense[0], true);
+    if (ground.ready && f & 2) this.addBridgeSides(dense, road.w / 2);
   }
 
   /**
@@ -452,26 +453,117 @@ export class World {
    * carriageways are joined into one deck. They go in their own layer, which is never lifted off
    * the ground (see raiseAbove), so nothing pokes up through the deck where a ramp meets the road.
    */
-  addBridgeSides(pts, ys, hw, wide, median) {
-    const mid = pts[Math.floor(pts.length / 2)];
-    const b = this.builder(mid[0], mid[1], 'barrier');
-    for (let i = 0; i < pts.length - 1; i++) {
-      const [ax, az] = pts[i]; const [bx, bz] = pts[i + 1];
-      const l = Math.hypot(bx - ax, bz - az);
-      if (l < 0.01) continue;
-      const nx = -(bz - az) / l; const nz = (bx - ax) / l;
-      for (const [sign, k] of [[1, 0], [-1, 1]]) {
-        const joinedA = wide[i][k] > hw + 0.01; const joinedB = wide[i + 1][k] > hw + 0.01;
-        if (!joinedA && !joinedB) {
-          // outer edge: side face down from the deck, then the barrier on top
-          const ga = Math.min(ys[i] - 0.1, Math.max(ys[i] - 1.8, ground.heightAt(ax + nx * hw * sign, az + nz * hw * sign)));
-          const gb = Math.min(ys[i + 1] - 0.1, Math.max(ys[i + 1] - 1.8, ground.heightAt(bx + nx * hw * sign, bz + nz * hw * sign)));
-          quad(b, ax + nx * hw * sign, az + nz * hw * sign, bx + nx * hw * sign, bz + nz * hw * sign, ga, gb, ys[i], ys[i + 1], EDGE);
-          barrier(b, ax, az, bx, bz, nx, nz, sign * (hw - 0.25), ys[i], ys[i + 1]);
-        } else if (joinedA && joinedB && median[i][k] && median[i + 1][k]) {
-          barrier(b, ax, az, bx, bz, nx, nz, sign * (wide[i][k] - 0.6), ys[i], ys[i + 1], sign * (wide[i + 1][k] - 0.6));
-        }
+  /**
+   * A bridge carrying two one-way carriageways is drawn in OSM as two lines a few metres apart:
+   * widen each deck on the inside to meet the other, so it is one deck with no gap down the
+   * middle. wide[i] = [left, right] half-widths; median[i][side] = half the distance to the twin on
+   * that side, 0 if none (each twin draws its own half of the barrier between them).
+   */
+  bridgeWidths(pts, hw) {
+    const median = pts.map(() => [0, 0]);
+    const twinId = pts.map(() => [null, null]);
+    const wide = pts.map((p, i) => {
+      const q = pts[Math.min(pts.length - 1, i + 1)];
+      const o = pts[Math.max(0, i - 1)];
+      const dx = q[0] - o[0]; const dz = q[1] - o[1];
+      const l = Math.hypot(dx, dz) || 1;
+      const twin = ground.twinDeck(p[0], p[1], 'road', dx / l, dz / l);
+      const w = [hw, hw]; // [left (+normal), right]
+      if (twin) {
+        const side = (twin.x - p[0]) * (-dz / l) + (twin.z - p[1]) * (dx / l) > 0 ? 0 : 1;
+        w[side] = Math.max(hw, twin.d / 2 + 0.6);
+        median[i][side] = twin.d / 2; // where the two decks meet
+        twinId[i][side] = twin.s.id;
       }
+      return w;
+    });
+    // where ramps meet, the twin test flickers on and off: keep only joins 40 m long or more
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    for (const k of [0, 1]) {
+      for (let i = 0; i < pts.length;) {
+        if (!median[i][k]) { i++; continue; }
+        let j = i;
+        while (j < pts.length && median[j][k]) j++;
+        if (cum[j - 1] - cum[i] < 40 && j - i < pts.length) for (let m = i; m < j; m++) { median[m][k] = 0; wide[m][k] = hw; }
+        i = j;
+      }
+    }
+    return { wide, median, twinId };
+  }
+
+  /** Barriers and side faces along a whole bridge road (one piece, so they run unbroken). */
+  addBridgeSides(line, hw) {
+    const pts = densify(line, 5);
+    const ys = deckYs(pts);
+    const { median, twinId } = this.bridgeWidths(pts, hw);
+    const n = pts.length;
+    const mid = pts[Math.floor(n / 2)];
+    const b = this.builder(mid[0], mid[1], 'barrier');
+    // the deck each point is on (OSM's line and the measured deck can be a few metres apart)
+    const owns = pts.map((p) => ground.deckIdAt(p[0], p[1], 'road', hw + 1));
+    const N = miters(pts);
+    // offset of a barrier's centre from the centre line at point i on side k (0 = left), or null
+    const outer = (i, k) => (median[i][k] ? null : hw - BARRIER_HW - 0.05);
+    const inner = (i, k) => (median[i][k] ? median[i][k] - BARRIER_HW / 2 : null);
+    for (const [sign, k] of [[1, 0], [-1, 1]]) {
+      for (const [offAt, sideFace] of [[outer, true], [inner, false]]) {
+        // where a ramp joins or leaves another deck, its barrier would stand on that deck's road
+        const off = pts.map((p, i) => {
+          const o = offAt(i, k);
+          if (o == null) return null;
+          const [mx, mz, sc] = N[i];
+          const x = p[0] + mx * o * sc * sign; const z = p[1] + mz * o * sc * sign;
+          // (the median stands on the edge of its twin, which is fine)
+          return ground.onOtherDeck(x, z, 'road', owns[i], ys[i], sideFace ? null : twinId[i][k]) ? null : o;
+        });
+        // the deck tests flicker where ramps meet: close gaps under 10 m, then leave out
+        // runs under 30 m (bits left between other decks' roads)
+        for (let i = 1; i < n; i++) {
+          if (off[i] != null || off[i - 1] == null) continue;
+          let j = i;
+          while (j < n && off[j] == null) j++;
+          if (j < n && j - i <= 2) for (let m = i; m < j; m++) off[m] = offAt(m, k) ?? off[i - 1];
+          i = j;
+        }
+        let run = [];
+        const flush = () => {
+          if (run.length > 6) this.barrierRun(b, pts, ys, N, run, off, sign, sideFace ? hw : null, sideFace ? BARRIER_HW : BARRIER_HW / 2);
+          run = [];
+        };
+        for (let i = 0; i < n; i++) { if (off[i] == null) flush(); else run.push(i); }
+        flush();
+      }
+    }
+  }
+
+  /** One continuous barrier along points idx (and the deck's side face under it, at `face`). */
+  barrierRun(b, pts, ys, N, idx, off, sign, face, bhw) {
+    const ring = (o, i) => { const [mx, mz, sc] = N[i]; return [pts[i][0] + mx * o * sc * sign, pts[i][1] + mz * o * sc * sign]; };
+    const strip = (fa, fb, col) => {
+      // fa/fb(i) -> [x, y, z] for the two long edges of a strip
+      const base = b.nv;
+      for (const i of idx) { b.vert(...fa(i), col); b.vert(...fb(i), col); }
+      for (let j = 0; j < idx.length - 1; j++) { const v = base + j * 2; b.tri(v, v + 1, v + 3); b.tri(v, v + 3, v + 2); }
+    };
+    const at = (o, i, y) => { const [x, z] = ring(o, i); return [x, y, z]; };
+    const top = (i) => ys[i] + BARRIER_H;
+    strip((i) => at(off[i] - bhw, i, ys[i]), (i) => at(off[i] - bhw, i, top(i)), CONCRETE_SIDE);
+    strip((i) => at(off[i] + bhw, i, ys[i]), (i) => at(off[i] + bhw, i, top(i)), CONCRETE_SIDE);
+    strip((i) => at(off[i] - bhw, i, top(i)), (i) => at(off[i] + bhw, i, top(i)), CONCRETE_TOP);
+    if (face != null) {
+      // the deck's side face, from the deck down 1.8 m (never below the ground)
+      const low = (i) => { const [x, z] = ring(face, i); return Math.min(ys[i] - 0.1, Math.max(ys[i] - 1.8, ground.heightAt(x, z))); };
+      strip((i) => at(face, i, ys[i]), (i) => at(face, i, low(i)), EDGE);
+    }
+    // end caps
+    for (const i of [idx[0], idx[idx.length - 1]]) {
+      const a = at(off[i] - bhw, i, ys[i]); const c = at(off[i] + bhw, i, ys[i]);
+      const v = b.vert(...a, CONCRETE_SIDE);
+      b.vert(c[0], c[1], c[2], CONCRETE_SIDE);
+      b.vert(c[0], top(i), c[2], CONCRETE_SIDE);
+      b.vert(a[0], top(i), a[2], CONCRETE_SIDE);
+      b.tri(v, v + 1, v + 2); b.tri(v, v + 2, v + 3);
     }
   }
 
@@ -486,31 +578,10 @@ export class World {
     const b = this.builder(mid[0], mid[1], layer);
     const lift = LIFT[layer];
     // y at a point: the deck for a bridge, else the ground (each vertex on its own spot)
-    const ys = bridge ? pts.map(([x, z]) => (ground.deckAt(x, z, 'road') ?? ground.heightAt(x, z)) + 0.05) : null;
+    const ys = bridge ? deckYs(pts) : null;
     const put = (bb, x, z, i, up) => (ys ? bb.vert(x, ys[i] + up, z, FULL) : this.gv(bb, x, z, lift + up));
-    // A bridge carrying two one-way carriageways is drawn in OSM as two lines a few metres apart:
-    // widen each deck on the inside to meet the other, so it is one deck with no gap down the middle.
-    let wide = null;
-    let median = null; // per point: [left, right] = this piece draws the barrier between the twins
-    if (ys) {
-      median = pts.map(() => [false, false]);
-      wide = pts.map((p, i) => {
-        const q = pts[Math.min(pts.length - 1, i + 1)];
-        const o = pts[Math.max(0, i - 1)];
-        const dx = q[0] - o[0]; const dz = q[1] - o[1];
-        const l = Math.hypot(dx, dz) || 1;
-        const twin = ground.twinDeck(p[0], p[1], 'road', dx / l, dz / l);
-        const w = [hw, hw]; // [left (+normal), right]
-        if (twin) {
-          const side = (twin.x - p[0]) * (-dz / l) + (twin.z - p[1]) * (dx / l) > 0 ? 0 : 1;
-          w[side] = Math.max(hw, twin.d / 2 + 0.6);
-          median[i][side] = twin.own < twin.s.id; // one of the two twins draws it
-        }
-        return w;
-      });
-    }
+    const { wide } = ys ? this.bridgeWidths(pts, hw) : {};
     ribbon(b, pts, hw, put, wide);
-    if (ys) this.addBridgeSides(pts, ys, hw, wide, median);
     // round-ish caps so joins and intersections look filled
     if (first) disc(b, pts, 0, hw, put);
     if (last) disc(b, pts, pts.length - 1, hw, put);
@@ -781,31 +852,36 @@ const CONCRETE_TOP = [188, 188, 182];
 const BARRIER_H = 0.85; // jersey barrier height (m)
 const BARRIER_HW = 0.22;
 
-/** A vertical quad from (ax, az) to (bx, bz), bottom ya0 / yb0, top ya1 / yb1. */
-function quad(b, ax, az, bx, bz, ya0, yb0, ya1, yb1, col) {
-  if (ya1 - ya0 < 0.02 && yb1 - yb0 < 0.02) return;
-  const v = b.vert(ax, ya1, az, col);
-  b.vert(bx, yb1, bz, col);
-  b.vert(bx, yb0, bz, col);
-  b.vert(ax, ya0, az, col);
-  b.tri(v, v + 1, v + 2);
-  b.tri(v, v + 2, v + 3);
+/**
+ * Deck heights along a bridge road: each point keeps to the deck it is on (within 4 m of the
+ * previous point), so where a ramp meets another deck it doesn't jump onto that one.
+ */
+function deckYs(pts) {
+  let prev = null;
+  return pts.map(([x, z]) => {
+    const y = ground.deckAt(x, z, 'road', prev) ?? ground.deckAt(x, z, 'road') ?? ground.heightAt(x, z);
+    prev = y;
+    return y + 0.05;
+  });
 }
 
-/** A concrete barrier along a deck segment, its centre `off` along the normal (offB at the far end). */
-function barrier(b, ax, az, bx, bz, nx, nz, off, ya, yb, offB = off) {
-  const pa = (o) => [ax + nx * o, az + nz * o];
-  const pb = (o) => [bx + nx * o, bz + nz * o];
-  const [a1x, a1z] = pa(off - BARRIER_HW); const [a2x, a2z] = pa(off + BARRIER_HW);
-  const [b1x, b1z] = pb(offB - BARRIER_HW); const [b2x, b2z] = pb(offB + BARRIER_HW);
-  quad(b, a1x, a1z, b1x, b1z, ya, yb, ya + BARRIER_H, yb + BARRIER_H, CONCRETE_SIDE);
-  quad(b, a2x, a2z, b2x, b2z, ya, yb, ya + BARRIER_H, yb + BARRIER_H, CONCRETE_SIDE);
-  const v = b.vert(a1x, ya + BARRIER_H, a1z, CONCRETE_TOP);
-  b.vert(b1x, yb + BARRIER_H, b1z, CONCRETE_TOP);
-  b.vert(b2x, yb + BARRIER_H, b2z, CONCRETE_TOP);
-  b.vert(a2x, ya + BARRIER_H, a2z, CONCRETE_TOP);
-  b.tri(v, v + 1, v + 2);
-  b.tri(v, v + 2, v + 3);
+/** Per point: [mx, mz, scale], the mitred normal of a polyline (as ribbon() uses). */
+function miters(pts) {
+  const n = pts.length;
+  return pts.map((p, i) => {
+    const prev = pts[Math.max(0, i - 1)];
+    const next = pts[Math.min(n - 1, i + 1)];
+    let n1x = 0; let n1z = 0; let n2x = 0; let n2z = 0;
+    if (i > 0) { const dx = p[0] - prev[0]; const dz = p[1] - prev[1]; const l = Math.hypot(dx, dz) || 1; n1x = -dz / l; n1z = dx / l; }
+    if (i < n - 1) { const dx = next[0] - p[0]; const dz = next[1] - p[1]; const l = Math.hypot(dx, dz) || 1; n2x = -dz / l; n2z = dx / l; }
+    if (i === 0) { n1x = n2x; n1z = n2z; }
+    if (i === n - 1) { n2x = n1x; n2z = n1z; }
+    let mx = n1x + n2x; let mz = n1z + n2z;
+    const ml = Math.hypot(mx, mz);
+    if (ml < 1e-6) { mx = n1x; mz = n1z; } else { mx /= ml; mz /= ml; }
+    const cos = mx * n1x + mz * n1z;
+    return [mx, mz, Math.min(2.5, 1 / Math.max(cos, 0.4))];
+  });
 }
 
 /** Ribbon along pts, hw each side; wide[i] = [left, right] half-widths per point overrides it. */
