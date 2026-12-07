@@ -85,16 +85,58 @@
 
     <div id="toast" class="hidden"></div>
 
-    <div id="info" class="hidden">
-      <div class="card">
-        <h2>Saint John Digital Twin</h2>
-        <p>Tap any building or lot to see its assessed value, yearly property tax and last sale. Drag to move the map, pinch to zoom, two-finger twist or drag to rotate and tilt.</p>
-        <p>Want to explore by car? Tap <b>🚗 Drive</b> in the corner, then tap a street.</p>
-        <p>Trains and ships move on the map all the time at real-time pace. Ships are the real calls: their names and arrival and sailing times come from the port's daily report, DP World's berth schedule, the pilot board, live AIS and the cruise schedule, and they sail along water-only lanes to their terminals with harbour tugs. Simulated ships only stand in if that data is more than 6 hours old. Trains are simulated on the real tracks from OpenStreetMap, since railways don't publish live positions, and the Digby ferry follows its winter timetable (approximate). The ship's telegraph at the bottom moves through time: push the lever towards AHEAD to go forward, towards ASTERN to go back (the further you push, the faster), and let go to carry on in real time from there. It only goes as far as the real ship data reaches: back to the first ship in it and ahead to the last scheduled sailing. Tap the clock to come back to now. The blue button above it jumps to the next real ship arrival or departure and follows that ship; ‹ goes back one. Tap <b>🚆 Traffic</b>, then tap any train or ship to follow it (it glows); drag, pinch or twist to look around while it stays selected. 🔍 re-centres or jumps to the next one, ✕ stops, and 🛳 jumps to the next real cruise call. Tap 🚆 Traffic again to stop following; the vehicles keep moving.</p>
-        <p>While driving: ◀ ▶ steer, GAS to go, hold BRAKE to stop and reverse. 👁 switches between driver view and chase view.</p>
-        <p class="small">Ground is flat for now (no hills yet). Building shapes and heights come from GeoNB's lidar survey (2015–2018); newer buildings come from OpenStreetMap, with estimated heights.</p>
-        <p class="small">Map data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a>, ODbL. Buildings: GeoNB. Property assessment and tax data: Service New Brunswick. Contains information licensed under the <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">Open Government Licence – New Brunswick</a>. <span id="data-date"></span></p>
-        <button id="btn-info-close" class="primary">Close</button>
+    <div id="info" class="hidden" role="dialog" aria-modal="true" aria-labelledby="info-title">
+      <div class="sheet">
+        <div class="sheet-head">
+          <h2 id="info-title">Saint John Digital Twin</h2>
+          <button id="btn-info-close" class="round" aria-label="Close">✕</button>
+        </div>
+        <div class="sheet-body">
+          <p class="lead">A 3D Saint John with the tax info for every lot, and the port's real ships moving in real time.</p>
+
+          <h3>🏠 Property tax</h3>
+          <ul>
+            <li>Tap any <b>building or lot</b> to see its assessed value, yearly tax and last sale.</li>
+            <li>From the card, open the spot in <b>Apple Maps</b> or <b>Google Maps</b>.</li>
+            <li>Drag to move, pinch to zoom, two fingers to twist and tilt.</li>
+          </ul>
+
+          <h3>🚢 Ships, cranes and trains</h3>
+          <ul>
+            <li>Tap a <b>ship, crane or train</b> to follow it. It sparkles, and its card says what it is and where it's going. <span class="pill">✕</span> stops following.</li>
+            <li><span class="pill">🚆 Traffic</span> opens <span class="pill">🔍</span> (jump to the next train or ship) and <span class="pill">🛳</span> (next cruise ship call).</li>
+          </ul>
+
+          <h3>⏱ Time</h3>
+          <ul>
+            <li>Push the <b>telegraph lever</b> toward AHEAD to fast-forward or ASTERN to rewind. Further means faster. Let go and it springs back to STOP and runs in real time.</li>
+            <li>The <span class="pill">next ship docks in… ›</span> chip jumps to the next real arrival or departure; <span class="pill">‹</span> goes back one.</li>
+            <li>The clock under the title turns gold when you're away from now. Tap it to come back.</li>
+            <li>Time stops at the ends of the real ship data. Nothing is made up past them.</li>
+          </ul>
+
+          <h3>🚗 Drive</h3>
+          <ul>
+            <li>Tap <span class="pill">🚗 Drive</span>, then tap a street.</li>
+            <li><span class="pill">◀ ▶</span> steer, <span class="pill">GAS</span> to go, hold <span class="pill">BRAKE</span> to stop and reverse, <span class="pill">👁</span> changes the view, <span class="pill">✕</span> back to the map.</li>
+          </ul>
+
+          <h3>✅ Real vs estimated</h3>
+          <ul>
+            <li><b>Real:</b> property values and tax, building shapes, ship names and their arrival and sailing times.</li>
+            <li><b>Estimated:</b> trains (railways don't publish positions, so they run on the real tracks), container counts and crane moves, the Digby ferry (from its timetable) and heights of newer buildings.</li>
+            <li>Not an official tax record. Check with Service New Brunswick before relying on a number.</li>
+          </ul>
+
+          <h3>📚 Data sources</h3>
+          <ul class="sources">
+            <li>Map, roads, rail and water: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> (ODbL)</li>
+            <li>Buildings: <a href="https://www.gnb.ca/fr/campagne/geonb/catalogue-donnees/batiments.html" target="_blank" rel="noopener">GeoNB lidar buildings</a> (2015–2018)</li>
+            <li>Property assessment and tax: <a href="https://gnb.socrata.com/d/r46k-5j2j" target="_blank" rel="noopener">Service New Brunswick</a></li>
+            <li>Ships: <a href="https://www.sjport.com/daily-vessel-report" target="_blank" rel="noopener">Port Saint John daily report</a> and <a href="https://www.sjport.com/cruise-schedule" target="_blank" rel="noopener">cruise schedule</a>, <a href="https://www.dpworld.com/en/ports-terminals/canada/saint-john/tools-resources/vessel-berth-schedule" target="_blank" rel="noopener">DP World berth schedule</a>, <a href="https://www.atlanticpilotage.com/operations/current-assignments/" target="_blank" rel="noopener">Atlantic Pilotage</a>, <a href="https://openwaters.io" target="_blank" rel="noopener">Open Waters AIS</a></li>
+          </ul>
+          <p class="credit">Contains information licensed under the <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">Open Government Licence – New Brunswick</a>. <span id="data-date"></span></p>
+        </div>
       </div>
     </div>
 

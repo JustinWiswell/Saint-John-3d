@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Drivable 3D Saint John, New Brunswick, built from OpenStreetMap data with three.js",
+  "description": "Saint John Digital Twin: 3D property finder, port traffic and drivable streets for Saint John, New Brunswick, built with three.js from open data",
   "scripts": {
     "data": "node scripts/fetch-osm.mjs",
     "data:sample": "node scripts/make-sample-data.mjs",
