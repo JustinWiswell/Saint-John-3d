@@ -417,8 +417,13 @@ function showProperty(x, z, building = null) {
 
   // outline the tapped building too, then bring the lot (and building) into the open part of the screen
   parcels.showBuilding(building?.ring, building?.top);
-  const pts = [];
+  let pts = [];
   for (let k = 0; k < p.p.length; k += 2) pts.push(new THREE.Vector3(p.p[k] / 10, 0, -p.p[k + 1] / 10));
+  // Very large lots (the harbour, Courtenay Bay: several km across) would zoom right out to fit.
+  // For those, frame just the tapped spot (and building), keeping the zoom; the outline still
+  // shows the whole lot.
+  const lotBox = new THREE.Box3().setFromPoints(pts);
+  if (Math.max(lotBox.max.x - lotBox.min.x, lotBox.max.z - lotBox.min.z) > LARGE_LOT) pts = [new THREE.Vector3(x, 0, z)];
   if (building) for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, building.top, bz));
   if (following) setFollowing(false);
   frameSelection(pts);
@@ -463,6 +468,7 @@ function openArea() {
 }
 const flyCam = new THREE.PerspectiveCamera();
 const flyRay = new THREE.Raycaster();
+const LARGE_LOT = 600; // metres across: bigger lots are framed at the tap, not as a whole
 function frameSelection(pts) {
   if (!pts.length) return;
   const area = openArea();
