@@ -354,7 +354,7 @@ function backTo(where, msg) {
   setFollowing(false);
   const off = camera.position.clone().sub(controls.target);
   if (off.length() > 900) off.setLength(900);
-  fly = { t: 0, fromTarget: controls.target.clone(), fromPos: camera.position.clone(), toTarget: where.clone(), toPos: where.clone().add(off) };
+  startFly(where.clone(), where.clone().add(off));
   if (msg) showHint(true, false, msg); // same yellow pill as the other hints, fades after 4.5 s
 }
 function followVehicle() {
@@ -518,11 +518,14 @@ const search = new Search({
   statusOf: (v) => traffic.statusOf(v),
   onPick: (it) => {
     if (it.type === 'vehicle') { clearStreet(); closeCard(); follow(it.v, true); return; }
-    if (it.type === 'address') { clearStreet(); showProperty(it.x, it.z, buildingOnLot(it.x, it.z), SEARCH_DIST); return; }
+    if (it.type === 'address') { clearStreet(); showProperty(it.x, it.z, buildingOnLot(it.x, it.z), ADDRESS_VIEW); return; }
     showStreet(it);
   },
 });
-const SEARCH_DIST = 320; // metres from the camera to a searched address: close enough to see the house
+const SEARCH_DIST = 320; // metres from the camera to a searched street (it zooms out to fit a long one)
+// A searched address lands at the view Justin picked (69 Dufferin Ave): about 85 m from the lot,
+// looking down at 48 degrees from straight overhead, the house and its neighbours filling the screen.
+const ADDRESS_VIEW = { dist: 85, tilt: 48 * (Math.PI / 180) };
 $('btn-search').addEventListener('click', () => { layers.close(); if (search.open) search.close(); else search.show(); });
 
 // ---------- 🗂 Layers: extra things drawn on the map, switched on and off ----------
@@ -622,7 +625,10 @@ function openArea() {
 const flyCam = new THREE.PerspectiveCamera();
 const flyRay = new THREE.Raycaster();
 const LARGE_LOT = 600; // metres across: bigger lots are framed at the tap, not as a whole
-/** Glide so pts sit in the open area. Never zooms in, unless closer is given (search results). */
+/**
+ * Glide so pts sit in the open area. Never zooms in, unless closer is given (search results).
+ * closer may be a distance in metres, or a view { dist, tilt } to land at that height and angle.
+ */
 function frameSelection(pts, closer = Infinity) {
   if (!pts.length) return;
   const area = openArea();
@@ -632,8 +638,18 @@ function frameSelection(pts, closer = Infinity) {
   const box = new THREE.Box3().setFromPoints(pts);
   const centre = box.getCenter(new THREE.Vector3());
   const dir = camera.position.clone().sub(controls.target);
-  let dist = Math.min(dir.length(), closer);
-  dir.normalize();
+  let dist;
+  if (typeof closer === 'object') {
+    // a set view: keep the compass heading, set the tilt and the distance
+    const sph = new THREE.Spherical().setFromVector3(dir);
+    sph.phi = closer.tilt;
+    sph.radius = 1;
+    dir.setFromSpherical(sph);
+    dist = closer.dist;
+  } else {
+    dist = Math.min(dir.length(), closer);
+    dir.normalize();
+  }
   const target = controls.target.clone();
   flyCam.copy(camera);
   const hit = new THREE.Vector3();
@@ -664,19 +680,43 @@ function frameSelection(pts, closer = Infinity) {
     if (scale <= 1 || dist >= controls.maxDistance) break;
     dist = Math.min(controls.maxDistance, dist * scale * 1.08);
   }
+  startFly(target, target.clone().addScaledVector(dir, dist));
+}
+/**
+ * A smooth camera glide. The view swings round (tilt, heading) and zooms evenly rather than
+ * sliding in a straight line, and a long hop across the city rises up and comes back down, like a
+ * plane, so you can see where you're going. Longer hops take a little longer (0.7 to 1.6 s).
+ */
+const sphA = new THREE.Spherical();
+const sphB = new THREE.Spherical();
+function startFly(toTarget, toPos) {
+  const fromTarget = controls.target.clone();
+  sphA.setFromVector3(camera.position.clone().sub(fromTarget));
+  sphB.setFromVector3(toPos.clone().sub(toTarget));
+  let dTheta = sphB.theta - sphA.theta; // turn the short way round
+  if (dTheta > Math.PI) dTheta -= 2 * Math.PI;
+  if (dTheta < -Math.PI) dTheta += 2 * Math.PI;
+  const travel = Math.hypot(toTarget.x - fromTarget.x, toTarget.z - fromTarget.z);
+  const high = Math.max(sphA.radius, sphB.radius);
   fly = {
     t: 0,
-    fromTarget: controls.target.clone(),
-    fromPos: camera.position.clone(),
-    toTarget: target,
-    toPos: target.clone().addScaledVector(dir, dist),
+    dur: 0.7 + 0.9 * Math.min(1, travel / 2500),
+    fromTarget, toTarget,
+    r0: sphA.radius, r1: sphB.radius, p0: sphA.phi, p1: sphB.phi, th0: sphA.theta, dth: dTheta,
+    rise: Math.max(0, Math.min(travel * 0.45, controls.maxDistance) - high), // extra height mid-hop
   };
 }
+const flySph = new THREE.Spherical();
 function updateFly(dt) {
-  fly.t = Math.min(1, fly.t + dt / 0.7);
-  const e = 1 - (1 - fly.t) ** 3; // ease out
+  fly.t = Math.min(1, fly.t + dt / fly.dur);
+  const t = fly.t;
+  const e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2; // ease in and out
   controls.target.lerpVectors(fly.fromTarget, fly.toTarget, e);
-  camera.position.lerpVectors(fly.fromPos, fly.toPos, e);
+  // zoom evenly (a step in, or out, looks the same at any height), plus the rise for a long hop
+  flySph.radius = fly.r0 * (fly.r1 / fly.r0) ** e + fly.rise * Math.sin(Math.PI * e);
+  flySph.phi = fly.p0 + (fly.p1 - fly.p0) * e;
+  flySph.theta = fly.th0 + fly.dth * e;
+  camera.position.setFromSpherical(flySph).add(controls.target);
   if (fly.t >= 1) fly = null;
 }
 canvas.addEventListener('wheel', () => { fly = null; }, { passive: true });
