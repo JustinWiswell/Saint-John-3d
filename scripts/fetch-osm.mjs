@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { processOverpass, makeProjection } from './osm-process.mjs';
 import { downloadParcels, parcelsToMap } from './parcels.mjs';
 import { classifyBuildings } from './building-styles.mjs';
+import { measureRoofs } from './roof-shapes.mjs';
 import { processTraffic } from './traffic-process.mjs';
 import { downloadTerrain, fitWater, encodeHeights, sampleDecks, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
@@ -151,6 +152,13 @@ try {
   parcelsMap = parcelsToMap(rows, config);
 } catch (err) {
   console.warn(`Property parcels unavailable, the property layer will be hidden: ${err.message}`);
+}
+// Real roof shapes (flat or pitched, which way the ridge runs) from the lidar surface model
+try {
+  const roofs = await measureRoofs(map.buildings, config.bbox);
+  console.log(`Roof shapes from lidar: ${roofs.f} flat, ${roofs.g + roofs.x} pitched, ${roofs.none} unreadable`);
+} catch (err) {
+  console.warn(`Roof shapes unavailable, guessing them from size and area: ${err.message}`);
 }
 // Building kit style per building (Uptown brick, old-city rowhouse, house, industrial, other)
 const styleCounts = classifyBuildings(map.buildings, parcelsMap?.parcels || [], makeProjection(config.bbox).project);

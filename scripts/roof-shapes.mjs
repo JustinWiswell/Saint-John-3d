@@ -1,0 +1,181 @@
+// Roof shapes measured from the lidar surface model (NRCan HRDEM 2 m DSM, made from GeoNB
+// lidar): flat, or a gable whose ridge runs the long or the short way of the building, and how
+// high the eaves are. Real data, so a street of 1½-storey cottages gets its pitched roofs and an
+// Uptown block its flat ones, whatever the neighbourhood rule of thumb would guess.
+import { makeProjection } from './osm-process.mjs';
+import { unproject } from './terrain.mjs';
+
+const EPSG3979 = '+proj=lcc +lat_0=49 +lon_0=-95 +lat_1=49 +lat_2=77 +x_0=0 +y_0=0 +ellps=GRS80 +units=m +no_defs';
+const HRDEM = 'https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-mosaic-2m';
+const tileUrl = (ex, ey) => `${HRDEM}/${Math.floor(ex / 500000) + 6}_${Math.floor(ey / 500000) + 3}-mosaic-2m-dsm.tif`;
+const BLOCK = 1000; // metres of map read at a time
+
+/** Smallest edge-aligned box around a ring [[x, y], …]: unit axes, centre and half sizes. */
+export function boxOf(ring) {
+  let best = null;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i]; const q = ring[(i + 1) % ring.length];
+    const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (len < 0.5) continue;
+    const ux = (q[0] - p[0]) / len; const uy = (q[1] - p[1]) / len;
+    let a0 = Infinity; let a1 = -Infinity; let c0 = Infinity; let c1 = -Infinity;
+    for (const [x, y] of ring) {
+      const a = x * ux + y * uy; const c = -x * uy + y * ux;
+      a0 = Math.min(a0, a); a1 = Math.max(a1, a); c0 = Math.min(c0, c); c1 = Math.max(c1, c);
+    }
+    const area = (a1 - a0) * (c1 - c0);
+    if (!best || area < best.area) best = { ux, uy, a0, a1, c0, c1, area };
+  }
+  if (!best) return null;
+  const { ux, uy, a0, a1, c0, c1 } = best;
+  const long = a1 - a0 >= c1 - c0;
+  // L = long axis, S = short axis
+  return long
+    ? { Lx: ux, Ly: uy, Lm: (a0 + a1) / 2, Lh: (a1 - a0) / 2, Sx: -uy, Sy: ux, Sm: (c0 + c1) / 2, Sh: (c1 - c0) / 2 }
+    : { Lx: -uy, Ly: ux, Lm: (c0 + c1) / 2, Lh: (c1 - c0) / 2, Sx: ux, Sy: uy, Sm: (a0 + a1) / 2, Sh: (a1 - a0) / 2 };
+}
+
+function inside(x, y, ring) {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i]; const [xj, yj] = ring[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+
+/** Least squares z = k0 + k1 * t: returns { k1, rss }. */
+function fit(ts, zs) {
+  const n = ts.length;
+  let st = 0; let sz = 0; let stt = 0; let stz = 0;
+  for (let i = 0; i < n; i++) { st += ts[i]; sz += zs[i]; stt += ts[i] * ts[i]; stz += ts[i] * zs[i]; }
+  const d = n * stt - st * st;
+  const k1 = Math.abs(d) < 1e-9 ? 0 : (n * stz - st * sz) / d;
+  const k0 = (sz - k1 * st) / n;
+  let rss = 0;
+  for (let i = 0; i < n; i++) rss += (zs[i] - k0 - k1 * ts[i]) ** 2;
+  return { k0, k1, rss };
+}
+
+/**
+ * Roof shape from lidar cells [{ x, y, z }] (same plane as ring), for a building ring.
+ * Returns 'f' (flat), 'g' (gable, ridge along the long side), 'x' (gable, ridge across), or null
+ * when there are too few readings to tell.
+ */
+export function roofShape(cells, ring) {
+  const box = boxOf(ring);
+  if (!box || cells.length < 6) return null;
+  const zs = cells.map((c) => c.z);
+  const flat = fit(zs.map(() => 0), zs);
+  // distance from the middle line, 0 at the ridge, 1 at the eaves
+  const across = cells.map((c) => Math.min(1, Math.abs(c.x * box.Sx + c.y * box.Sy - box.Sm) / Math.max(1, box.Sh)));
+  const along = cells.map((c) => Math.min(1, Math.abs(c.x * box.Lx + c.y * box.Ly - box.Lm) / Math.max(1, box.Lh)));
+  const g = fit(across, zs);
+  const x = fit(along, zs);
+  const best = g.rss <= x.rss ? { k: 'g', ...g, half: box.Sh } : { k: 'x', ...x, half: box.Lh };
+  // a real slope: the eaves at least 1 m below the ridge, steeper than 1 in 6, and the slope
+  // explaining most of the height differences (not a chimney or a tree over one corner)
+  // Lidar outlines and 2 m cells are rough, and many roofs are hips, dormers or offset ridges,
+  // so ask: does the roof drop at least a metre from its middle to its edges, and does that
+  // slope explain most of its bumps? A block of flat roofs at different heights fails the second.
+  const drop = -best.k1;
+  const ratio = best.rss / Math.max(1e-6, flat.rss);
+  return drop >= 1 && ratio < 0.7 ? best.k : 'f';
+}
+
+/**
+ * Adds `r` ('f', 'g' or 'x') to buildings whose roof the lidar can read. Buildings: map.json
+ * items (decimetre rings, y = north). Returns counts.
+ */
+export async function measureRoofs(buildings, bbox, { log = console.log } = {}) {
+  const [{ fromUrl }, { default: proj4 }] = await Promise.all([import('geotiff'), import('proj4')]);
+  const proj = makeProjection(bbox);
+  const toLcc = proj4('EPSG:4326', EPSG3979);
+  const lcc = (x, y) => { const [lat, lon] = unproject(proj, x, y); return toLcc.forward([lon, lat]); };
+  // group buildings by block
+  const blocks = new Map();
+  for (const b of buildings) {
+    if (!b.p || b.p.length < 6) continue;
+    const ring = [];
+    for (let i = 0; i < b.p.length; i += 2) ring.push([b.p[i] / 10, b.p[i + 1] / 10]);
+    const area = Math.abs(ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
+    if (area < 30 || area > 3000) continue; // sheds too small to read; big roofs are flat
+    const k = `${Math.floor(ring[0][0] / BLOCK)},${Math.floor(ring[0][1] / BLOCK)}`;
+    if (!blocks.has(k)) blocks.set(k, []);
+    blocks.get(k).push({ b, ring });
+  }
+  const tiffs = new Map();
+  const counts = { f: 0, g: 0, x: 0, none: 0 };
+  const shifts = [];
+  let done = 0;
+  for (const list of blocks.values()) {
+    let ex0 = Infinity; let ey0 = Infinity; let ex1 = -Infinity; let ey1 = -Infinity;
+    for (const it of list) {
+      it.e = it.ring.map(([x, y]) => lcc(x, y));
+      for (const [ex, ey] of it.e) { ex0 = Math.min(ex0, ex); ex1 = Math.max(ex1, ex); ey0 = Math.min(ey0, ey); ey1 = Math.max(ey1, ey); }
+    }
+    ex0 = Math.floor(ex0 / 2) * 2 - 4; ey0 = Math.floor(ey0 / 2) * 2 - 4; ex1 = Math.ceil(ex1 / 2) * 2 + 4; ey1 = Math.ceil(ey1 / 2) * 2 + 4;
+    const url = tileUrl(ex0, ey0);
+    if (!tiffs.has(url)) tiffs.set(url, await fromUrl(url));
+    const W = Math.round((ex1 - ex0) / 2); const H = Math.round((ey1 - ey0) / 2);
+    let band;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        [band] = await tiffs.get(url).readRasters({ bbox: [ex0, ey0, ex1, ey1], width: W, height: H, resampleMethod: 'nearest', fillValue: -32767 });
+        break;
+      } catch (err) {
+        if (attempt >= 3) throw err;
+        await new Promise((r) => setTimeout(r, 3000 * attempt));
+      }
+    }
+    const zAt = (x, y) => {
+      const r = Math.floor((ey1 - y) / 2); const c = Math.floor((x - ex0) / 2);
+      if (r < 0 || r >= H || c < 0 || c >= W) return NaN;
+      const z = band[r * W + c];
+      return z > -1000 && z < 10000 ? z : NaN;
+    };
+    // points every 2 m inside each outline, at least 1 m in from its edge
+    for (const it of list) {
+      it.pts = [];
+      const box = boxOf(it.e);
+      if (!box) continue;
+      for (let a = -box.Lh + 1; a <= box.Lh - 1 + 1e-6; a += 2) {
+        for (let c = -box.Sh + 1; c <= box.Sh - 1 + 1e-6; c += 2) {
+          const x = (box.Lm + a) * box.Lx + (box.Sm + c) * box.Sx;
+          const y = (box.Lm + a) * box.Ly + (box.Sm + c) * box.Sy;
+          if (inside(x, y, it.e)) it.pts.push([x, y]);
+        }
+      }
+    }
+    // The building outlines and the surface model can sit a metre or two apart. Line them up:
+    // the shift that makes small roofs least bumpy (roof edges no longer falling on the street).
+    const probe = list.filter((it) => it.pts.length >= 6 && it.pts.length <= 80).slice(0, 80);
+    let best = [0, 0]; let bestScore = Infinity;
+    for (let dx = -3; dx <= 3; dx++) {
+      for (let dy = -3; dy <= 3; dy++) {
+        let score = 0;
+        for (const it of probe) {
+          const zs = it.pts.map(([x, y]) => zAt(x + dx, y + dy)).filter((z) => !Number.isNaN(z)).sort((p, q) => p - q);
+          if (zs.length < 4) continue;
+          score += zs[Math.floor(zs.length * 0.85)] - zs[Math.floor(zs.length * 0.15)];
+        }
+        if (score < bestScore) { bestScore = score; best = [dx, dy]; }
+      }
+    }
+    shifts.push(best);
+    for (const it of list) {
+      const cells = [];
+      for (const [x, y] of it.pts) {
+        const z = zAt(x + best[0], y + best[1]);
+        if (!Number.isNaN(z)) cells.push({ x, y, z });
+      }
+      const shape = roofShape(cells, it.e);
+      if (shape) { it.b.r = shape; counts[shape]++; } else counts.none++;
+    }
+    done += list.length;
+    if (blocks.size > 20 && done % 5000 < list.length) log(`  Roof shapes: ${done} buildings`);
+  }
+  const mean = (i) => (shifts.reduce((t, s) => t + s[i], 0) / Math.max(1, shifts.length)).toFixed(1);
+  log(`Roof shapes: lidar lined up with the outlines by ${mean(0)} m east, ${mean(1)} m north on average`);
+  return counts;
+}

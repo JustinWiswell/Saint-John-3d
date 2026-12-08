@@ -59,7 +59,7 @@ export function classifyBuildings(buildings, parcels, project) {
   for (const b of buildings) {
     const { area, x, y } = ringStats(b.p);
     const lot = lotAt(grid, x, y);
-    const k = styleFor({ area, height: b.z || 8, use: lot ? useOf(lot.d) : null, core: coreAt(x, y, areas) });
+    const k = styleFor({ area, height: b.z || 8, use: lot ? useOf(lot.d) : null, core: coreAt(x, y, areas), roof: b.r });
     b.k = k;
     counts[k] = (counts[k] || 0) + 1;
   }

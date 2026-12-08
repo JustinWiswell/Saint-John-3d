@@ -83,3 +83,11 @@ test('rowhouse cornice stands out from the walls', () => {
   const xs = b.v.map((p) => p.x);
   assert.ok(Math.min(...xs) < -0.3 && Math.max(...xs) > 12.3);
 });
+
+test('lidar roofs: pitched old-city houses become cottages, flat ones stay rowhouses', () => {
+  assert.equal(styleFor({ area: 110, height: 9, use: 'res', core: 'wood', roof: 'g' }), 'o');
+  assert.equal(styleFor({ area: 110, height: 9, use: 'res', core: 'wood', roof: 'f' }), 'w');
+  assert.equal(styleFor({ area: 110, height: 9, use: 'res', core: null, roof: 'x' }), 'h');
+  assert.equal(styleFor({ area: 110, height: 9, use: 'res', core: null, roof: 'f' }), 'w');
+  assert.equal(styleFor({ area: 110, height: 5, use: 'res', core: null, roof: 'f' }), 'h');
+});

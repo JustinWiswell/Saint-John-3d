@@ -748,9 +748,9 @@ export class World {
     let style = item.k;
     if (!style) {
       const area = Math.abs(areaXZ(outer));
-      style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas) });
+      style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas), roof: item.r });
     }
-    const eave = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash });
+    const eave = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r });
 
     // collision index (outer ring only)
     const flat = new Float32Array(outer.length * 2);

@@ -26,7 +26,7 @@ export const STYLES = {
   },
   w: {
     wall: T.wood, roof: T.flat, bay: 2.7, floor: 3.2, cornice: [0.45, 0.8],
-    walls: [0xc9b38a, 0x8ea3a8, 0xb5795e, 0x86997a, 0xddd6c6, 0xa88c6c, 0x7a8aa0, 0xc79b6b, 0x9a6e62, 0xb9b7a5],
+    walls: [0xd9c27a, 0xa9bfcc, 0xe8e4da, 0xaec2a0, 0xc9b38a, 0x8ea3a8, 0xb8b8b0, 0xc98f7a, 0x86997a, 0xddd0b0],
     roofs: [0x55585c, 0x5d5a57, 0x4c4f53],
     trim: [0xf0ece2, 0xf0ece2, 0x4a4540, 0xe6dfcf],
   },
@@ -39,6 +39,11 @@ export const STYLES = {
     wall: T.metal, roof: T.ribs, bay: 3.0, floor: 4.5,
     walls: [0xb4babd, 0x95a0a8, 0xc6c3ba, 0x84928a, 0xa8aeb3, 0xc0b39a],
     roofs: [0xa3a8ab, 0x8f9599, 0xb0b2ae],
+  },
+  o: {
+    wall: T.wood, roof: T.shingle, bay: 2.7, floor: 3.0, pitched: true, steep: true,
+    walls: [0xe8e4da, 0xd9c27a, 0xa9bfcc, 0xaec2a0, 0xc9b38a, 0x8ea3a8, 0xddd0b0, 0xc98f7a, 0xb8b8b0, 0x9fb0a8],
+    roofs: [0x4f4a46, 0x5c5f63, 0x3f4448, 0x5a4a42],
   },
   c: {
     wall: T.office, roof: T.flat, bay: 3.0, floor: 3.5,
@@ -287,7 +292,7 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash }) {
+export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape }) {
   const st = STYLES[style] || STYLES.c;
   const wallHex = pick(st.walls, hash);
   const wall = toRGB(wallHex);
@@ -296,11 +301,20 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
 
   // gable roof for houses whose outline is roughly a rectangle
   let ridge = null;
-  if (st.pitched && !holes.length) {
-    const box = orientedBox(outer);
+  // shape from the lidar: 'g' ridge along the long side, 'x' across it, 'f' flat
+  if (st.pitched && !holes.length && shape !== 'f') {
+    let box = orientedBox(outer);
+    if (box && shape === 'x') {
+      // turn the ridge: it runs along the short side
+      box = { ...box, ax: box.cx, az: box.cz, cx: -box.ax, cz: -box.az, half: box.length / 2, length: box.half * 2 };
+      let lo = Infinity; let hi = -Infinity;
+      for (const [x, z] of outer) { const c = x * box.cx + z * box.cz; lo = Math.min(lo, c); hi = Math.max(hi, c); }
+      box.mid = (lo + hi) / 2;
+    }
     const fill = box ? Math.abs(signedArea(outer)) / box.area : 0;
-    const rise = box ? Math.min(box.half * 0.75, top - bottom - 2.6, 5.5) : 0;
-    if (box && fill > 0.6 && rise >= 1 && box.half < 9) ridge = { ...box, rise, eave: top - rise };
+    const rise = box ? Math.min(box.half * (st.steep ? 1 : 0.75), top - bottom - 2.6, st.steep ? 6.5 : 5.5) : 0;
+    // measured roofs are trusted on odd outlines too; guessed ones only on near-rectangles
+    if (box && fill > (shape ? 0.4 : 0.6) && rise >= 1 && box.half < 12) ridge = { ...box, rise, eave: top - rise };
   }
   const eave = ridge ? ridge.eave : top;
   // across-ridge distance (signed) and the roof height there
