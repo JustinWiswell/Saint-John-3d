@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { ground, onGround, decksFromData } from './ground.js';
 import { addKitBuilding, kitMaterial } from './building-kit.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
+import mapConfig from '../map.config.json';
 
 const CHUNK = 500; // metres per side of a mesh chunk
 
@@ -166,6 +167,57 @@ function addFlatPolygon(b, outer, holes, y = 0) {
   for (const [i, j, k] of tris) b.tri(base + i, base + j, base + k);
 }
 
+const SLAB_TILE = 60; // metres covered by one copy of the surface texture
+
+/**
+ * Seamless cool grey pavement seen in overcast light (the terminal has no slab joints): an even
+ * grey with soft large-scale mottling, fine speckle, and a few darker weathering and oil stains.
+ * Drawn once on a canvas; it tiles without seams.
+ */
+function concreteTexture() {
+  const N = 512;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const c = cv.getContext('2d');
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  c.fillStyle = 'rgb(135,138,142)';
+  c.fillRect(0, 0, N, N);
+  // soft blotches, also drawn shifted by N so they wrap round the edges (no seams when tiled)
+  const blot = (x, y, r, rgba) => {
+    for (const dx of [-N, 0, N]) for (const dy of [-N, 0, N]) {
+      const gr = c.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+      gr.addColorStop(0, rgba);
+      gr.addColorStop(1, rgba.replace(/[\d.]+\)$/, '0)'));
+      c.fillStyle = gr;
+      c.fillRect(x + dx - r, y + dy - r, 2 * r, 2 * r);
+    }
+  };
+  for (let k = 0; k < 30; k++) blot(rnd() * N, rnd() * N, 60 + rnd() * 120, rnd() < 0.5 ? `rgba(160,163,166,${0.08 + rnd() * 0.08})` : `rgba(100,104,108,${0.06 + rnd() * 0.08})`);
+  for (let k = 0; k < 25; k++) blot(rnd() * N, rnd() * N, 6 + rnd() * 30, `rgba(70,74,78,${0.06 + rnd() * 0.1})`);
+  // speckle
+  const img = c.getImageData(0, 0, N, N);
+  for (let k = 0; k < img.data.length; k += 4) {
+    const d = (rnd() - 0.5) * 14;
+    img.data[k] += d; img.data[k + 1] += d; img.data[k + 2] += d;
+  }
+  c.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** map.config.json levelAreas ([lat, lon] polygons) -> ground.addLevelAreas areas, in world x/z. */
+export function levelAreas(list = [], origin) {
+  return list.map((a) => ({
+    name: a.name,
+    level: a.level,
+    pts: a.polygon.map(([lat, lon]) => [(lon - origin.lon) * origin.mLon, -(lat - origin.lat) * origin.mLat]),
+  }));
+}
+
 function chunkKey(x, z) {
   return `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
 }
@@ -275,6 +327,53 @@ export class World {
     }
   }
 
+  /**
+   * The level concrete decks (see ground.addLevelAreas): a flat top at the deck's level and a
+   * quay wall all round, down to the water. Drawn after the water and parks, which it covers (the
+   * map's old slips and grass are under the concrete now), and before the paths, roads and rails,
+   * which lie on it.
+   */
+  addLevelDecks(levels) {
+    const pos = [];
+    const col = [];
+    const uv = [];
+    const idx = [];
+    const TOP = [0xff, 0xff, 0xff]; // the concrete texture's own colour
+    const WALL = [0xb4, 0xb6, 0xb8]; // the quay wall, in shade
+    for (const { pts, y } of levels) {
+      const ring = areaXZ(pts) < 0 ? pts.slice().reverse() : pts;
+      const base = pos.length / 3;
+      for (const [x, z] of ring) { pos.push(x, y, z); col.push(...TOP); uv.push(x / SLAB_TILE, z / SLAB_TILE); }
+      const tris = THREE.ShapeUtils.triangulateShape(ring.map(([x, z]) => new THREE.Vector2(x, z)), []);
+      for (const [a, b, c] of tris) idx.push(base + a, base + b, base + c);
+      // the wall: down to just below the water (the sea is at 0)
+      const n = ring.length;
+      for (let i = 0; i < n; i++) {
+        const [ax, az] = ring[i];
+        const [bx, bz] = ring[(i + 1) % n];
+        const k = pos.length / 3;
+        pos.push(ax, y, az, bx, y, bz, bx, 0.2, bz, ax, 0.2, az);
+        for (let v = 0; v < 4; v++) col.push(...WALL);
+        const l = Math.hypot(bx - ax, bz - az) / SLAB_TILE;
+        uv.push(0, 0, l, 0, l, 0.12, 0, 0.12);
+        idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(col), 3, true));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeBoundingSphere();
+    const mat = onGround(new THREE.MeshBasicMaterial({ vertexColors: true, map: concreteTexture(), side: THREE.DoubleSide }), 0.001);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = LAYERS.path.order - 0.5;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrixWorld(true);
+    this.scene.add(mesh);
+    this.levelDecks = mesh;
+  }
+
   /** Bridge decks for the roads, so the car (and the road ribbon) can cross over valleys and water. */
   addBridges(roads, decks) {
     if (decks?.length) { ground.addDecks(decksFromData(decks)); return; } // measured from lidar
@@ -334,7 +433,10 @@ export class World {
     plane.position.set((R.minX + R.maxX) / 2, ground.ready ? -3 : 0, (R.minZ + R.maxZ) / 2);
     plane.renderOrder = LAYERS.ground.order;
     this.scene.add(plane);
+    // level paved areas (the container terminal deck) flatten the ground before it is drawn
+    const levels = ground.ready && data.origin ? ground.addLevelAreas(levelAreas(mapConfig.levelAreas, data.origin)) : [];
     if (ground.ready) this.addTerrain();
+    if (levels.length) this.addLevelDecks(levels);
     this.addBridges(data.roads || [], data.decks);
 
     onProgress(0.05, 'Water and parks');
