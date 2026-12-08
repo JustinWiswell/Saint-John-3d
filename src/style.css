@@ -114,7 +114,7 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #info .credit { margin: 12px 0 0; font-size: 12px; color: #9aa7b6; }
 
 /* 🔍 Search: a panel across the top (clear of the phone keyboard), results scroll on their own */
-#search { position: fixed; top: calc(env(safe-area-inset-top) + 8px); left: 8px; right: 8px; max-width: 520px; margin: 0 auto; z-index: 18; background: #fff; border-radius: 16px; box-shadow: 0 8px 30px rgba(0,0,0,.28); display: flex; flex-direction: column; max-height: calc(100% - env(safe-area-inset-top) - 16px); overflow: hidden; }
+#search { user-select: text; -webkit-user-select: text; position: fixed; top: calc(env(safe-area-inset-top) + 8px); left: 8px; right: 8px; max-width: 520px; margin: 0 auto; z-index: 18; background: #fff; border-radius: 16px; box-shadow: 0 8px 30px rgba(0,0,0,.28); display: flex; flex-direction: column; max-height: calc(100% - env(safe-area-inset-top) - 16px); overflow: hidden; }
 #search .search-head { display: flex; gap: 8px; align-items: center; padding: 8px 8px 8px 10px; border-bottom: 1px solid #e3e8ef; flex: none; }
 #search-input { flex: 1; min-width: 0; font: inherit; font-size: 16px; /* 16px: iPhone doesn't zoom in */ padding: 10px 12px; border: 0; border-radius: 10px; background: #eef1f5; color: #1c2430; outline: none; user-select: text; -webkit-user-select: text; touch-action: manipulation; }
 #search #search-close { width: 36px; height: 36px; font-size: 15px; box-shadow: none; background: #eef1f5; flex: none; touch-action: manipulation; }

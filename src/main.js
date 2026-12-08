@@ -781,7 +781,10 @@ document.querySelectorAll('.ctl').forEach((btn) => {
 });
 const keys = new Set();
 const KEYMAP = { ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
-window.addEventListener('keydown', (e) => { if (KEYMAP[e.code]) { keys.add(KEYMAP[e.code]); e.preventDefault(); } });
+// Only while driving, and never while typing in a box (the search field): there, W A S D and the
+// arrows are letters and cursor keys, not the car's controls.
+const typing = (e) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+window.addEventListener('keydown', (e) => { if (mode === 'drive' && !typing(e) && KEYMAP[e.code]) { keys.add(KEYMAP[e.code]); e.preventDefault(); } });
 window.addEventListener('keyup', (e) => keys.delete(KEYMAP[e.code]));
 window.addEventListener('blur', () => { keys.clear(); held.clear(); });
 const isDown = (n) => held.has(n) || keys.has(n);
