@@ -318,9 +318,11 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
   const wallDark = toRGB(wallHex, 0.72);
   let roof = toRGB(pick(st.roofs, hash >>> 8));
   if (roofColour != null) {
-    // the real colour from the aerial photo, with a little of the kit's tone so roofs stay calm
-    const real = toRGB(roofColour);
-    roof = roof.map((v, i) => Math.round(real[i] * 0.8 + v * 0.2));
+    // the real colour from the aerial photo, toned down a little (the photos run warm and
+    // bright) and mixed with some of the kit's tone so roofs stay calm
+    const real = toRGB(roofColour, 0.85);
+    const grey = (real[0] + real[1] + real[2]) / 3;
+    roof = roof.map((v, i) => Math.round((real[i] * 0.7 + grey * 0.3) * 0.7 + v * 0.3));
   }
 
   // gable roof for houses whose outline is roughly a rectangle

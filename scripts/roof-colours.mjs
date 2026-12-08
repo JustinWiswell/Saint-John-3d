@@ -67,6 +67,7 @@ export async function sampleRoofColours(buildings, bbox, { log = console.log } =
     blocks.get(k).push({ b, ring });
   }
   let coloured = 0; let failed = 0; let done = 0;
+  const shifts = [];
   const work = [...blocks.values()];
   const one = async (list) => {
     let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
@@ -91,19 +92,39 @@ export async function sampleRoofColours(buildings, bbox, { log = console.log } =
       const k = (r * img.width + c) * 4;
       return [img.data[k], img.data[k + 1], img.data[k + 2]];
     };
+    // points 1 m apart inside each roof
+    const roofs = [];
     for (const { b, ring } of list) {
       const box = boxOf(ring);
       if (!box) continue;
-      const px = [];
+      const pts = [];
       const inset = Math.min(1.5, box.Sh * 0.3);
       for (let a = -box.Lh + inset; a <= box.Lh - inset + 1e-6; a += MPP) {
         for (let c = -box.Sh + inset; c <= box.Sh - inset + 1e-6; c += MPP) {
           const x = (box.Lm + a) * box.Lx + (box.Sm + c) * box.Sx;
           const y = (box.Lm + a) * box.Ly + (box.Sm + c) * box.Sy;
-          if (!inside(x, y, ring)) continue;
-          const p = at(x, y);
-          if (p) px.push(p);
+          if (inside(x, y, ring)) pts.push([x, y]);
         }
+      }
+      roofs.push({ b, pts });
+    }
+    // Photos and outlines can sit a few metres apart (tall buildings lean away from the camera).
+    // Line them up: the shift where the roofs hold the least lawn and tree (green) pixels.
+    const probe = roofs.filter((r) => r.pts.length >= 6).slice(0, 150);
+    let best = [0, 0]; let bestScore = Infinity;
+    for (let dx = -4; dx <= 4; dx++) {
+      for (let dy = -4; dy <= 4; dy++) {
+        let score = 0; let n = 0;
+        for (const r of probe) for (const [x, y] of r.pts) { const p = at(x + dx, y + dy); if (p) { score += Math.max(0, exg(p)); n++; } }
+        if (n && score / n < bestScore) { bestScore = score / n; best = [dx, dy]; }
+      }
+    }
+    shifts.push(best);
+    for (const { b, pts } of roofs) {
+      const px = [];
+      for (const [x, y] of pts) {
+        const p = at(x + best[0], y + best[1]);
+        if (p && exg(p) < 25) px.push(p); // leave out leaves and grass
       }
       const col = roofColour(px);
       if (col != null) { b.c = col; coloured++; }
@@ -116,8 +137,13 @@ export async function sampleRoofColours(buildings, bbox, { log = console.log } =
     if (failed > 20 && coloured === 0) throw new Error('aerial photos unreachable');
     if (i % 80 === 0) log(`  Roof colours: ${done} buildings`);
   }
+  const mean = (i) => (shifts.reduce((t, v) => t + v[i], 0) / Math.max(1, shifts.length)).toFixed(1);
+  log(`  Roof colours: photos lined up with the outlines by ${mean(0)} m east, ${mean(1)} m north on average`);
   return { coloured, failed, blocks: work.length };
 }
+
+/** Excess green (2G - R - B): high on grass and leaves, low on roofs. */
+const exg = (p) => 2 * p[1] - p[0] - p[2];
 
 function inside(x, y, ring) {
   let c = false;
