@@ -11,6 +11,7 @@ import { downloadParcels, parcelsToMap } from './parcels.mjs';
 import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
 import { streetGraph, snapShape } from './bus-snap.mjs';
+import { joinBridgeWays } from '../src/road-join.js';
 import { downloadTerrain, fitWater, encodeHeights, sampleDecks, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
 
@@ -133,7 +134,7 @@ try {
 // Road bridge decks measured from the lidar surface model (the app falls back to straight decks)
 if (terrain) {
   try {
-    map.decks = await sampleDecks(config.bbox, bridgeLines(map.roads.filter((r) => (r.f || 0) & 2), 'road'), terrain);
+    map.decks = await sampleDecks(config.bbox, bridgeLines(joinBridgeWays(map.roads).filter((r) => (r.f || 0) & 2), 'road'), terrain);
   } catch (err) {
     console.warn(`Bridge deck heights unavailable, decks will run straight: ${err.message}`);
   }

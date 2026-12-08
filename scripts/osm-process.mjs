@@ -71,6 +71,47 @@ export function roadWidth(tags = {}) {
   return base;
 }
 
+/**
+ * OSM often splits one road into several ways (a bridge over a highway is its own short way),
+ * and the pieces don't always carry the same tags: a ramp tagged lanes=1 on its bridge but not on
+ * the approaches gets a narrower deck for 20 m, a visible jog. Give each run of same-kind ways
+ * joined end to end (where no other road meets) one width: the width over most of its length.
+ * Roads are changed in place. roads: [{ k, w, p: [x, y, ...] }].
+ */
+export function evenRoadWidths(roads) {
+  const parent = roads.map((_, i) => i);
+  const find = (i) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  const ends = new Map();
+  roads.forEach((r, i) => {
+    const n = r.p.length;
+    for (const k of [`${r.p[0]},${r.p[1]}`, `${r.p[n - 2]},${r.p[n - 1]}`]) {
+      if (!ends.has(k)) ends.set(k, []);
+      ends.get(k).push(i);
+    }
+  });
+  for (const list of ends.values()) {
+    if (list.length !== 2) continue; // a junction (or a dead end): the road may change there
+    const [a, b] = list;
+    if (a !== b && roads[a].k === roads[b].k) parent[find(a)] = find(b);
+  }
+  const byWidth = new Map(); // group -> Map(width -> length)
+  roads.forEach((r, i) => {
+    let len = 0;
+    for (let j = 2; j < r.p.length; j += 2) len += Math.hypot(r.p[j] - r.p[j - 2], r.p[j + 1] - r.p[j - 1]);
+    const g = find(i);
+    if (!byWidth.has(g)) byWidth.set(g, new Map());
+    const m = byWidth.get(g);
+    m.set(r.w, (m.get(r.w) || 0) + len);
+  });
+  let changed = 0;
+  roads.forEach((r, i) => {
+    let best = r.w; let most = -1;
+    for (const [w, len] of byWidth.get(find(i))) if (len > most || (len === most && w > best)) { best = w; most = len; }
+    if (best !== r.w) { r.w = best; changed++; }
+  });
+  return changed;
+}
+
 // ---------- geometry helpers ----------
 
 const key = (p) => `${p[0].toFixed(7)},${p[1].toFixed(7)}`;
@@ -435,6 +476,9 @@ export function processOverpass(raw, config) {
       }
     }
   }
+
+  // one width along each road, however OSM split it into ways
+  evenRoadWidths(roads);
 
   // Sea from coastline (projected, clipped, closed along the map edge).
   let sea = [];
