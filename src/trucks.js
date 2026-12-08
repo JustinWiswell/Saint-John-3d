@@ -535,27 +535,45 @@ class ReachStacker {
   update() {} // drawn by the fleet, after the trucks have moved
 
   /**
-   * The stack columns it can work from its spot: the end of the block in front of it, across a
-   * few rows either side (worked out once, when the terminal's stacks exist).
+   * The stacks it can work from its spot. A reach stacker takes a box by its long side, so it
+   * works the outer rows of the blocks from the aisles between them: from the truck it backs out
+   * to the block end, turns into the aisle and stands beside a stack a bay or two in, facing
+   * across the block. Each entry: { col, stand (where it stands), mouth (the aisle's end) }.
+   * (Worked out once, when the terminal's stacks exist.)
    */
   columns() {
     if (this.cols) return this.cols;
     const T = this.fleet.layer.terminal;
     if (!T?.slots) return [];
+    const all = stackColumns(T);
+    const key = (x, z) => `${Math.round(x / 1.5)},${Math.round(z / 1.5)}`;
+    const at = new Set(all.map((c) => key(c.x, c.z)));
     const dx = this.home.x - this.truck.x;
     const dz = this.home.z - this.truck.z;
     const l = Math.hypot(dx, dz) || 1;
-    const ux = dx / l; // towards the block
-    const uz = dz / l;
-    const near = stackColumns(T).map((c) => {
+    const ex = dx / l; // from the truck towards the block end
+    const ez = dz / l;
+    const out = [];
+    for (const c of all) {
       const rx = c.x - this.home.x;
       const rz = c.z - this.home.z;
-      return { c, along: rx * ux + rz * uz, side: rx * -uz + rz * ux };
-    }).filter((o) => o.along > -2 && o.along < 16 && Math.abs(o.side) < 10);
-    const first = Math.min(Infinity, ...near.map((o) => o.along));
-    this.cols = near.filter((o) => o.along < first + 3).map((o) => o.c);
-    this.u = { x: ux, z: uz };
-    return this.cols;
+      const along = rx * ex + rz * ez;
+      const side = rx * -ez + rz * ex;
+      if (along < 0 || along > 30 || Math.abs(side) > 26) continue;
+      // across the block (the box's short way), and which side of it is an open aisle
+      const vx = -Math.sin(c.ang);
+      const vz = -Math.cos(c.ang);
+      for (const sgn of [1, -1]) {
+        if (at.has(key(c.x + vx * sgn * 2.9, c.z + vz * sgn * 2.9))) continue;
+        const stand = { x: c.x + vx * sgn * SPREADER, z: c.z + vz * sgn * SPREADER };
+        // that spot in the aisle must be clear of every stack
+        if (all.some((o) => Math.hypot(o.x - stand.x, o.z - stand.z) < 3.5)) continue;
+        const back = (stand.x - this.home.x) * ex + (stand.z - this.home.z) * ez;
+        out.push({ col: c, stand, mouth: { x: stand.x - ex * back, z: stand.z - ez * back } });
+      }
+    }
+    this.cols = out;
+    return out;
   }
 
   draw(tr) {
@@ -567,11 +585,10 @@ class ReachStacker {
     // and takes another is served from the same stack), and the top of it
     const cols = this.columns();
     const which = rs.carry || (rs.truckBox === 'out' ? 'out' : 'in');
-    const col = tr && cols.length ? cols[Math.floor(rand(tr.m, 900 + tr.k * 7 + (which === 'out' && !tr.loadedIn ? 1 : 0)) * cols.length)] : null;
-    let home = this.home;
+    const spot = tr && cols.length ? cols[Math.floor(rand(tr.m, 900 + tr.k * 7 + (which === 'out' && !tr.loadedIn ? 1 : 0)) * cols.length)] : null;
+    const col = spot?.col || null;
     let stackY = 0;
     if (col) {
-      home = { x: col.x - this.u.x * SPREADER, z: col.z - this.u.z * SPREADER };
       const n = filledIn(f.layer.terminal, col) + (f.placedOn?.get(col) || 0);
       stackY = (which === 'out' ? Math.max(0, n - 1) : n) * 2.6 - 3;
     }
@@ -582,13 +599,26 @@ class ReachStacker {
     this.held = rs.carry;
     this.heldCol = col;
     this.heldTr = tr;
-    const x = home.x + (this.truck.x - home.x) * rs.pos;
-    const z = home.z + (this.truck.z - home.z) * rs.pos;
+    // where it is: on the way from the truck to the block end, then along the aisle to the stack
+    // (pos 1 = at the truck, 0 = beside the stack)
+    let x;
+    let z;
+    if (spot) {
+      const l1 = Math.hypot(spot.mouth.x - this.truck.x, spot.mouth.z - this.truck.z);
+      const l2 = Math.hypot(spot.stand.x - spot.mouth.x, spot.stand.z - spot.mouth.z);
+      const d = (1 - rs.pos) * (l1 + l2);
+      if (d <= l1) { const k = l1 ? d / l1 : 1; x = this.truck.x + (spot.mouth.x - this.truck.x) * k; z = this.truck.z + (spot.mouth.z - this.truck.z) * k; }
+      else { const k = (d - l1) / (l2 || 1); x = spot.mouth.x + (spot.stand.x - spot.mouth.x) * k; z = spot.mouth.z + (spot.stand.z - spot.mouth.z) * k; }
+    } else {
+      x = this.home.x + (this.truck.x - this.home.x) * rs.pos;
+      z = this.home.z + (this.truck.z - this.home.z) * rs.pos;
+    }
     const y = ground.heightAt(x, z);
     Object.assign(this.pos, { x, z, y: y + 4 });
-    // turns between facing the stack column and facing the truck
-    const toTruck = Math.atan2(-(this.truck.z - home.z), this.truck.x - home.x);
-    const toCol = col ? Math.atan2(-(col.z - home.z), col.x - home.x) : toTruck + Math.PI;
+    // turns between facing the stack (across the block, at its long side) and facing the truck
+    // (the box it holds lies across its front, so it meets each box by the long side)
+    const toTruck = Math.atan2(-(this.truck.z - this.home.z), this.truck.x - this.home.x);
+    const toCol = spot ? Math.atan2(-(col.z - spot.stand.z), col.x - spot.stand.x) : toTruck + Math.PI;
     let turn = toTruck - toCol;
     while (turn > Math.PI) turn -= 2 * Math.PI;
     while (turn <= -Math.PI) turn += 2 * Math.PI;
