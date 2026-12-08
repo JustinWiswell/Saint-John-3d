@@ -164,6 +164,7 @@ export class Gulls {
     this.centre = new THREE.Vector3(cx / this.gulls.length, roofs[0].top, cz / this.gulls.length);
     this.random = random;
     if (config.scatter) this.scatter(config.scatter, world, roofs, wind, random);
+    if (config.gary) this.commuter = this.pickCommuter(config.gary, origin);
 
     const geo = gullGeometry();
     this.wingAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.gulls.length * 2), 2);
@@ -175,6 +176,7 @@ export class Gulls {
     this.scene.add(this.mesh);
     this.gulls.forEach((g, i) => this.place(g, i));
     this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.commuter) this.dressCommuter(this.commuter);
     this.wingAttr.needsUpdate = true;
   }
 
@@ -255,9 +257,96 @@ export class Gulls {
   place(g, i) {
     _e.set(g.pitch, g.heading, g.roll, 'YXZ');
     _q.setFromEuler(_e);
-    _m.compose(g.pos, _q, _one);
+    _v.setScalar(g.size || 1);
+    _m.compose(g.pos, _q, _v);
     this.mesh.setMatrixAt(i, _m);
     this.wingAttr.setXY(i, g.flap, g.fold);
+  }
+
+  /**
+   * Gary (Justin, Dec 8): one gull on the warehouse roofs wears a necktie and now and then
+   * says "I forgot my briefcase!". It is the flock gull nearest config.near ([lat, lon]); it stays
+   * put (it is waiting for someone to bring the briefcase) and faces config.face ([lat, lon]).
+   */
+  pickCommuter(cfg, origin) {
+    const [nx, nz] = toXZ(cfg.near, origin);
+    let best = null;
+    for (const g of this.gulls) {
+      if (g.own) continue;
+      const d = Math.hypot(g.home.x - nx, g.home.z - nz);
+      if (!best || d < best.d) best = { g, d };
+    }
+    if (!best) return null;
+    const g = best.g;
+    g.stay = true;
+    g.size = cfg.size || 1.6; // a big lad, so his tie shows
+    if (cfg.face) { const [fx, fz] = toXZ(cfg.face, origin); g.homeHeading = g.heading = Math.atan2(fx - g.home.x, fz - g.home.z); }
+    g.text = cfg.says || 'I forgot my briefcase!';
+    // he can be found with 🔍 and followed like a ship or a bus
+    const name = cfg.name || 'Gary';
+    this.gary = {
+      name,
+      isGull: true,
+      visible: true,
+      position: () => ({ x: g.pos.x, z: g.pos.z }),
+      heading: () => g.heading,
+      setHighlight() {},
+      status: () => 'Seagull · waiting for his briefcase',
+      details: () => [['Where', cfg.where || 'On a port warehouse roof by the Harbour Bridge'], ['Wearing', 'A red tie']],
+    };
+    g.every = cfg.every || 12;
+    g.showFor = cfg.showFor || 4.5;
+    return g;
+  }
+
+  /** A little red necktie on the commuter's chest, and the speech bubble (a plain page element). */
+  dressCommuter(g) {
+    const RED = [0.78, 0.08, 0.1];
+    const DARK = [0.5, 0.04, 0.06];
+    const pos = []; const col = [];
+    const tri = (a, b, c, color) => { for (const p of [a, b, c]) { pos.push(...p); col.push(...color); } };
+    // knot just under the bill, blade down the chest (a touch bigger than life, so it shows)
+    const k0 = [-0.035, 0.235, 0.235]; const k1 = [0.035, 0.235, 0.235]; const k2 = [0, 0.195, 0.24];
+    const b0 = [-0.04, 0.2, 0.235]; const b1 = [0.04, 0.2, 0.235];
+    const tipL = [-0.05, 0.075, 0.205]; const tipR = [0.05, 0.075, 0.205]; const tip = [0, 0.04, 0.2];
+    tri(k0, k2, k1, DARK);
+    tri(b0, tipL, b1, RED); tri(b1, tipL, tipR, RED); tri(tipL, tip, tipR, RED);
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    this.tie = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    this.tie.matrixAutoUpdate = false;
+    this.tie.frustumCulled = false;
+    this.scene.add(this.tie);
+    const el = document.createElement('div');
+    el.className = 'gull-bubble';
+    el.textContent = g.text;
+    el.hidden = true;
+    document.body.appendChild(el);
+    this.bubble = el;
+  }
+
+  /** Keep the tie on the commuter and show its bubble now and then, over its head on screen. */
+  updateCommuter(camera, zoom) {
+    const g = this.commuter;
+    if (!g || !this.tie) return;
+    const s = this.scale.value * g.size;
+    _e.set(g.pitch, g.heading, g.roll, 'YXZ');
+    _q.setFromEuler(_e);
+    _v.set(s, s, s);
+    this.tie.matrix.compose(g.pos, _q, _v);
+    this.tie.matrixWorldNeedsUpdate = true;
+    this.tie.visible = this.mesh.visible;
+    let show = this.mesh.visible && zoom < 900 && (this.time % g.every) < g.showFor;
+    if (show) {
+      _p.set(g.pos.x, g.pos.y + 0.42 * s, g.pos.z).project(camera);
+      show = _p.z < 1 && Math.abs(_p.x) < 0.95 && Math.abs(_p.y) < 0.95;
+      if (show) {
+        this.bubble.style.left = `${((_p.x + 1) / 2) * window.innerWidth}px`;
+        this.bubble.style.top = `${((1 - _p.y) / 2) * window.innerHeight}px`;
+      }
+    }
+    if (this.bubble.hidden === show) this.bubble.hidden = !show;
   }
 
   /**
@@ -267,7 +356,7 @@ export class Gulls {
   update(dt, camera, zoom = 40) {
     if (!this.mesh) return;
     this.mesh.visible = zoom < SHOW_ZOOM;
-    if (!this.mesh.visible) return;
+    if (!this.mesh.visible) { if (this.tie) { this.tie.visible = false; this.bubble.hidden = true; } return; }
     // The map never lets the camera nearer than 40 m, where a real-size gull is a few pixels: draw
     // them twice life size up close, growing as you zoom out so the flock still reads as gulls.
     this.scale.value = THREE.MathUtils.clamp(zoom / 40, 2, 6);
@@ -282,6 +371,7 @@ export class Gulls {
           if (Math.sin(this.time * 0.3 + g.random) > 0.999) { g.heading = g.homeHeading + (this.random() - 0.5) * 0.8; this.place(g, i); moved = true; }
           continue;
         }
+        if (g.stay) { g.timer = 1e9; continue; }
         // only a few in the air at once
         if (this.gulls.reduce((n, o) => n + (o.state !== 'roost'), 0) >= Math.max(3, this.gulls.length * 0.12)) { g.timer = 10 + this.random() * 30; continue; }
         this.takeOff(g);
@@ -291,6 +381,7 @@ export class Gulls {
       moved = true;
     }
     if (moved) { this.mesh.instanceMatrix.needsUpdate = true; this.wingAttr.needsUpdate = true; }
+    this.updateCommuter(camera, zoom);
   }
 
   takeOff(g) {
@@ -417,6 +508,8 @@ const _e = new THREE.Euler();
 const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 const _one = new THREE.Vector3(1, 1, 1);
+const _v = new THREE.Vector3();
+const _p = new THREE.Vector3();
 
 function angleDiff(a, b) {
   let d = (a - b) % (Math.PI * 2);

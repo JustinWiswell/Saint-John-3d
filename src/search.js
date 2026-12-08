@@ -151,12 +151,12 @@ export class Search {
   /** The vehicles on the map now, as search items. Short list: the trucks and tractors are left out. */
   liveVehicles(short) {
     const items = [];
-    const rank = (v) => (v.isShip ? (v.kind === 'tug' ? 1 : 0) : /train/i.test(v.name) ? 2 : v.isBus ? 4 : v.isCrane ? 5 : 3);
+    const rank = (v) => (v.isShip ? (v.kind === 'tug' ? 1 : 0) : v.isGull ? 1.5 : /train/i.test(v.name) ? 2 : v.isBus ? 4 : v.isCrane ? 5 : 3);
     for (const v of this.vehicles()) {
       // the list before typing skips trucks, tractors, cranes, reach stackers and the rail yards,
       // spurs and sidings (v.tracks); typing still finds them all
       if (short && ((v.isTruck && !v.isBus) || v.isCrane || Array.isArray(v.tracks) || /reach stacker|tractor/i.test(v.name))) continue;
-      const kind = v.isShip ? `ship boat vessel ${v.kind || ''}` : '';
+      const kind = v.isShip ? `ship boat vessel ${v.kind || ''}` : v.isGull ? 'seagull gull bird' : '';
       items.push({ type: 'vehicle', v, label: v.name, w: words(`${v.name} ${kind}`), r: rank(v) });
     }
     items.sort((a, b) => a.r - b.r);
@@ -171,7 +171,7 @@ export class Search {
 
   render(q, qw) {
     const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-    const icon = (it) => (it.type === 'address' ? '🏠' : it.type === 'street' ? '🛣' : it.v.isShip ? (it.v.kind === 'tug' ? '⚓' : '🚢') : it.v.isBus ? '🚌' : it.v.isCrane ? '🏗' : /train/i.test(it.v.name) ? '🚆' : it.v.isTruck ? '🚚' : '🏗');
+    const icon = (it) => (it.type === 'address' ? '🏠' : it.type === 'street' ? '🛣' : it.v.isShip ? (it.v.kind === 'tug' ? '⚓' : '🚢') : it.v.isGull ? '🐦' : it.v.isBus ? '🚌' : it.v.isCrane ? '🏗' : /train/i.test(it.v.name) ? '🚆' : it.v.isTruck ? '🚚' : '🏗');
     let html = '';
     if (!qw.length) html += `<li class="note">Type an address or street, or a ship, train or bus${this.results.length ? '. Moving now:' : '.'}</li>`;
     this.results.forEach((it, i) => {
