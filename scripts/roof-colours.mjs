@@ -55,7 +55,7 @@ export function roofColour(px) {
 }
 
 /** Adds `c` (roof colour, 0xRRGGBB) to buildings. Returns counts. */
-export async function sampleRoofColours(buildings, bbox, { log = console.log } = {}) {
+export async function sampleRoofColours(buildings, bbox, { roads = [], log = console.log } = {}) {
   const proj = makeProjection(bbox);
   const blocks = new Map();
   for (const b of buildings) {
@@ -66,10 +66,26 @@ export async function sampleRoofColours(buildings, bbox, { log = console.log } =
     if (!blocks.has(k)) blocks.set(k, []);
     blocks.get(k).push({ b, ring });
   }
+  // points along the streets (not bridges): asphalt is grey, so it tells us each photo's colour cast
+  const asphalt = new Map();
+  for (const r of roads) {
+    if (((r.f || 0) & 2) || !['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'trunk'].includes(r.k)) continue;
+    for (let i = 0; i + 3 < r.p.length; i += 2) {
+      const ax = r.p[i] / 10; const ay = r.p[i + 1] / 10; const bx = r.p[i + 2] / 10; const by = r.p[i + 3] / 10;
+      const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 4);
+      for (let k = 0; k < n; k++) {
+        const x = ax + ((bx - ax) * k) / n; const y = ay + ((by - ay) * k) / n;
+        const key = `${Math.floor(x / BLOCK)},${Math.floor(y / BLOCK)}`;
+        if (!asphalt.has(key)) asphalt.set(key, []);
+        asphalt.get(key).push([x, y]);
+      }
+    }
+  }
   let coloured = 0; let failed = 0; let done = 0;
   const shifts = [];
-  const work = [...blocks.values()];
-  const one = async (list) => {
+  const gains = [];
+  const work = [...blocks.entries()];
+  const one = async ([key, list]) => {
     let x0 = Infinity; let y0 = Infinity; let x1 = -Infinity; let y1 = -Infinity;
     for (const { ring } of list) for (const [x, y] of ring) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     x0 -= 10; y0 -= 10; x1 += 10; y1 += 10;
@@ -84,7 +100,7 @@ export async function sampleRoofColours(buildings, bbox, { log = console.log } =
       return;
     }
     const { xmin, ymin, xmax, ymax } = img.extent;
-    const at = (x, y) => {
+    let at = (x, y) => {
       const [lat, lon] = unproject(proj, x, y);
       const c = Math.floor(((lon - xmin) / (xmax - xmin)) * img.width);
       const r = Math.floor(((ymax - lat) / (ymax - ymin)) * img.height);
@@ -92,6 +108,17 @@ export async function sampleRoofColours(buildings, bbox, { log = console.log } =
       const k = (r * img.width + c) * 4;
       return [img.data[k], img.data[k + 1], img.data[k + 2]];
     };
+    // white balance: the photo's street pixels averaged to grey
+    let gain = [1, 1, 1];
+    const road = (asphalt.get(key) || []).map(([x, y]) => at(x, y)).filter((p) => p && exg(p) < 15 && p[0] + p[1] + p[2] > 60);
+    if (road.length >= 20) {
+      const m = [0, 1, 2].map((i) => road.reduce((t, p) => t + p[i], 0) / road.length);
+      const g = (m[0] + m[1] + m[2]) / 3;
+      gain = m.map((v) => Math.min(1.5, Math.max(0.7, g / Math.max(1, v))));
+    }
+    const atRaw = at;
+    at = (x, y) => { const p = atRaw(x, y); return p && [Math.min(255, p[0] * gain[0]), Math.min(255, p[1] * gain[1]), Math.min(255, p[2] * gain[2])]; };
+    gains.push(gain);
     // points 1 m apart inside each roof
     const roofs = [];
     for (const { b, ring } of list) {
@@ -124,7 +151,7 @@ export async function sampleRoofColours(buildings, bbox, { log = console.log } =
       const px = [];
       for (const [x, y] of pts) {
         const p = at(x + best[0], y + best[1]);
-        if (p && exg(p) < 25) px.push(p); // leave out leaves and grass
+        if (p && exg(p) < 30) px.push(p); // leave out leaves and grass
       }
       const col = roofColour(px);
       if (col != null) { b.c = col; coloured++; }
@@ -138,6 +165,8 @@ export async function sampleRoofColours(buildings, bbox, { log = console.log } =
     if (i % 80 === 0) log(`  Roof colours: ${done} buildings`);
   }
   const mean = (i) => (shifts.reduce((t, v) => t + v[i], 0) / Math.max(1, shifts.length)).toFixed(1);
+  const g = [0, 1, 2].map((i) => (gains.reduce((t, v) => t + v[i], 0) / Math.max(1, gains.length)).toFixed(2));
+  log(`  Roof colours: street-grey colour balance, average gains R ${g[0]} G ${g[1]} B ${g[2]}`);
   log(`  Roof colours: photos lined up with the outlines by ${mean(0)} m east, ${mean(1)} m north on average`);
   return { coloured, failed, blocks: work.length };
 }

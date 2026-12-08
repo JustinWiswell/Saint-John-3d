@@ -170,7 +170,7 @@ try {
 }
 // Real roof colours from the Province's aerial photos
 try {
-  const rc = await sampleRoofColours(map.buildings, config.bbox);
+  const rc = await sampleRoofColours(map.buildings, config.bbox, { roads: map.roads });
   console.log(`Roof colours from aerial photos: ${rc.coloured} roofs, ${rc.failed} of ${rc.blocks} blocks failed`);
   if (rc.coloured) map.attribution = `${map.attribution}; ${ORTHO_ATTRIBUTION}`;
 } catch (err) {
