@@ -68,3 +68,33 @@ test('sample data processes end to end', () => {
   assert.ok(map.water.length >= 2, 'lake + sea');
   assert.equal(map.land.length, 1);
 });
+
+test('evenRoadWidths gives a road split into ways one width, but not across junctions or kinds', async () => {
+  const { evenRoadWidths } = await import('./osm-process.mjs');
+  const roads = [
+    { k: 'motorway_link', w: 6, p: [0, 0, 2000, 0] }, // 200 m approach
+    { k: 'motorway_link', w: 4.5, p: [2000, 0, 2200, 0] }, // 20 m bridge tagged lanes=1
+    { k: 'motorway_link', w: 6, p: [2200, 0, 3000, 0] },
+    { k: 'primary', w: 11, p: [3000, 0, 4000, 0] }, // another kind of road: kept
+    { k: 'tertiary', w: 9, p: [5000, 0, 6000, 0] }, // three ways at a junction: each kept
+    { k: 'tertiary', w: 7, p: [6000, 0, 7000, 0] },
+    { k: 'tertiary', w: 8, p: [6000, 0, 6000, 1000] },
+  ];
+  assert.equal(evenRoadWidths(roads), 1);
+  assert.deepEqual(roads.map((r) => r.w), [6, 6, 6, 11, 9, 7, 8]);
+});
+
+test('joinBridgeWays draws a bridge split into ways as one road', async () => {
+  const { joinBridgeWays } = await import('../src/road-join.js');
+  const street = { k: 'secondary', w: 8, p: [-100, 0, 0, 0] };
+  const a = { k: 'motorway_link', w: 6, f: 3, p: [0, 0, 100, 0, 200, 50] };
+  const b = { k: 'motorway_link', w: 6, f: 3, p: [200, 50, 300, 50] };
+  const c = { k: 'motorway_link', w: 6, f: 3, p: [300, 50, 400, 0] };
+  const other = { k: 'primary', w: 11, f: 2, p: [400, 0, 500, 0] }; // different road: kept apart
+  const out = joinBridgeWays([street, b, c, a, other]);
+  assert.equal(out.length, 3);
+  assert.equal(out[0], street);
+  const ramp = out.find((r) => r.k === 'motorway_link');
+  assert.deepEqual(ramp.p, [0, 0, 100, 0, 200, 50, 300, 50, 400, 0]);
+  assert.ok(out.includes(other));
+});

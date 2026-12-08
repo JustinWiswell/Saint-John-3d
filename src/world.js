@@ -5,6 +5,7 @@
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
 import { ground, onGround, decksFromData } from './ground.js';
+import { joinBridgeWays } from './road-join.js';
 import mapConfig from '../map.config.json';
 
 const CHUNK = 500; // metres per side of a mesh chunk
@@ -440,7 +441,7 @@ export class World {
     onProgress(0.15, 'Roads');
     await tick();
     this.bridgeRoads = [];
-    for (const road of data.roads || []) this.addRoad(road);
+    for (const road of joinBridgeWays(data.roads || [])) this.addRoad(road);
     if (ground.ready) this.addBridgeBarriers();
 
     const blds = data.buildings || [];
