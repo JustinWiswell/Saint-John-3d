@@ -311,12 +311,17 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape }) {
+export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, roofColour }) {
   const st = STYLES[style] || STYLES.c;
   const wallHex = pick(st.walls, hash);
   const wall = toRGB(wallHex);
   const wallDark = toRGB(wallHex, 0.72);
-  const roof = toRGB(pick(st.roofs, hash >>> 8));
+  let roof = toRGB(pick(st.roofs, hash >>> 8));
+  if (roofColour != null) {
+    // the real colour from the aerial photo, with a little of the kit's tone so roofs stay calm
+    const real = toRGB(roofColour);
+    roof = roof.map((v, i) => Math.round(real[i] * 0.8 + v * 0.2));
+  }
 
   // gable roof for houses whose outline is roughly a rectangle
   let ridge = null;

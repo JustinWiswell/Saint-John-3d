@@ -11,6 +11,7 @@ import { downloadParcels, parcelsToMap } from './parcels.mjs';
 import { classifyBuildings } from './building-styles.mjs';
 import { measureRoofs } from './roof-shapes.mjs';
 import { splitRows } from './split-rows.mjs';
+import { sampleRoofColours, ORTHO_ATTRIBUTION } from './roof-colours.mjs';
 import { processTraffic } from './traffic-process.mjs';
 import { downloadTerrain, fitWater, encodeHeights, sampleDecks, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
@@ -166,6 +167,14 @@ try {
   console.log(`Roof shapes from lidar: ${roofs.f} flat, ${roofs.g + roofs.x} pitched, ${roofs.none} unreadable`);
 } catch (err) {
   console.warn(`Roof shapes unavailable, guessing them from size and area: ${err.message}`);
+}
+// Real roof colours from the Province's aerial photos
+try {
+  const rc = await sampleRoofColours(map.buildings, config.bbox);
+  console.log(`Roof colours from aerial photos: ${rc.coloured} roofs, ${rc.failed} of ${rc.blocks} blocks failed`);
+  if (rc.coloured) map.attribution = `${map.attribution}; ${ORTHO_ATTRIBUTION}`;
+} catch (err) {
+  console.warn(`Roof colours unavailable, using the kit's colours: ${err.message}`);
 }
 // Building kit style per building (Uptown brick, old-city rowhouse, house, industrial, other)
 const styleCounts = classifyBuildings(map.buildings, parcelsMap?.parcels || [], makeProjection(config.bbox).project);
