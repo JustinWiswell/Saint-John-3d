@@ -6,9 +6,9 @@
   "levelAreas": [
     {
       "name": "DP World container terminal deck",
-      "comment": "Dec 7: Justin wants the terminal to be one level concrete deck from the quay edge back past the warehouses, front and back. The lidar (2015-2018) predates the rebuilt terminal, so it still has the old slips, a gravel pile and harbour water where the quay is. The first and last points are the ends of the crane quay edge (the line the container ships lie along, 150 m north and 465 m south of the main berth); the west side follows the container yard's edge (clearAreas), keeping off AIM's property and its big warehouse. Height: the usual height of the dry yard inside (about 5 m), unless a level (metres) is given.",
+      "comment": "Dec 7: Justin wants the terminal to be one level concrete deck from the quay edge back past the warehouses, front and back. The lidar (2015-2018) predates the rebuilt terminal, so it still has the old slips, a gravel pile and harbour water where the quay is. The first and last points are the ends of the crane quay edge (the line the container ships lie along, 150 m north and 465 m south of the main berth); north of the cranes it follows the shore round the pier, past the far sides of the north warehouses (Justin, Dec 7); the west side of the yard follows the container yard's edge (clearAreas), keeping off AIM's property and its big warehouse. Height: the usual height of the dry yard inside (about 5 m), unless a level (metres) is given.",
       "surface": "concrete",
-      "polygon": [[45.265151, -66.066359], [45.265501, -66.067072], [45.265366, -66.067964], [45.263746, -66.069583], [45.260714, -66.067939], [45.260066, -66.067697], [45.259364, -66.065811], [45.260354, -66.062459], [45.26071, -66.061684]]
+      "polygon": [[45.265151, -66.066359], [45.265824, -66.06711], [45.266281, -66.067372], [45.266651, -66.068152], [45.267011, -66.068662], [45.267375, -66.069435], [45.267743, -66.07022], [45.267926, -66.071252], [45.268089, -66.071764], [45.268227, -66.072732], [45.268226, -66.074118], [45.267931, -66.074713], [45.267301, -66.074909], [45.266857, -66.074718], [45.266389, -66.074296], [45.264601, -66.07417], [45.264241, -66.070959], [45.263746, -66.069583], [45.260714, -66.067939], [45.260066, -66.067697], [45.259364, -66.065811], [45.260354, -66.062459], [45.26071, -66.061684]]
     }
   ],
   "clearAreas": [
