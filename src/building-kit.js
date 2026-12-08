@@ -311,7 +311,7 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, roofColour }) {
+export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour }) {
   const st = STYLES[style] || STYLES.c;
   const wallHex = pick(st.walls, hash);
   const wall = toRGB(wallHex);
@@ -325,27 +325,13 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
     roof = roof.map((v, i) => Math.round((real[i] * 0.7 + grey * 0.3) * 0.7 + v * 0.3));
   }
 
-  // gable roof for houses whose outline is roughly a rectangle
+  // pitched roof: measured by the lidar ('g' gable along the long side, 'x' gable across,
+  // 'p' hip, with the ridge's measured rise), or guessed for houses when it wasn't measured
+  const measured = shape === 'g' || shape === 'x' || shape === 'p';
   let ridge = null;
-  // shape from the lidar: 'g' ridge along the long side, 'x' across it, 'f' flat
-  if (st.pitched && !holes.length && shape !== 'f') {
-    let box = orientedBox(outer);
-    if (box && shape === 'x') {
-      // turn the ridge: it runs along the short side
-      box = { ...box, ax: box.cx, az: box.cz, cx: -box.ax, cz: -box.az, half: box.length / 2, length: box.half * 2 };
-      let lo = Infinity; let hi = -Infinity;
-      for (const [x, z] of outer) { const c = x * box.cx + z * box.cz; lo = Math.min(lo, c); hi = Math.max(hi, c); }
-      box.mid = (lo + hi) / 2;
-    }
-    const fill = box ? Math.abs(signedArea(outer)) / box.area : 0;
-    const rise = box ? Math.min(box.half * (st.steep ? 1 : 0.75), top - bottom - 2.6, st.steep ? 6.5 : 5.5) : 0;
-    // measured roofs are trusted on odd outlines too; guessed ones only on near-rectangles
-    if (box && fill > (shape ? 0.4 : 0.6) && rise >= 1 && box.half < 12) ridge = { ...box, rise, eave: top - rise };
-  }
+  if (!holes.length && (measured || (st.pitched && shape == null))) ridge = pitchedRoof(outer, shape || 'g', { top, bottom, st, measured, riseM: rise });
   const eave = ridge ? ridge.eave : top;
-  // across-ridge distance (signed) and the roof height there
-  const across = ridge ? (p) => p[0] * ridge.cx + p[1] * ridge.cz - ridge.mid : null;
-  const roofY = ridge ? (p) => eave + ridge.rise * Math.max(0, 1 - Math.abs(across(p)) / ridge.half) : () => top;
+  const roofY = ridge ? ridge.y : () => top;
 
   // whole storeys between the lowest ground and the eaves
   const storeys = Math.max(1, Math.round((eave - base) / st.floor));
@@ -355,15 +341,18 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
   for (const ring0 of [outer, ...holes]) {
     let ring = ring0;
     if (ridge && ring0 === outer) {
+      // a corner wherever a ridge or hip line crosses the wall, so the wall top follows the roof
       ring = [];
       for (let i = 0; i < ring0.length; i++) {
         const p = ring0[i]; const q = ring0[(i + 1) % ring0.length];
         ring.push(p);
-        const sp = across(p); const sq = across(q);
-        if ((sp > 0 && sq < 0) || (sp < 0 && sq > 0)) {
-          const t = sp / (sp - sq);
-          ring.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+        const cuts = [];
+        for (const f of ridge.creases) {
+          const sp = f(p); const sq = f(q);
+          if ((sp > 1e-6 && sq < -1e-6) || (sp < -1e-6 && sq > 1e-6)) cuts.push(sp / (sp - sq));
         }
+        cuts.sort((x, y) => x - y);
+        for (const t of cuts) ring.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
       }
     }
     const n = ring.length;
@@ -388,15 +377,17 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
 
   // roof
   if (ridge) {
-    for (const sign of [1, -1]) {
-      const half = clipHalf(outer, (p) => sign * across(p));
-      if (half.length < 3) continue;
-      const { all, tris } = triangulate(half);
+    // one flat piece per roof face: the outline cut by the face's limits
+    for (const face of ridge.faces) {
+      let part = outer;
+      for (const f of face.limits) { part = clipHalf(part, f); if (part.length < 3) break; }
+      if (part.length < 3) continue;
+      const { all, tris } = triangulate(part);
       const s = b.nv;
       for (const pt of all) {
         const p = [pt.x, pt.y];
-        // shingle rows run along the ridge: u along it, v down the slope
-        b.vert(pt.x, roofY(p), pt.y, roof, (pt.x * ridge.ax + pt.y * ridge.az) / 3, Math.abs(across(p)) / 2.2, T.shingle);
+        const [u, v] = face.uv(p);
+        b.vert(pt.x, roofY(p), pt.y, roof, u, v, style === 'i' ? T.ribs : T.shingle);
       }
       addRoofTris(b, s, all, tris);
     }
@@ -414,7 +405,7 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
   }
 
   // cornice: a band standing out from the top of the wall, with an underside and a top
-  if (st.cornice && top - bottom > 4) {
+  if (st.cornice && !ridge && top - bottom > 4) {
     const [out, h] = st.cornice;
     const trim = toRGB(pick(st.trim, hash >>> 4));
     const trimDark = toRGB(pick(st.trim, hash >>> 4), 0.55);
@@ -453,6 +444,60 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
     }
   }
   return { eave, floorH, wall, wallHex };
+}
+
+/**
+ * A pitched roof over an outline: { eave, y(p), creases, faces } where y gives the roof height
+ * at a point, creases are the ridge and hip lines (linear functions, zero on the line) and each
+ * face is a flat piece { limits: [f, …] (the face is where every f >= 0), uv(p) }.
+ */
+export function pitchedRoof(outer, shape, { top, bottom, st, measured, riseM }) {
+  const box = orientedBox(outer);
+  if (!box) return null;
+  const { ax, az, cx, cz } = box;
+  let lo = Infinity; let hi = -Infinity;
+  for (const [x, z] of outer) { const a = x * ax + z * az; lo = Math.min(lo, a); hi = Math.max(hi, a); }
+  const amid = (lo + hi) / 2; const Lh = (hi - lo) / 2; const Sh = box.half;
+  const fill = Math.abs(signedArea(outer)) / box.area;
+  // measured roofs are trusted on odd outlines too; guessed ones only on near-rectangles
+  if (fill < (measured ? 0.4 : 0.6)) return null;
+  const A = (p) => p[0] * ax + p[1] * az - amid;
+  const C = (p) => p[0] * cx + p[1] * cz - box.mid;
+  const half = shape === 'x' ? Lh : Sh;
+  if (!measured && half > 12) return null;
+  let rise = riseM != null && measured ? riseM : Math.min(half * (st.steep ? 1 : 0.75), st.steep ? 6.5 : 5.5);
+  rise = Math.min(rise, top - bottom - 2.6, half * 1.3);
+  if (rise < 0.8) return null;
+  const slope = rise / half;
+  const eave = top - rise;
+  const side = (p) => [(p[0] * ax + p[1] * az) / 3, Math.abs(C(p)) / 2.2];
+  const end = (p) => [(p[0] * cx + p[1] * cz) / 3, Math.abs(A(p)) / 2.2];
+  let dist; let creases; let faces;
+  if (shape === 'x') {
+    dist = (p) => Lh - Math.abs(A(p));
+    creases = [A];
+    faces = [{ limits: [A], uv: end }, { limits: [(p) => -A(p)], uv: end }];
+  } else if (shape === 'p') {
+    const dS = (p) => Sh - Math.abs(C(p));
+    const dL = (p) => Lh - Math.abs(A(p));
+    dist = (p) => Math.min(dS(p), dL(p));
+    // hip lines run in from the corners at 45 degrees; the ridge joins them
+    const d1 = (p) => (Lh - A(p)) - (Sh - C(p)); const d2 = (p) => (Lh + A(p)) - (Sh - C(p));
+    const d3 = (p) => (Lh - A(p)) - (Sh + C(p)); const d4 = (p) => (Lh + A(p)) - (Sh + C(p));
+    creases = [C, d1, d2, d3, d4];
+    const neg = (f) => (p) => -f(p);
+    faces = [
+      { limits: [C, d1, d2], uv: side },
+      { limits: [neg(C), d3, d4], uv: side },
+      { limits: [A, neg(d1), neg(d3)], uv: end },
+      { limits: [neg(A), neg(d2), neg(d4)], uv: end },
+    ];
+  } else {
+    dist = (p) => Sh - Math.abs(C(p));
+    creases = [C];
+    faces = [{ limits: [C], uv: side }, { limits: [(p) => -C(p)], uv: side }];
+  }
+  return { eave, rise, creases, faces, y: (p) => eave + slope * Math.max(0, dist(p)) };
 }
 
 function normal(p, q, sgn) {

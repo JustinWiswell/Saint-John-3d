@@ -58,29 +58,41 @@ function fit(ts, zs) {
 }
 
 /**
- * Roof shape from lidar cells [{ x, y, z }] (same plane as ring), for a building ring.
- * Returns 'f' (flat), 'g' (gable, ridge along the long side), 'x' (gable, ridge across), or null
- * when there are too few readings to tell.
+ * Roof shape from lidar cells [{ x, y, z }] (same plane as ring), for a building ring:
+ * { shape, rise } with shape 'f' (flat), 'g' (gable, ridge along the long side), 'x' (gable,
+ * ridge across), 'p' (hip: sloping on all four sides), and rise the measured height of the
+ * ridge over the eaves in metres. null when there are too few readings to tell.
+ *
+ * Each model says the roof rises in a straight line with the distance in from the walls: from
+ * the long walls only (gable), the end walls only (gable across), or whichever is nearer (hip).
+ * The one that fits the lidar best wins if it is a real slope.
  */
 export function roofShape(cells, ring) {
   const box = boxOf(ring);
   if (!box || cells.length < 6) return null;
   const zs = cells.map((c) => c.z);
   const flat = fit(zs.map(() => 0), zs);
-  // distance from the middle line, 0 at the ridge, 1 at the eaves
-  const across = cells.map((c) => Math.min(1, Math.abs(c.x * box.Sx + c.y * box.Sy - box.Sm) / Math.max(1, box.Sh)));
-  const along = cells.map((c) => Math.min(1, Math.abs(c.x * box.Lx + c.y * box.Ly - box.Lm) / Math.max(1, box.Lh)));
-  const g = fit(across, zs);
-  const x = fit(along, zs);
-  const best = g.rss <= x.rss ? { k: 'g', ...g, half: box.Sh } : { k: 'x', ...x, half: box.Lh };
-  // a real slope: the eaves at least 1 m below the ridge, steeper than 1 in 6, and the slope
-  // explaining most of the height differences (not a chimney or a tree over one corner)
-  // Lidar outlines and 2 m cells are rough, and many roofs are hips, dormers or offset ridges,
-  // so ask: does the roof drop at least a metre from its middle to its edges, and does that
-  // slope explain most of its bumps? A block of flat roofs at different heights fails the second.
-  const drop = -best.k1;
+  const dS = cells.map((c) => box.Sh - Math.abs(c.x * box.Sx + c.y * box.Sy - box.Sm));
+  const dL = cells.map((c) => box.Lh - Math.abs(c.x * box.Lx + c.y * box.Ly - box.Lm));
+  const dP = dS.map((d, i) => Math.min(d, dL[i]));
+  const models = [
+    { shape: 'g', ...fit(dS, zs), half: box.Sh, d: dS },
+    { shape: 'x', ...fit(dL, zs), half: box.Lh, d: dL },
+    { shape: 'p', ...fit(dP, zs), half: box.Sh, d: dP },
+  ];
+  // a hip has to fit clearly better than the simpler gable to count
+  models[2].score = models[2].rss / 0.85;
+  models[0].score = models[0].rss; models[1].score = models[1].rss;
+  const best = models.sort((p, q) => p.score - q.score)[0];
+  const span = Math.max(...best.d) - Math.min(...best.d);
   const ratio = best.rss / Math.max(1e-6, flat.rss);
-  return drop >= 1 && ratio < 0.7 ? best.k : 'f';
+  // a real slope: steeper than about 1 in 5, rising at least 0.8 m across the readings, and
+  // explaining most of the height differences (a block of flat roofs at different heights, a
+  // chimney or a tree over one corner don't)
+  if (best.k1 >= 0.2 && best.k1 * span >= 0.8 && ratio < 0.7) {
+    return { shape: best.shape, rise: Math.round(Math.min(12, best.k1 * best.half) * 10) / 10 };
+  }
+  return { shape: 'f', rise: 0 };
 }
 
 /**
@@ -99,13 +111,13 @@ export async function measureRoofs(buildings, bbox, { log = console.log } = {}) 
     const ring = [];
     for (let i = 0; i < b.p.length; i += 2) ring.push([b.p[i] / 10, b.p[i + 1] / 10]);
     const area = Math.abs(ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
-    if (area < 30 || area > 3000) continue; // sheds too small to read; big roofs are flat
+    if (area < 30 || area > 8000) continue; // sheds too small to read; malls and plants are flat
     const k = `${Math.floor(ring[0][0] / BLOCK)},${Math.floor(ring[0][1] / BLOCK)}`;
     if (!blocks.has(k)) blocks.set(k, []);
     blocks.get(k).push({ b, ring });
   }
   const tiffs = new Map();
-  const counts = { f: 0, g: 0, x: 0, none: 0 };
+  const counts = { f: 0, g: 0, x: 0, p: 0, none: 0 };
   const shifts = [];
   let failed = 0;
   let done = 0;
@@ -173,8 +185,12 @@ export async function measureRoofs(buildings, bbox, { log = console.log } = {}) 
         const z = zAt(x + best[0], y + best[1]);
         if (!Number.isNaN(z)) cells.push({ x, y, z });
       }
-      const shape = roofShape(cells, it.e);
-      if (shape) { it.b.r = shape; counts[shape]++; } else counts.none++;
+      const roof = roofShape(cells, it.e);
+      if (roof) {
+        it.b.r = roof.shape;
+        if (roof.rise) it.b.q = Math.round(roof.rise * 10); // decimetres
+        counts[roof.shape]++;
+      } else counts.none++;
       if (it.b.g != null && cells.length >= 3) {
         const zs = cells.map((c) => c.z).sort((p, q) => p - q);
         it.b._top = zs[Math.floor(zs.length * 0.9)];

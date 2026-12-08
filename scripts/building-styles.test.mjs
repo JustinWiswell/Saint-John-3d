@@ -104,3 +104,17 @@ test('street details: door, steps and a bay window on the wall facing the street
   assert.ok(b.v.some((p) => p.tile === 9), 'door');
   assert.ok(Math.min(...b.v.map((p) => p.z)) < -0.6, 'steps and bay stand out in front');
 });
+
+test('hip roof from the lidar: four faces up to the measured ridge, all facing up', () => {
+  const b = collect();
+  const ring = [[0, 0], [0, 10], [20, 10], [20, 0]];
+  const { eave } = addKitBuilding(b, ring, [], { bottom: 0, top: 12, base: 0, style: 'c', hash: 2, roof: 'p', rise: 3 });
+  assert.equal(eave, 9);
+  const roof = b.t.filter(([i]) => b.v[i].tile === 6);
+  assert.ok(roof.length >= 4);
+  for (const [i, j, k] of roof) {
+    const A = b.v[i]; const B = b.v[j]; const C = b.v[k];
+    assert.ok((B.z - A.z) * (C.x - A.x) - (B.x - A.x) * (C.z - A.z) > 0, 'faces up');
+  }
+  assert.ok(Math.abs(Math.max(...b.v.map((p) => p.y)) - 12) < 1e-6);
+});

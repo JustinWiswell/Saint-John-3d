@@ -55,7 +55,7 @@ export function coreAt(x, y, areas) {
  */
 export function styleFor({ area, height, use, core, roof }) {
   if ((use === 'ind' && area >= 100) || (area >= 1800 && height <= 16 && use !== 'res' && use !== 'apt') || (area >= 4000 && height <= 22)) return 'i';
-  const pitched = roof === 'g' || roof === 'x';
+  const pitched = roof === 'g' || roof === 'x' || roof === 'p';
   if (pitched && area <= 600 && height <= 16) return core ? 'o' : 'h';
   if (core) return height <= 22 && area <= 2500 ? (core === 'brick' ? 'b' : 'w') : 'c';
   if ((use === 'res' || use == null) && area <= 400 && height <= 13) return roof === 'f' && height >= 7 ? 'w' : 'h'; // flat-roofed wooden houses
