@@ -10,6 +10,7 @@ import { processOverpass, makeProjection } from './osm-process.mjs';
 import { downloadParcels, parcelsToMap } from './parcels.mjs';
 import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
+import { streetGraph, snapShape } from './bus-snap.mjs';
 import { downloadTerrain, fitWater, encodeHeights, sampleDecks, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
 
@@ -222,11 +223,13 @@ try {
     if (!zip) throw err;
     console.warn(`GTFS download failed (${err.message}); using the cached copy`);
   }
-  const transit = gtfsToTransit(readZip(zip), makeProjection(config.bbox));
+  // the feed's rough shapes are redrawn along the OSM streets (scripts/bus-snap.mjs)
+  const streets = streetGraph(map.roads);
+  const transit = gtfsToTransit(readZip(zip), makeProjection(config.bbox), (pts) => snapShape(streets, pts));
   const text = JSON.stringify(transit);
   await writeFile(join(root, 'public/data/transit.json'), text);
   console.log(`Wrote transit.json: ${(text.length / 1e3).toFixed(0)} kB, ${transit.routes.length} bus routes, ${transit.stops.length} stops, ` +
-    `${transit.blocks.reduce((a, b) => a + b.trips.length, 0)} trips in ${transit.blocks.length} bus runs, feed ${transit.feed.start}..${transit.feed.end}` +
+    `${transit.blocks.reduce((a, b) => a + b.trips.length, 0)} trips in ${transit.blocks.length} bus runs, feed ${transit.feed.start}..${transit.feed.end}, shapes on OSM streets: ${transit.snapped.map((v) => `${Math.round(v * 100)}%`).join(' ')}` +
     `${transit.problems.length ? ` (${transit.problems.length} trips skipped: ${transit.problems.slice(0, 5).join('; ')})` : ''}`);
 } catch (err) {
   console.warn(`Bus timetable unavailable, there will be no buses: ${err.message}`);

@@ -120,3 +120,15 @@ test('late-night runs belong to the day before', () => {
   // Sunday: no weekday buses
   assert.equal(activeBlocks(data, Date.UTC(2026, 11, 6, 16, 0)).length, 0);
 });
+
+test('a rough shape that cuts a corner is redrawn along the streets', async () => {
+  const { streetGraph, snapShape } = await import('./bus-snap.mjs');
+  // an L of streets: (0,0) -> (400,0) -> (400,400), in decimetres
+  const roads = [{ k: 'residential', p: [0, 0, 2000, 0, 4000, 0] }, { k: 'residential', p: [4000, 0, 4000, 2000, 4000, 4000] }];
+  const g = streetGraph(roads);
+  // the shape wanders 10 m off the street and cuts the corner
+  const r = snapShape(g, [[0, 10], [300, 10], [390, 100], [400, 400]]);
+  assert.ok(r.snapped > 0.95);
+  assert.ok(r.pts.some(([x, y]) => Math.hypot(x - 400, y) < 0.5), 'goes round the corner');
+  for (const [x, y] of r.pts) assert.ok(Math.min(Math.abs(y), Math.abs(x - 400)) < 0.5, `on a street: ${x},${y}`);
+});

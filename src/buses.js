@@ -173,7 +173,10 @@ export class BusFleet {
     if (!seg.length) return null;
     const g = new LineSegmentsGeometry();
     g.setPositions(seg);
-    const m = new LineMaterial({ color: this.data.routes[r]?.c || '#1b4a8d', linewidth: px, transparent: true, opacity: r === this.selectedRoute ? 1 : 0.75, depthWrite: false });
+    // Drawn without a depth test, straight after the streets and before buildings and vehicles
+    // (opaque, by render order): buildings still cover the line, but the street surface and the
+    // ground under it never can, so it doesn't break up into dashes on phones.
+    const m = new LineMaterial({ color: this.data.routes[r]?.c || '#1b4a8d', linewidth: px, depthTest: false, depthWrite: false });
     m.resolution.set(window.innerWidth, window.innerHeight);
     this.lineMats.add(m);
     const mesh = new LineSegments2(g, m);

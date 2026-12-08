@@ -146,9 +146,11 @@ const hex = (c) => (/^[0-9a-f]{6}$/i.test(c || '') ? `#${c.toLowerCase()}` : nul
 
 /**
  * transit.json from the feed's files ({ 'routes.txt': text, ... }) and the map projection.
- * Coordinates are decimetres like map.json (x east, y north); world z = -y.
+ * Coordinates are decimetres like map.json (x east, y north); world z = -y. snap, if given,
+ * redraws each shape ([[x, y], ...] metres) along the streets: (pts) => { pts, snapped }.
  */
-export function gtfsToTransit(files, proj) {
+export function gtfsToTransit(files, proj, snap = null) {
+  const snapped = [];
   const get = (n) => (files[n] != null ? parseCsv(files[n].toString('utf8')) : []);
   const agency = get('agency.txt')[0] || {};
   const info = get('feed_info.txt')[0] || {};
@@ -200,9 +202,14 @@ export function gtfsToTransit(files, proj) {
     const pts = shapePts.get(id);
     if (!pts || pts.length < 2) return -1;
     pts.sort((a, b) => a[0] - b[0]);
+    let xy = pts.map(([, lat, lon]) => proj.project(lat, lon));
+    if (snap) {
+      const r = snap(xy);
+      xy = r.pts;
+      snapped.push(r.snapped);
+    }
     const p = []; const xs = []; const zs = []; const cum = [];
-    for (const [, lat, lon] of pts) {
-      const [x, y] = proj.project(lat, lon);
+    for (const [x, y] of xy) {
       const X = Math.round(x * 10); const Y = Math.round(y * 10);
       if (p.length && p[p.length - 2] === X && p[p.length - 1] === Y) continue; // repeated point
       p.push(X, Y);
@@ -291,5 +298,7 @@ export function gtfsToTransit(files, proj) {
     services: services.map(({ days, start, end, add, rem }) => ({ days, start: start || null, end: end || null, add, rem })),
     blocks: blockList,
     problems,
+    // share of each route shape's length that now follows OSM streets (for the build log)
+    snapped: snapped.map((v) => Math.round(v * 100) / 100),
   };
 }
