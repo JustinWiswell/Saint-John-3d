@@ -9,8 +9,8 @@
 import * as THREE from 'three';
 
 // texture layers
-export const T = { brick: 0, wood: 1, siding: 2, metal: 3, office: 4, flat: 5, shingle: 6, ribs: 7, plain: 8, door: 9 };
-const N_LAYERS = 10;
+export const T = { brick: 0, wood: 1, siding: 2, metal: 3, office: 4, flat: 5, shingle: 6, ribs: 7, plain: 8, door: 9, shake: 10, vinyl: 11, veneer: 12 };
+const N_LAYERS = 13;
 const S = 128; // texels per side
 
 /**
@@ -32,6 +32,13 @@ export const STYLES = {
   },
   h: {
     wall: T.siding, roof: T.shingle, bay: 5.2, floor: 2.8, pitched: true,
+    // houses vary: painted siding, wide vinyl, cedar shakes, and brick-veneer bungalows
+    variants: [
+      { wall: T.siding, weight: 3 },
+      { wall: T.vinyl, weight: 4, walls: [0xe9e6dc, 0xd6d9d6, 0xc9d3d8, 0xe0d6bf, 0xb9c4b0, 0xd8cbb4, 0xa9b7c2, 0xf0ede4] },
+      { wall: T.shake, weight: 2, walls: [0xa98a6a, 0x8f7b66, 0xb39a7c, 0x9c9a92, 0x7f8a8c, 0xc2b49a] },
+      { wall: T.veneer, weight: 2, low: true, walls: [0xb0705a, 0x9e6a55, 0xc08a6a, 0x8c5a4a, 0xb89a80] },
+    ],
     walls: [0xe8e3d8, 0xd8cfc0, 0xbcc6c9, 0xc9b9a3, 0xa9b8a0, 0xdcc9a6, 0x9fb0c0, 0xcfcfc8, 0xb59a82],
     roofs: [0x4f4a46, 0x5c5f63, 0x6b4a3d, 0x3f4448, 0x6a6a66],
   },
@@ -42,6 +49,10 @@ export const STYLES = {
   },
   o: {
     wall: T.wood, roof: T.shingle, bay: 4.2, floor: 3.0, pitched: true, steep: true,
+    variants: [
+      { wall: T.wood, weight: 3 },
+      { wall: T.shake, weight: 1, walls: [0xa98a6a, 0x8f7b66, 0xb39a7c, 0x9c9a92, 0x7f8a8c] },
+    ],
     walls: [0xe8e4da, 0xd9c27a, 0xa9bfcc, 0xaec2a0, 0xc9b38a, 0x8ea3a8, 0xddd0b0, 0xc98f7a, 0xb8b8b0, 0x9fb0a8],
     roofs: [0x4f4a46, 0x5c5f63, 0x3f4448, 0x5a4a42],
   },
@@ -186,6 +197,49 @@ function makeTextureData() {
     const s = 0.97 + 0.03 * noise[j * S + i];
     return [s, s, s, 1];
   });
+  // cedar shakes: short staggered shingles in rows, weathered unevenly; window with white trim
+  paint(data, T.shake, (u, v, i, j) => {
+    const W = [0.39, 0.26, 0.61, 0.74];
+    if (inBox(u, v, W[0] - 0.03, W[1] - 0.04, W[2] + 0.03, W[3] + 0.04)) {
+      if (!inBox(u, v, W[0], W[1], W[2], W[3])) return [0.94, 0.93, 0.9, 0];
+      if (Math.abs(v - 0.5) < 0.012) return [0.94, 0.93, 0.9, 0];
+      return glass(u, v, ...W);
+    }
+    const row = Math.floor(v * 14);
+    const col = Math.floor(u * 12 + (row % 2) * 0.5 + noise[(row * 7) % S] * 0.6);
+    const edge = (v * 14) % 1 < 0.12 || ((u * 12 + (row % 2) * 0.5) % 1) < 0.04;
+    const tone = 0.86 + 0.22 * noise[(row * 31 + col * 17) % (S * S)];
+    const s = edge ? 0.7 : tone + 0.04 * noise[j * S + i];
+    return [s, s, s, 1];
+  });
+
+  // wide vinyl siding: smooth long boards with a sharp shadow line, bigger window with a frame
+  paint(data, T.vinyl, (u, v) => {
+    const W = [0.36, 0.3, 0.64, 0.72];
+    if (inBox(u, v, W[0] - 0.02, W[1] - 0.025, W[2] + 0.02, W[3] + 0.025)) {
+      if (!inBox(u, v, W[0], W[1], W[2], W[3])) return [0.97, 0.97, 0.96, 0];
+      return glass(u, v, ...W);
+    }
+    const b = (v * 9) % 1;
+    const s = b < 0.06 ? 0.72 : 0.95 + 0.07 * b;
+    return [s, s, s, 1];
+  });
+
+  // brick veneer (1960s-80s bungalows): smaller, smoother bricks, wide picture window
+  paint(data, T.veneer, (u, v, i, j) => {
+    const W = [0.28, 0.3, 0.72, 0.72];
+    if (inBox(u, v, W[0] - 0.02, W[1] - 0.02, W[2] + 0.02, W[3] + 0.03)) {
+      if (!inBox(u, v, W[0], W[1], W[2], W[3])) return [0.9, 0.9, 0.88, 0];
+      if (Math.abs(u - 0.5) < 0.008) return [0.9, 0.9, 0.88, 0];
+      return glass(u, v, ...W);
+    }
+    const course = Math.floor(v * 20);
+    const off = course % 2 ? 0.0625 : 0;
+    const mortar = (v * 20) % 1 < 0.13 || ((u + off) * 8) % 1 < 0.04;
+    const n = 0.92 + 0.12 * noise[j * S + i];
+    return mortar ? [1.12, 1.1, 1.05, 1] : [n, n, n, 1];
+  });
+
   // front door: two tall panels, a small window at the top, a light frame
   paint(data, T.door, (u, v) => {
     if (u < 0.08 || u > 0.92 || v < 0.05) return [0.93, 0.92, 0.89, 0]; // frame
@@ -312,7 +366,15 @@ function triangulate(outer, holes = []) {
  * Returns the height of the eaves (the top of the walls).
  */
 export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour }) {
-  const st = STYLES[style] || STYLES.c;
+  let st = STYLES[style] || STYLES.c;
+  if (st.variants) {
+    // pick a wall covering (brick veneer only on one-storey houses)
+    const vs = st.variants.filter((v) => !v.low || top - bottom < 6.5);
+    const total = vs.reduce((t, v) => t + v.weight, 0);
+    let r = ((hash >>> 12) % 97) / 97 * total;
+    const v = vs.find((x) => (r -= x.weight) < 0) || vs[0];
+    st = { ...st, wall: v.wall, walls: v.walls || st.walls };
+  }
   const wallHex = pick(st.walls, hash);
   const wall = toRGB(wallHex);
   const wallDark = toRGB(wallHex, 0.72);
