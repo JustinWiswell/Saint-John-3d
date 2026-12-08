@@ -9,8 +9,8 @@
 import * as THREE from 'three';
 
 // texture layers
-export const T = { brick: 0, wood: 1, siding: 2, metal: 3, office: 4, flat: 5, shingle: 6, ribs: 7, plain: 8 };
-const N_LAYERS = 9;
+export const T = { brick: 0, wood: 1, siding: 2, metal: 3, office: 4, flat: 5, shingle: 6, ribs: 7, plain: 8, door: 9 };
+const N_LAYERS = 10;
 const S = 128; // texels per side
 
 /**
@@ -186,13 +186,32 @@ function makeTextureData() {
     const s = 0.97 + 0.03 * noise[j * S + i];
     return [s, s, s, 1];
   });
+  // front door: two tall panels, a small window at the top, a light frame
+  paint(data, T.door, (u, v) => {
+    if (u < 0.08 || u > 0.92 || v < 0.05) return [0.93, 0.92, 0.89, 0]; // frame
+    if (v < 0.24 && u > 0.18 && u < 0.82) return glass(u, v, 0.18, 0.05, 0.82, 0.24);
+    const inPanel = (u > 0.18 && u < 0.46) || (u > 0.54 && u < 0.82);
+    if (inPanel && ((v > 0.3 && v < 0.6) || (v > 0.66 && v < 0.94))) return [0.86, 0.86, 0.86, 1];
+    return [1, 1, 1, 1];
+  });
   return data;
 }
 
 let shared = null;
+let sharedDouble = null;
 
 /** The one material all buildings share (made once). */
-export function kitMaterial(renderer) {
+export function kitMaterial(renderer, { doubleSided = false } = {}) {
+  if (doubleSided) {
+    // small pieces (steps, porches, bays) seen from any side
+    if (!sharedDouble) {
+      sharedDouble = kitMaterial(renderer).clone();
+      sharedDouble.side = THREE.DoubleSide;
+      sharedDouble.onBeforeCompile = shared.onBeforeCompile;
+      sharedDouble.customProgramCacheKey = () => 'building-kit-1-double';
+    }
+    return sharedDouble;
+  }
   if (shared) return shared;
   const tex = new THREE.DataArrayTexture(makeTextureData(), S, S, N_LAYERS);
   tex.format = THREE.RGBAFormat;
@@ -426,7 +445,7 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
       b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
     }
   }
-  return eave;
+  return { eave, floorH, wall, wallHex };
 }
 
 function normal(p, q, sgn) {

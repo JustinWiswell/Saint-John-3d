@@ -63,7 +63,7 @@ test('a house gets a gable roof: ridge at the top, eaves below, all roof faces p
   const b = collect();
   // walls facing out: clockwise in x-z (as World.addBuilding orders them)
   const ring = [[0, 0], [0, 8], [12, 8], [12, 0]];
-  const eave = addKitBuilding(b, ring, [], { bottom: 0, top: 8, base: 0, style: 'h', hash: 1 });
+  const { eave } = addKitBuilding(b, ring, [], { bottom: 0, top: 8, base: 0, style: 'h', hash: 1 });
   assert.ok(eave < 8 && eave >= 5);
   const ys = b.v.map((p) => p.y);
   assert.equal(Math.max(...ys), 8);
@@ -90,4 +90,17 @@ test('lidar roofs: pitched old-city houses become cottages, flat ones stay rowho
   assert.equal(styleFor({ area: 110, height: 9, use: 'res', core: null, roof: 'x' }), 'h');
   assert.equal(styleFor({ area: 110, height: 9, use: 'res', core: null, roof: 'f' }), 'w');
   assert.equal(styleFor({ area: 110, height: 5, use: 'res', core: null, roof: 'f' }), 'h');
+});
+
+test('street details: door, steps and a bay window on the wall facing the street', async () => {
+  const { addHouseDetails, frontWall } = await import('../src/building-details.js');
+  const b = collect();
+  // 7 m wide, 12 m deep rowhouse; the street runs along z = -8 (in front of the z = 0 wall)
+  const outer = [[0, 0], [0, 12], [7, 12], [7, 0]];
+  const road = (x) => ({ x, z: -8 });
+  const f = frontWall(outer, road);
+  assert.ok(f && Math.abs(f.nz + 1) < 1e-9, 'front faces the street');
+  assert.ok(addHouseDetails(b, { outer, style: 'w', hash: 5, eave: 9, top: 9, bottom: 0, floorH: 3, wallHex: 0xaabbcc }, () => 0, road));
+  assert.ok(b.v.some((p) => p.tile === 9), 'door');
+  assert.ok(Math.min(...b.v.map((p) => p.z)) < -0.6, 'steps and bay stand out in front');
 });

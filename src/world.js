@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { ground, onGround, decksFromData } from './ground.js';
 import { addKitBuilding, kitMaterial } from './building-kit.js';
+import { addHouseDetails } from './building-details.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
 
@@ -852,7 +853,13 @@ export class World {
       const area = Math.abs(areaXZ(outer));
       style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas), roof: item.r });
     }
-    const eave = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r });
+    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r });
+    const eave = kit.eave;
+    // doors, steps, porches and bay windows: kept as a recipe, built when the camera comes near
+    if ((style === 'h' || style === 'o' || style === 'w' || style === 'b') && !holes.length && Math.abs(areaXZ(outer)) < 600 && lift < 1) {
+      const c = this.chunk(cx, cz);
+      (c.details ||= []).push({ outer, style, hash, eave, top, bottom, floorH: kit.floorH, wallHex: kit.wallHex });
+    }
 
     // collision index (outer ring only)
     const flat = new Float32Array(outer.length * 2);
@@ -942,6 +949,38 @@ export class World {
       if (pointInPoly(x, z, b.pts) || distToPoly(x, z, b.pts) < radius) return true;
     }
     return false;
+  }
+
+  /**
+   * Street-side details (doors, steps, porches, bay windows) for the blocks within reach of
+   * (x, z): built when the camera comes near, thrown away when it leaves. show=false hides them
+   * (zoomed out too far to see them).
+   */
+  updateDetails(x, z, show) {
+    const want = [];
+    for (const c of this.chunks.values()) {
+      if (!c.details) continue;
+      const d = Math.hypot(c.cx - x, c.cz - z);
+      if (c.detailMesh && d > 1300) {
+        this.scene.remove(c.detailMesh);
+        c.detailMesh.geometry.dispose();
+        c.detailMesh = null;
+      } else if (!c.detailMesh && show && d < 900) want.push([d, c]);
+      if (c.detailMesh) c.detailMesh.visible = show;
+    }
+    // nearest blocks first, two at a time so a frame never stalls
+    want.sort((a, b) => a[0] - b[0]);
+    for (const [, c] of want.slice(0, 2)) {
+      const b = new GeoBuilder(true, true);
+      const near = (px, pz, m) => this.nearestRoad(px, pz, m, 25);
+      for (const h of c.details) addHouseDetails(b, h, (px, pz) => ground.heightAt(px, pz), near);
+      if (b.empty) { c.details = null; continue; }
+      const mesh = new THREE.Mesh(b.toGeometry(), kitMaterial(this.renderer, { doubleSided: true }));
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrixWorld(true);
+      this.scene.add(mesh);
+      c.detailMesh = mesh;
+    }
   }
 
   /** Show only chunks near the given point. */

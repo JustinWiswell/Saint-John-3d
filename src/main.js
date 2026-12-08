@@ -816,6 +816,7 @@ renderer.setAnimationLoop(() => {
       if (street !== lastStreet) { $('street').textContent = street; lastStreet = street; }
     }
     if (frame % 15 === 0) world.updateVisibility(car.x, car.z, 1500);
+    if (frame % 15 === 7) world.updateDetails(car.x, car.z, true);
   } else if (mode !== 'loading') {
     if (fly) updateFly(dt);
     controls.update();
@@ -831,6 +832,7 @@ renderer.setAnimationLoop(() => {
     if (!vehicleSparkle) vehicleSparkle = new VehicleSparkle(scene);
     vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
+    if (frame % 15 === 7) world.updateDetails(controls.target.x, controls.target.z, dist < 1100);
     if (labels) labels.update(camera, canvas.clientWidth, canvas.clientHeight);
   }
   traffic.update(); // always running (does nothing until loaded)
