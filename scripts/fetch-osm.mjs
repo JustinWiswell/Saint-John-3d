@@ -238,3 +238,14 @@ try {
 } catch (err) {
   console.warn(`Traffic data unavailable, the Traffic layer will be hidden: ${err.message}`);
 }
+
+// TEMPORARY probe (to be removed): which fields does the bulk assessment download have?
+try {
+  const { execSync } = await import('node:child_process');
+  execSync('curl -sL -m 300 -o /tmp/evan.zip https://geonb.snb.ca/downloads/evan/geonb_evan_tsv.zip && unzip -o -q /tmp/evan.zip -d /tmp/evan', { stdio: 'inherit' });
+  console.log('PROBE files:', execSync('ls -la /tmp/evan').toString());
+  for (const f of execSync('ls /tmp/evan').toString().trim().split('\n')) {
+    console.log('PROBE', f, execSync(`head -c 1500 "/tmp/evan/${f}" | head -4`).toString());
+  }
+  console.log('PROBE saint john rows', execSync(`grep -h -m 5 "SAINT JOHN" /tmp/evan/* | head -10`).toString());
+} catch (err) { console.log('PROBE failed', err.message); }
