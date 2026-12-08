@@ -98,3 +98,17 @@ test('joinBridgeWays draws a bridge split into ways as one road', async () => {
   assert.deepEqual(ramp.p, [0, 0, 100, 0, 200, 50, 300, 50, 400, 0]);
   assert.ok(out.includes(other));
 });
+
+test('joinBridgeWays carries a road straight on past a ramp that leaves it, keeping each width', async () => {
+  const { joinBridgeWays } = await import('../src/road-join.js');
+  const a = { k: 'secondary', w: 7, f: 3, p: [0, 0, 1000, 0] };
+  const b = { k: 'secondary', w: 8, f: 3, p: [1000, 0, 2000, 0] };
+  const ramp = { k: 'motorway_link', w: 4.5, f: 3, p: [1000, 0, 1800, -400] };
+  const out = joinBridgeWays([a, ramp, b]);
+  assert.equal(out.length, 2);
+  const through = out.find((r) => r.k === 'secondary');
+  assert.deepEqual(through.p, [0, 0, 1000, 0, 2000, 0]);
+  assert.equal(through.w, 8);
+  assert.deepEqual(through.ws, [7, 7, 8]);
+  assert.ok(out.includes(ramp));
+});

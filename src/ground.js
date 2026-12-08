@@ -154,7 +154,7 @@ export const ground = {
       if (pts.length < 2) continue;
       const id = ++this.deckId;
       let ys = line.ys && despike(line.ys);
-      if (ys) ys = this.rampEnds(pts, ys, [0, pts.length - 1].map((k) => ends.get(endKey(pts[k], kind)) < 2));
+      if (ys) ys = this.rampEnds(pts, ys, [0, pts.length - 1].map((k) => ends.get(endKey(pts[k], kind)) < 2 && !onOtherLine(lines, line, pts[k])));
       if (!ys) {
         const cum = [0];
         for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
@@ -387,6 +387,24 @@ export function onGround(material, f = 0.0025) {
   };
   material.customProgramCacheKey = () => `onGround${f}`;
   return material;
+}
+
+/**
+ * Does p lie on the centre line of another deck of the same kind (within 1 m)? A ramp that joins
+ * a bridge part-way along ends there, in mid-air, and must not be brought down to the ground.
+ */
+export function onOtherLine(lines, self, p) {
+  for (const o of lines) {
+    if (o === self || o.kind !== self.kind) continue;
+    const P = o.pts;
+    for (let i = 0; i < P.length - 1; i++) {
+      const dx = P[i + 1][0] - P[i][0]; const dz = P[i + 1][1] - P[i][1];
+      const l2 = dx * dx + dz * dz || 1e-9;
+      const t = Math.max(0, Math.min(1, ((p[0] - P[i][0]) * dx + (p[1] - P[i][1]) * dz) / l2));
+      if (Math.hypot(p[0] - P[i][0] - dx * t, p[1] - P[i][1] - dz * t) < 1) return true;
+    }
+  }
+  return false;
 }
 
 /** Decks as stored in map.json / traffic.json ({ k, w, p: [x, north] dm, h: dm }) -> addDecks lines. */
