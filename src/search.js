@@ -153,7 +153,8 @@ export class Search {
     const items = [];
     const rank = (v) => (v.isShip ? (v.kind === 'tug' ? 1 : 0) : /train/i.test(v.name) ? 2 : v.isBus ? 4 : v.isCrane ? 5 : 3);
     for (const v of this.vehicles()) {
-      if (short && v.isTruck && !v.isBus) continue;
+      // the list before typing skips trucks, tractors, cranes and reach stackers (typing still finds them)
+      if (short && ((v.isTruck && !v.isBus) || v.isCrane || /reach stacker|tractor/i.test(v.name))) continue;
       const kind = v.isShip ? `ship boat vessel ${v.kind || ''}` : '';
       items.push({ type: 'vehicle', v, label: v.name, w: words(`${v.name} ${kind}`), r: rank(v) });
     }
