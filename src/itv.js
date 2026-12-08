@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { ground } from './ground.js';
 import { rand, reachStackerAt } from './traffic-sim.js';
 import { tractorGeometry, trailerGeometry, stackerGeometry } from './trucks.js';
-import { itvLayout, itvPlan, KINGPIN, REAR_AXLE, TRAILER } from './itv-plan.js';
+import { itvLayout, itvPlan, KINGPIN, REAR_AXLE, TRAILER, stackColumns, filledIn } from './itv-plan.js';
 
 export const BOX_COLOURS = [0xb3261e, 0x1f6feb, 0x2e8b57, 0xe0b43a, 0x7a4a32, 0x6b6f76, 0xd9822b, 0x14417a, 0xe8e8e8, 0x3c8dbc];
 /** The colour of crane j's box on move k (the same on the crane, the ship and the tractor). */
@@ -72,36 +72,23 @@ export class Tractors {
    */
   columnsNear(a) {
     const T = this.terminal;
-    if (!this.allCols) {
+    if (!this.faceCols) {
       const q = T.quay;
-      const map = new Map();
-      (T.slots || []).forEach((sl, i) => {
-        const key = `${sl.x.toFixed(1)},${sl.z.toFixed(1)}`;
-        let c = map.get(key);
-        if (!c) {
-          const dx = sl.x - q.x;
-          const dz = sl.z - q.z;
-          c = { x: sl.x, z: sl.z, ang: sl.ang, a: dx * q.along[0] + dz * q.along[1], w: -(dx * q.land[0] + dz * q.land[1]), slots: [] };
-          map.set(key, c);
-        }
-        c.slots.push(i);
+      const all = stackColumns(T).map((c) => {
+        const dx = c.x - q.x;
+        const dz = c.z - q.z;
+        return { ...c, a: dx * q.along[0] + dz * q.along[1], w: -(dx * q.land[0] + dz * q.land[1]) };
       });
-      this.allCols = [...map.values()];
       // the columns in the row facing the quay
-      const edge = Math.max(-Infinity, ...this.allCols.filter((c) => c.w < -(T.gauge + 45)).map((c) => c.w));
-      this.faceCols = this.allCols.filter((c) => c.w > edge - 2.5);
+      const edge = Math.max(-Infinity, ...all.filter((c) => c.w < -(T.gauge + 45)).map((c) => c.w));
+      this.faceCols = all.filter((c) => c.w > edge - 2.5);
       for (const c of this.faceCols) { c.nx = -q.land[0]; c.nz = -q.land[1]; }
     }
     return this.faceCols.filter((c) => Math.abs(c.a - a) < 24);
   }
 
   /** Boxes standing in a stack column now. */
-  filled(col) {
-    const n = this.terminal.stacks.count;
-    let k = 0;
-    for (const i of col.slots) if (i < n) k++;
-    return k;
-  }
+  filled(col) { return filledIn(this.terminal, col); }
 
   /** World x/z of a quay point (a along, w out over the water). */
   world(a, w, out) {
@@ -251,7 +238,7 @@ class BayStacker {
    */
   column(tr, which) {
     if (!this.cols.length) return null;
-    const k = which === 'in' ? tr.k : tr.k + this.fleet.plan.m;
+    const k = which === 'in' || tr.trip?.off ? tr.k : tr.k + this.fleet.plan.m;
     return this.cols[Math.floor(rand(k, 700 + tr.j) * this.cols.length)];
   }
 

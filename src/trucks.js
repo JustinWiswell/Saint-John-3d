@@ -11,9 +11,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { box, paint } from './traffic-geom.js';
-import { TimedPath, truckPlan, extendFlat, reachStackerAt } from './traffic-sim.js';
+import { TimedPath, truckPlan, extendFlat, reachStackerAt, rand } from './traffic-sim.js';
 import { ground } from './ground.js';
+import { stackColumns, filledIn } from './itv-plan.js';
 
+const PLACED = 40; // boxes just set on the stacks, drawn on top of them
+const KEEP = 600; // seconds they stay drawn
 const MAX = 160; // trucks drawn at once (a busy weekday has about 30 on the map)
 const LANE = 1.8; // metres right of the path (drive on the right; yard paths allow for it)
 const EDGE_RUN = 300; // routes carry on this far past the map edge, so trucks drive off it
@@ -104,6 +107,12 @@ export class TruckFleet {
     this.rsBodies = new THREE.InstancedMesh(stackerGeometry(), mat, n);
     this.rsBoxes = new THREE.InstancedMesh(g, boxMat, n);
     this.rsSpreaders = new THREE.InstancedMesh(g, new THREE.MeshLambertMaterial({ color: 0xd99a12 }), n);
+    // boxes a reach stacker has just set on a stack, drawn there for a while (the stacks only count boxes)
+    this.placed = new THREE.InstancedMesh(g, boxMat, PLACED);
+    this.placed.frustumCulled = false;
+    this.placed.count = 0;
+    layer.group.add(this.placed);
+    this.justPlaced = [];
     for (const im of [this.tractors, this.trailers, this.boxes, this.rsBodies, this.rsBoxes, this.rsSpreaders]) {
       im.frustumCulled = false; // they move; bounds would go stale
       im.count = 0;
@@ -386,7 +395,8 @@ export class TruckFleet {
     this.lastT = t;
     this.frame = (this.frame || 0) + 1;
     const running = dt > 0 && dt <= 20;
-    if (!running && dt !== 0) this.delay.clear();
+    if (!running && dt !== 0) { this.delay.clear(); this.justPlaced.length = 0; }
+    this.now = t;
     const delayOf = (id) => this.delay.get(id) || 0;
     const trips = this.plan.trips(t, delayOf, MAX_DELAY);
     const seen = new Set();
@@ -463,7 +473,23 @@ export class TruckFleet {
     }
     // reach stackers
     for (const rs of this.stackers) rs.draw(parkedAt.get(rs.index) || null);
-    for (const im of [this.rsBodies, this.rsBoxes, this.rsSpreaders]) {
+    // boxes just set on the stacks: on top of their column, until KEEP seconds have passed
+    this.justPlaced = this.justPlaced.filter((b) => t >= b.at && t < b.at + KEEP).slice(-PLACED);
+    const T = this.layer.terminal;
+    const onCol = new Map();
+    this.justPlaced.forEach((b, i) => {
+      const above = onCol.get(b.col) || 0;
+      onCol.set(b.col, above + 1);
+      const tier = (T ? filledIn(T, b.col) : 0) + above;
+      if (tier >= 5) { M.copy(ZERO); } else {
+        M.makeRotationY(b.col.ang).multiply(S.makeScale(12.2, 2.55, 2.44)).setPosition(b.col.x, ground.heightAt(b.col.x, b.col.z) + tier * 2.6, b.col.z);
+      }
+      this.placed.setMatrixAt(i, M);
+      this.placed.setColorAt(i, C.setHex(b.colour));
+    });
+    this.placed.count = this.justPlaced.length;
+    this.placedOn = onCol;
+    for (const im of [this.rsBodies, this.rsBoxes, this.rsSpreaders, this.placed]) {
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
     }
@@ -508,27 +534,77 @@ class ReachStacker {
 
   update() {} // drawn by the fleet, after the trucks have moved
 
+  /**
+   * The stack columns it can work from its spot: the end of the block in front of it, across a
+   * few rows either side (worked out once, when the terminal's stacks exist).
+   */
+  columns() {
+    if (this.cols) return this.cols;
+    const T = this.fleet.layer.terminal;
+    if (!T?.slots) return [];
+    const dx = this.home.x - this.truck.x;
+    const dz = this.home.z - this.truck.z;
+    const l = Math.hypot(dx, dz) || 1;
+    const ux = dx / l; // towards the block
+    const uz = dz / l;
+    const near = stackColumns(T).map((c) => {
+      const rx = c.x - this.home.x;
+      const rz = c.z - this.home.z;
+      return { c, along: rx * ux + rz * uz, side: rx * -uz + rz * ux };
+    }).filter((o) => o.along > -2 && o.along < 16 && Math.abs(o.side) < 10);
+    const first = Math.min(Infinity, ...near.map((o) => o.along));
+    this.cols = near.filter((o) => o.along < first + 3).map((o) => o.c);
+    this.u = { x: ux, z: uz };
+    return this.cols;
+  }
+
   draw(tr) {
     const f = this.fleet;
     this.serving = tr;
     const rs = tr ? reachStackerAt(tr.u, tr.loadedIn, tr.loadedOut) : { pos: 0, face: 0, lift: 3, carry: null, busy: false };
     this.rs = rs;
-    const x = this.home.x + (this.truck.x - this.home.x) * rs.pos;
-    const z = this.home.z + (this.truck.z - this.home.z) * rs.pos;
+    // the stack it works this time (a different one for each truck; a truck that drops one box
+    // and takes another is served from the same stack), and the top of it
+    const cols = this.columns();
+    const which = rs.carry || (rs.truckBox === 'out' ? 'out' : 'in');
+    const col = tr && cols.length ? cols[Math.floor(rand(tr.m, 900 + tr.k * 7 + (which === 'out' && !tr.loadedIn ? 1 : 0)) * cols.length)] : null;
+    let home = this.home;
+    let stackY = 0;
+    if (col) {
+      home = { x: col.x - this.u.x * SPREADER, z: col.z - this.u.z * SPREADER };
+      const n = filledIn(f.layer.terminal, col) + (f.placedOn?.get(col) || 0);
+      stackY = (which === 'out' ? Math.max(0, n - 1) : n) * 2.6 - 3;
+    }
+    // it has just let go of an import box on the stack: that box stays there
+    if (this.held === 'in' && rs.carry !== 'in' && this.heldCol && this.heldTr === tr) {
+      f.justPlaced.push({ col: this.heldCol, colour: boxHex(tr, 'in'), at: f.now });
+    }
+    this.held = rs.carry;
+    this.heldCol = col;
+    this.heldTr = tr;
+    const x = home.x + (this.truck.x - home.x) * rs.pos;
+    const z = home.z + (this.truck.z - home.z) * rs.pos;
     const y = ground.heightAt(x, z);
     Object.assign(this.pos, { x, z, y: y + 4 });
-    // turns half way round, between facing the stack and facing the truck
-    const ang = this.toTruck + Math.PI * (1 - rs.face);
+    // turns between facing the stack column and facing the truck
+    const toTruck = Math.atan2(-(this.truck.z - home.z), this.truck.x - home.x);
+    const toCol = col ? Math.atan2(-(col.z - home.z), col.x - home.x) : toTruck + Math.PI;
+    let turn = toTruck - toCol;
+    while (turn > Math.PI) turn -= 2 * Math.PI;
+    while (turn <= -Math.PI) turn += 2 * Math.PI;
+    const ang = toCol + turn * rs.face;
     this.ang = ang;
     M.makeRotationY(ang).setPosition(x, y, z);
     f.rsBodies.setMatrixAt(this.index, M);
+    // near the stack the box is held at the stack's height, at the truck at the chassis'
+    const lift = Math.max(0, rs.lift + stackY * (1 - rs.pos));
     const sx = x + Math.cos(ang) * SPREADER;
     const sz = z - Math.sin(ang) * SPREADER;
     // the spreader runs across the front (along the box it holds), at the top of the box
-    M.makeRotationY(ang + Math.PI / 2).multiply(R.makeScale(6.1, 0.45, 0.6)).setPosition(sx, y + rs.lift + 2.6, sz);
+    M.makeRotationY(ang + Math.PI / 2).multiply(R.makeScale(6.1, 0.45, 0.6)).setPosition(sx, y + lift + 2.6, sz);
     f.rsSpreaders.setMatrixAt(this.index, M);
     if (rs.carry && tr) {
-      M.makeRotationY(ang + Math.PI / 2).multiply(R.makeScale(12.2, 2.6, 2.44)).setPosition(sx, y + rs.lift, sz);
+      M.makeRotationY(ang + Math.PI / 2).multiply(R.makeScale(12.2, 2.6, 2.44)).setPosition(sx, y + lift, sz);
       f.rsBoxes.setColorAt(this.index, C.setHex(boxHex(tr, rs.carry)));
     } else M.copy(ZERO);
     f.rsBoxes.setMatrixAt(this.index, M);
