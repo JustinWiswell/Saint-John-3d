@@ -513,11 +513,16 @@ const search = new Search({
   vehicles: () => {
     if (!traffic.loaded) return [];
     const extra = [...(traffic.trucks?.visibleTrucks() || []), ...(traffic.terminal?.tractors?.visibleTrucks() || []), ...(traffic.buses?.visibleBuses() || [])];
-    return [...traffic.vehicles, ...extra].filter((v) => v.visible && v.name && !v.position().offMap);
+    return [...traffic.vehicles, ...extra, ...(gulls.gary ? [gulls.gary] : [])].filter((v) => v.visible && v.name && !v.position().offMap);
   },
   statusOf: (v) => traffic.statusOf(v),
   onPick: (it) => {
-    if (it.type === 'vehicle') { clearStreet(); closeCard(); follow(it.v, true); return; }
+    if (it.type === 'vehicle') {
+      clearStreet(); closeCard(); follow(it.v, true);
+      // Gary is small: come in close, in front of him (so his tie shows) and high enough that he sits below the card
+      if (it.v.isGull) { const h = it.v.heading?.() ?? 0; camera.position.copy(controls.target).add(new THREE.Vector3(Math.sin(h) * 40, 57, Math.cos(h) * 40)); controls.update(); }
+      return;
+    }
     if (it.type === 'address') { clearStreet(); showProperty(it.x, it.z, buildingOnLot(it.x, it.z), ADDRESS_VIEW); return; }
     showStreet(it);
   },

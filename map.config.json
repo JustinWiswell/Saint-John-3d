@@ -12,6 +12,15 @@
       { "centre": [45.2668, -66.0645], "radius": 70 },
       { "centre": [45.2702, -66.0758], "radius": 60 }
     ],
+    "gary": {
+      "comment": "Dec 8: Justin: one of the seagulls should have a tie; his name is Gary and he is in the search list, and now and then a speech bubble that says it forgot its briefcase. The flock gull nearest 'near' (the north-west corner of the warehouse roof closest to the Harbour Bridge's west end), facing the bridge, never flies off. Bubble shows for showFor seconds every 'every' seconds when zoomed in.",
+      "near": [45.26685, -66.07385],
+      "face": [45.2675, -66.0745],
+      "name": "Gary",
+      "says": "I forgot my briefcase!",
+      "every": 12,
+      "showFor": 4.5
+    },
     "scatter": {
       "comment": "Dec 8: Justin: other areas should have some gulls too, not a whole flock, just a natural smattering. Ones and twos (now and then a small group) on this many flat roofs round the city, waterShare of them within nearWater metres of the shore.",
       "buildings": 110,
