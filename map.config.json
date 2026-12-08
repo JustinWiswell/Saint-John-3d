@@ -11,7 +11,13 @@
       { "centre": [45.2697, -66.0705], "radius": 90 },
       { "centre": [45.2668, -66.0645], "radius": 70 },
       { "centre": [45.2702, -66.0758], "radius": 60 }
-    ]
+    ],
+    "scatter": {
+      "comment": "Dec 8: Justin: other areas should have some gulls too, not a whole flock, just a natural smattering. Ones and twos (now and then a small group) on this many flat roofs round the city, waterShare of them within nearWater metres of the shore.",
+      "buildings": 110,
+      "waterShare": 0.75,
+      "nearWater": 300
+    }
   },
   "levelAreas": [
     {

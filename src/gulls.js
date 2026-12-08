@@ -15,7 +15,7 @@ const YELLOW = [0.95, 0.78, 0.2]; // bill
 const SPEED = 9; // m/s in the air
 const MAX_TURN = 0.9; // rad/s when cruising
 const SPACING = 2.6; // metres between roosting gulls (room for them drawn bigger than life)
-const SHOW_WITHIN = 3500; // metres from the roofs; further out the flock is hidden and not updated
+const SHOW_ZOOM = 3000; // zoomed out further than this (metres to the map centre), gulls are hidden and not updated
 
 /**
  * One gull, about 0.6 m long with a 1.4 m wingspan. Local frame: x across (left wing -x),
@@ -157,23 +157,13 @@ export class Gulls {
         spots.push([x, z]);
       }
       for (const [x, z] of spots) {
-        this.gulls.push({
-          home: new THREE.Vector3(x, roof.top, z),
-          homeHeading: wind + (random() - 0.5) * 0.9,
-          pos: new THREE.Vector3(x, roof.top, z),
-          heading: 0, pitch: 0, roll: 0,
-          state: 'roost',
-          // stagger: the first flights start within a few minutes, never all at once
-          timer: 15 + random() * 240,
-          random: random() * 1000,
-          flap: 0, fold: 1,
-        });
+        this.addGull(x, roof.top, z, wind + (random() - 0.5) * 0.9, 15 + random() * 240, random);
         cx += x; cz += z;
       }
     }
-    for (const g of this.gulls) g.heading = g.homeHeading;
     this.centre = new THREE.Vector3(cx / this.gulls.length, roofs[0].top, cz / this.gulls.length);
     this.random = random;
+    if (config.scatter) this.scatter(config.scatter, world, roofs, wind, random);
 
     const geo = gullGeometry();
     this.wingAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.gulls.length * 2), 2);
@@ -186,6 +176,80 @@ export class Gulls {
     this.gulls.forEach((g, i) => this.place(g, i));
     this.mesh.instanceMatrix.needsUpdate = true;
     this.wingAttr.needsUpdate = true;
+  }
+
+  addGull(x, y, z, heading, timer, random, extra = {}) {
+    const g = {
+      home: new THREE.Vector3(x, y, z),
+      homeHeading: heading,
+      pos: new THREE.Vector3(x, y, z),
+      heading, pitch: 0, roll: 0,
+      state: 'roost',
+      timer, // stagger: the first flights start within a few minutes, never all at once
+      random: random() * 1000,
+      flap: 0, fold: 1,
+      ...extra,
+    };
+    this.gulls.push(g);
+    return g;
+  }
+
+  /**
+   * A natural smattering round the rest of the city (Justin, Dec 8): ones and twos (now and then
+   * a small group) on flat roofs, mostly near the water, where gulls are. Each loafs over its own
+   * neighbourhood when it flies, not over the harbour.
+   */
+  scatter(cfg, world, skip, wind, random) {
+    const nearWater = waterCells(world.data?.water || [], cfg.nearWater || 300);
+    const skipTops = new Set(skip.map((r) => r.pts));
+    const seen = new Set();
+    const near = []; const inland = [];
+    for (const list of world.bldGrid.values()) {
+      for (const b of list) {
+        if (seen.has(b)) continue;
+        seen.add(b);
+        if (skipTops.has(b.pts) || b.lift > 2.5) continue;
+        // flat roofs only (a pitched roof's eave is well below its top)
+        if (b.eave != null && b.top - b.eave > 0.3) continue;
+        const w = b.maxX - b.minX; const d = b.maxZ - b.minZ;
+        if (w < 8 || d < 8) continue;
+        const cx = (b.minX + b.maxX) / 2; const cz = (b.minZ + b.maxZ) / 2;
+        (nearWater.has(cellKey(cx, cz)) ? near : inland).push(b);
+      }
+    }
+    // a fixed share near the water; the rest anywhere
+    const want = cfg.buildings || 120;
+    const picks = [];
+    const take = (pool, n) => {
+      for (let k = 0; k < n && pool.length; k++) picks.push(pool.splice(Math.floor(random() * pool.length), 1)[0]);
+    };
+    take(near, Math.round(want * (cfg.waterShare ?? 0.75)));
+    take(inland, want - picks.length);
+    for (const b of picks) {
+      const r = random();
+      const n = r < 0.55 ? 1 : r < 0.85 ? 2 : r < 0.96 ? 3 : 5;
+      const spots = [];
+      const box = { minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ };
+      for (let tries = 0; spots.length < n && tries < 80; tries++) {
+        // most sit at the roof's edge; groups stay close together
+        const ref = spots[0];
+        const x = ref ? ref[0] + (random() - 0.5) * 8 : box.minX + random() * (box.maxX - box.minX);
+        const z = ref ? ref[1] + (random() - 0.5) * 8 : box.minZ + random() * (box.maxZ - box.minZ);
+        if (!pointInPoly(x, z, b.pts)) continue;
+        const edge = distToPoly(x, z, b.pts);
+        if (edge < 0.5 || (!ref && edge > 3 && random() < 0.7)) continue;
+        if (spots.some((s) => Math.hypot(s[0] - x, s[1] - z) < SPACING)) continue;
+        spots.push([x, z]);
+      }
+      if (!spots.length) continue;
+      // its own loafing circle, nearby and above the rooftops
+      const a = random() * Math.PI * 2;
+      const own = { xz: [spots[0][0] + Math.cos(a) * 40, spots[0][1] + Math.sin(a) * 40], radius: 35 + random() * 40 };
+      const alt = Math.max(b.top + 18, 30) + random() * 12;
+      for (const [x, z] of spots) {
+        this.addGull(x, b.top, z, wind + (random() - 0.5) * 1.4, 30 + random() * 600, random, { own, ownAlt: alt, lazy: true });
+      }
+    }
   }
 
   place(g, i) {
@@ -202,8 +266,7 @@ export class Gulls {
    */
   update(dt, camera, zoom = 40) {
     if (!this.mesh) return;
-    const far = camera.position.distanceTo(this.centre);
-    this.mesh.visible = far < SHOW_WITHIN;
+    this.mesh.visible = zoom < SHOW_ZOOM;
     if (!this.mesh.visible) return;
     // The map never lets the camera nearer than 40 m, where a real-size gull is a few pixels: draw
     // them twice life size up close, growing as you zoom out so the flock still reads as gulls.
@@ -231,14 +294,14 @@ export class Gulls {
   }
 
   takeOff(g) {
-    const c = this.circles[Math.floor(this.random() * this.circles.length)];
+    const c = g.own || this.circles[Math.floor(this.random() * this.circles.length)];
     g.state = 'takeoff';
     g.timer = 1.6;
     g.circle = c;
     g.radius = c.radius * (0.7 + this.random() * 0.6);
     g.dir = this.random() < 0.5 ? 1 : -1;
-    g.alt = 28 + this.random() * 22; // above the warehouse roofs and the bridge deck's height
-    g.laps = 20 + this.random() * 50; // seconds circling
+    g.alt = g.ownAlt ?? 28 + this.random() * 22; // above the warehouse roofs and the bridge deck's height
+    g.laps = (g.own ? 15 : 20) + this.random() * (g.own ? 30 : 50); // seconds circling
     g.speed = SPEED * (0.9 + this.random() * 0.25);
   }
 
@@ -262,7 +325,7 @@ export class Gulls {
       g.fold = Math.max(0, (u - 0.85) / 0.15); // wings fold away as it touches down
       if (u >= 1) {
         p.copy(g.home); g.heading = g.homeHeading; g.state = 'roost'; g.fold = 1; g.flap = 0; g.roll = 0;
-        g.timer = 60 + this.random() * 300;
+        g.timer = g.lazy ? 200 + this.random() * 900 : 60 + this.random() * 300;
       }
       return;
     }
@@ -316,6 +379,38 @@ export class Gulls {
     const beating = g.state === 'takeoff' || climb > 1.2 || Math.sin(t * 0.9) > 0.55;
     g.flap = beating ? Math.sin(t * 11) * 0.6 + 0.05 : 0.08 + Math.sin(t * 2) * 0.03;
   }
+}
+
+const CELL = 50;
+const cellKey = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+
+/** Grid cells (CELL metres) within `dist` of any shoreline of the map's water polygons. */
+function waterCells(water, dist) {
+  const cells = new Set();
+  const r = Math.ceil(dist / CELL);
+  const mark = (x, z) => {
+    const gx = Math.floor(x / CELL); const gz = Math.floor(z / CELL);
+    for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) if (i * i + j * j <= r * r) cells.add(`${gx + i},${gz + j}`);
+  };
+  const done = new Set();
+  for (const w of water) {
+    const p = w.p;
+    const n = p.length / 2;
+    for (let k = 0; k < n; k++) {
+      const j = (k + 1) % n;
+      const ax = p[k * 2] / 10; const az = -p[k * 2 + 1] / 10;
+      const bx = p[j * 2] / 10; const bz = -p[j * 2 + 1] / 10;
+      const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / CELL));
+      for (let s = 0; s < steps; s++) {
+        const x = ax + ((bx - ax) * s) / steps; const z = az + ((bz - az) * s) / steps;
+        const key = cellKey(x, z);
+        if (done.has(key)) continue;
+        done.add(key);
+        mark(x, z);
+      }
+    }
+  }
+  return cells;
 }
 
 const _e = new THREE.Euler();
