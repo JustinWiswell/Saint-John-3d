@@ -159,11 +159,12 @@ function addFlatPolygon(b, outer, holes, y = 0) {
   for (const [i, j, k] of tris) b.tri(base + i, base + j, base + k);
 }
 
-const SLAB_TILE = 40; // metres covered by one copy of the concrete texture (4 x 4 slabs of 10 m)
+const SLAB_TILE = 60; // metres covered by one copy of the surface texture
 
 /**
- * Cool grey concrete seen in overcast light: slabs of 10 m with dark joints, each slab a slightly
- * different shade, fine speckle, and a few darker weathering and oil stains. Drawn once on a canvas.
+ * Seamless cool grey pavement seen in overcast light (the terminal has no slab joints): an even
+ * grey with soft large-scale mottling, fine speckle, and a few darker weathering and oil stains.
+ * Drawn once on a canvas; it tiles without seams.
  */
 function concreteTexture() {
   const N = 512;
@@ -172,33 +173,27 @@ function concreteTexture() {
   const c = cv.getContext('2d');
   let seed = 7;
   const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  const S = N / 4;
-  for (let i = 0; i < 4; i++) {
-    for (let j = 0; j < 4; j++) {
-      const g = 138 + Math.round((rnd() - 0.5) * 14);
-      c.fillStyle = `rgb(${g - 3},${g},${g + 4})`;
-      c.fillRect(i * S, j * S, S, S);
+  c.fillStyle = 'rgb(135,138,142)';
+  c.fillRect(0, 0, N, N);
+  // soft blotches, also drawn shifted by N so they wrap round the edges (no seams when tiled)
+  const blot = (x, y, r, rgba) => {
+    for (const dx of [-N, 0, N]) for (const dy of [-N, 0, N]) {
+      const gr = c.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+      gr.addColorStop(0, rgba);
+      gr.addColorStop(1, rgba.replace(/[\d.]+\)$/, '0)'));
+      c.fillStyle = gr;
+      c.fillRect(x + dx - r, y + dy - r, 2 * r, 2 * r);
     }
-  }
+  };
+  for (let k = 0; k < 30; k++) blot(rnd() * N, rnd() * N, 60 + rnd() * 120, rnd() < 0.5 ? `rgba(160,163,166,${0.08 + rnd() * 0.08})` : `rgba(100,104,108,${0.06 + rnd() * 0.08})`);
+  for (let k = 0; k < 25; k++) blot(rnd() * N, rnd() * N, 6 + rnd() * 30, `rgba(70,74,78,${0.06 + rnd() * 0.1})`);
   // speckle
   const img = c.getImageData(0, 0, N, N);
   for (let k = 0; k < img.data.length; k += 4) {
-    const d = (rnd() - 0.5) * 16;
+    const d = (rnd() - 0.5) * 14;
     img.data[k] += d; img.data[k + 1] += d; img.data[k + 2] += d;
   }
   c.putImageData(img, 0, 0);
-  // weathering and tyre/oil stains
-  for (let k = 0; k < 40; k++) {
-    const x = rnd() * N; const y = rnd() * N; const r = 6 + rnd() * 40;
-    const gr = c.createRadialGradient(x, y, 0, x, y, r);
-    gr.addColorStop(0, `rgba(70,74,78,${0.08 + rnd() * 0.12})`);
-    gr.addColorStop(1, 'rgba(70,74,78,0)');
-    c.fillStyle = gr;
-    c.fillRect(x - r, y - r, 2 * r, 2 * r);
-  }
-  // joints between the slabs
-  c.fillStyle = 'rgba(60,63,66,0.55)';
-  for (let i = 0; i < 4; i++) { c.fillRect(i * S, 0, 2, N); c.fillRect(0, i * S, N, 2); }
   const tex = new THREE.CanvasTexture(cv);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
