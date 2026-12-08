@@ -59,16 +59,17 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #prop-hint { top: calc(env(safe-area-inset-top) + 128px); background: #ffc400; color: #1c2430; transition: opacity .6s ease; white-space: normal; width: max-content; max-width: calc(100vw - 32px); text-align: center; }
 #prop-hint.fading { opacity: 0; pointer-events: none; }
 
-/* Second row under the title: 🚆 Traffic (with 🔍 🛳 when open) on the left, 🚗 Drive on the right. */
+/* Second row under the title: 🔍 Search (and 🛳 when cruise calls are in the data) on the left, 🚗 Drive on the right. */
 .toprow { position: fixed; top: calc(env(safe-area-inset-top) + 76px); left: 12px; right: 12px; display: flex; align-items: center; gap: 8px; pointer-events: none; }
 .toprow > * { pointer-events: auto; }
 .toprow .spacer { flex: 1; pointer-events: none; }
-#btn-drive.secondary, #btn-traffic.secondary { padding: 10px 14px; font-size: 15px; }
+#btn-drive.secondary, #btn-search.secondary, #btn-cruise.secondary { padding: 10px 14px; font-size: 15px; }
+#btn-search.secondary { font-weight: 600; }
 /* Time control: centred along the bottom. */
 #time-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 36px); flex-direction: column; gap: 4px; }
-#time-bar, #traffic-bar { display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.92); padding: 6px 8px; border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
-#time-bar button, #traffic-bar button { padding: 7px 10px; font-size: 14px; border-radius: 10px; box-shadow: none; background: #eef1f5; font-weight: 600; }
-#time-bar button.on, #traffic-bar button.on { background: #ffc400; }
+#time-bar { display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.92); padding: 6px 8px; border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+#time-bar button { padding: 7px 10px; font-size: 14px; border-radius: 10px; box-shadow: none; background: #eef1f5; font-weight: 600; }
+#time-bar button.on { background: #ffc400; }
 #time-bar { width: max-content; max-width: calc(100vw - 24px); background: none !important; box-shadow: none !important; padding: 0 !important; }
 /* everything floats on the map: dark glass pills with white text */
 #time-bar button { background: rgba(16,22,32,.55) !important; color: #fff !important; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.25) !important; border-radius: 999px !important; }
@@ -84,7 +85,6 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #time-bar #hop-row button { padding: 5px 8px; font-size: 12.5px; }
 #time-bar #hop-next { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; font-weight: 600; }
 #time-bar #hop-row button:disabled { opacity: .4; }
-#traffic-bar { padding: 4px 6px; }
 #veh-card { position: fixed; top: calc(env(safe-area-inset-top) + 128px); left: 50%; transform: translateX(-50%); width: min(92vw, 420px); display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 14px; padding: 8px 8px 8px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.2); border-left: 5px solid #ff1fcf; z-index: 12; }
 #veh-card .veh-text { flex: 1; min-width: 0; }
 #veh-card #veh-name { font-size: 15px; }
@@ -94,9 +94,7 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #veh-card #veh-facts dt { color: #889; font-weight: 600; }
 #veh-card #veh-facts dd { margin: 0; color: #223; }
 #veh-card #veh-close { width: 34px; height: 34px; font-size: 14px; box-shadow: none; background: #eef1f5; flex: none; }
-/* With the traffic bar showing, it takes the full width at the bottom and the buttons sit above it */
-#traffic-bar { bottom: calc(env(safe-area-inset-bottom) + 86px); } /* 🔍 🛳 sit above the clock, level with 🚆 Traffic */
-#time-bar button, #traffic-bar button { padding: 7px 9px; }
+#time-bar button { padding: 7px 9px; }
 
 /* About / how-to sheet: dark glass, scrolls on its own (body has touch-action: none) */
 #info { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: rgba(10,16,24,.35); padding: calc(env(safe-area-inset-top) + 12px) 12px calc(env(safe-area-inset-bottom) + 12px); }
@@ -114,3 +112,19 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #info a { color: #8cc4ff; }
 #info .sources { font-size: 13px; color: #cfd8e3; }
 #info .credit { margin: 12px 0 0; font-size: 12px; color: #9aa7b6; }
+
+/* 🔍 Search: a panel across the top (clear of the phone keyboard), results scroll on their own */
+#search { position: fixed; top: calc(env(safe-area-inset-top) + 8px); left: 8px; right: 8px; max-width: 520px; margin: 0 auto; z-index: 18; background: #fff; border-radius: 16px; box-shadow: 0 8px 30px rgba(0,0,0,.28); display: flex; flex-direction: column; max-height: calc(100% - env(safe-area-inset-top) - 16px); overflow: hidden; }
+#search .search-head { display: flex; gap: 8px; align-items: center; padding: 8px 8px 8px 10px; border-bottom: 1px solid #e3e8ef; flex: none; }
+#search-input { flex: 1; min-width: 0; font: inherit; font-size: 16px; /* 16px: iPhone doesn't zoom in */ padding: 10px 12px; border: 0; border-radius: 10px; background: #eef1f5; color: #1c2430; outline: none; user-select: text; -webkit-user-select: text; touch-action: manipulation; }
+#search #search-close { width: 36px; height: 36px; font-size: 15px; box-shadow: none; background: #eef1f5; flex: none; touch-action: manipulation; }
+#search-results { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y; max-height: 55vh; }
+#search-results li { display: flex; align-items: center; gap: 10px; padding: 9px 14px; cursor: pointer; }
+#search-results li + li { border-top: 1px solid #f0f2f5; }
+#search-results li:active { background: #f3e6f7; }
+#search-results li.note { color: #667; font-size: 13.5px; cursor: default; }
+#search-results li.note:active { background: none; }
+#search-results .ic { font-size: 20px; width: 26px; text-align: center; flex: none; }
+#search-results .tx { min-width: 0; display: flex; flex-direction: column; }
+#search-results .tx b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#search-results .tx small { font-size: 12.5px; color: #667; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
