@@ -9,6 +9,8 @@ import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './
 import { TrafficLayer } from './traffic.js';
 import { createTelegraph } from './telegraph.js';
 import { localSeconds } from './traffic-sim.js';
+import { Gulls } from './gulls.js';
+import mapConfig from '../map.config.json';
 
 const $ = (id) => document.getElementById(id);
 const SKY = 0xa9c8e8;
@@ -44,6 +46,7 @@ scene.add(car.object);
 const parcels = new ParcelLayer(scene);
 let propertyOn = false;
 const traffic = new TrafficLayer(scene);
+const gulls = new Gulls(scene);
 let trafficOn = false; // the Traffic controls are open (vehicles themselves always run)
 let following = false; // camera follows the train
 const lastFollow = new THREE.Vector3();
@@ -152,6 +155,7 @@ async function load() {
     $('loading-bar').style.width = `${30 + f * 70}%`;
     $('loading-label').textContent = label;
   });
+  try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
   if (data.generated) $('data-date').textContent = `Data from ${data.generated.slice(0, 10)}.`;
   if (data.name) document.title = `${data.name} Digital Twin`;
 
@@ -828,6 +832,7 @@ renderer.setAnimationLoop(() => {
     vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
   }
+  gulls.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target));
   traffic.update(); // always running (does nothing until loaded)
   if (traffic.loaded) {
     if (frame % (scrub ? 3 : 10) === 0) { updateTrafficClock(); updateHops(); }
@@ -839,4 +844,4 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { world, ground, car, camera, controls, scene, renderer, parcels, traffic, THREE };
+window.__app = { world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, THREE };

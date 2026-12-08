@@ -1,0 +1,347 @@
+// Herring gulls roosting on the port warehouse roofs by the Harbour Bridge (map.config.json
+// "gulls"). Most sit facing into the wind; now and then one lifts off, circles over the harbour
+// for a while and comes back to land on its own spot.
+//
+// Cheap on phones: all gulls are one InstancedMesh (a few dozen triangles each). Wing flapping and
+// folding happen in the vertex shader from one small per-gull attribute, so only the gulls in the
+// air (a handful) get a new matrix each frame. Far away, nothing is updated or drawn at all.
+import * as THREE from 'three';
+import { pointInPoly, distToPoly } from './world.js';
+
+const WHITE = [0.96, 0.96, 0.94];
+const GREY = [0.62, 0.66, 0.7]; // herring gull mantle
+const BLACK = [0.08, 0.08, 0.09]; // wing tips
+const YELLOW = [0.95, 0.78, 0.2]; // bill
+const SPEED = 9; // m/s in the air
+const MAX_TURN = 0.9; // rad/s when cruising
+const SPACING = 2.6; // metres between roosting gulls (room for them drawn bigger than life)
+const SHOW_WITHIN = 3500; // metres from the roofs; further out the flock is hidden and not updated
+
+/**
+ * One gull, about 0.6 m long with a 1.4 m wingspan. Local frame: x across (left wing -x),
+ * y up, z forward; the feet are at the origin. Attribute `wing` is 1 on wing vertices, which the
+ * shader swings up and down (flap) or pulls in along the back (fold).
+ */
+function gullGeometry() {
+  const pos = [];
+  const col = [];
+  const wing = [];
+  const tri = (a, b, c, color, w = 0) => {
+    for (const p of [a, b, c]) { pos.push(...p); col.push(...color); wing.push(w === 2 ? 2 : w && Math.abs(p[0]) > 0.06 ? 1 : 0); }
+  };
+  // body: a stretched diamond
+  const nose = [0, 0.2, 0.2];
+  const tail = [0, 0.15, -0.34];
+  const top = [0, 0.27, -0.02];
+  const belly = [0, 0.09, -0.02];
+  const L = [-0.08, 0.18, -0.02];
+  const R = [0.08, 0.18, -0.02];
+  tri(nose, R, top, WHITE); tri(nose, top, L, WHITE);
+  tri(nose, belly, R, WHITE); tri(nose, L, belly, WHITE);
+  tri(tail, top, R, GREY); tri(tail, L, top, GREY);
+  tri(tail, R, belly, WHITE); tri(tail, belly, L, WHITE);
+  // head and bill
+  const crown = [0, 0.33, 0.2];
+  const cheekL = [-0.045, 0.25, 0.17];
+  const cheekR = [0.045, 0.25, 0.17];
+  const chin = [0, 0.2, 0.28];
+  tri(crown, cheekR, chin, WHITE); tri(crown, chin, cheekL, WHITE); tri(crown, cheekL, cheekR, WHITE);
+  tri(cheekL, chin, cheekR, WHITE);
+  const bill = [0, 0.25, 0.37];
+  tri([-0.02, 0.27, 0.25], [0.02, 0.27, 0.25], bill, YELLOW);
+  tri([0.02, 0.27, 0.25], [0, 0.23, 0.25], bill, YELLOW);
+  tri([0, 0.23, 0.25], [-0.02, 0.27, 0.25], bill, YELLOW);
+  // legs (wing = 2: tucked away in flight)
+  for (const s of [-1, 1]) tri([s * 0.03, 0.1, 0], [s * 0.04, 0, 0.02], [s * 0.04, 0.1, -0.04], YELLOW, 2);
+  // wings: inner part, outer part, black tip; both sides, both faces
+  for (const s of [-1, 1]) {
+    const root0 = [s * 0.05, 0.2, 0.08];
+    const root1 = [s * 0.05, 0.2, -0.14];
+    const mid0 = [s * 0.38, 0.2, 0.04];
+    const mid1 = [s * 0.38, 0.2, -0.16];
+    const tip0 = [s * 0.62, 0.2, -0.06];
+    const tip1 = [s * 0.7, 0.2, -0.18];
+    const faces = [
+      [root0, mid0, mid1, GREY], [root0, mid1, root1, GREY],
+      [mid0, tip0, mid1, GREY], [tip0, tip1, mid1, BLACK],
+    ];
+    for (const [a, b, c, color] of faces) {
+      if (s > 0) { tri(a, c, b, color, 1); tri(a, b, c, color, 1); } else { tri(a, b, c, color, 1); tri(a, c, b, color, 1); }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('wing', new THREE.Float32BufferAttribute(wing, 1));
+  return g;
+}
+
+function gullMaterial(scaleUniform) {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uGullScale = scaleUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float wing;\nattribute vec2 aGull;\nuniform float uGullScale;')
+      .replace('#include <begin_vertex>', `vec3 transformed = vec3(position);
+        if (wing > 1.5) transformed.y = mix(0.1, transformed.y, aGull.y); // legs only when standing
+        else if (wing > 0.5) {
+          // aGull.x: wing angle (up is positive), aGull.y: 0 spread .. 1 folded along the back
+          float r = abs(transformed.x) * (1.0 - 0.86 * aGull.y);
+          transformed.x = sign(transformed.x) * r * cos(aGull.x);
+          transformed.y += r * sin(aGull.x) + 0.04 * aGull.y;
+          transformed.z -= 0.12 * aGull.y * abs(position.x);
+        }
+        transformed *= uGullScale;`);
+  };
+  return m;
+}
+
+/** A random number generator with a fixed seed, so the flock looks the same on every visit. */
+function rng(seed) {
+  let s = seed >>> 0;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+}
+
+const toXZ = ([lat, lon], o) => [(lon - o.lon) * o.mLon, -(lat - o.lat) * o.mLat];
+
+export class Gulls {
+  constructor(scene) {
+    this.scene = scene;
+    this.gulls = [];
+    this.mesh = null;
+    this.scale = { value: 1 };
+    this.time = 0;
+  }
+
+  /** Place the flock on the roofs. `config` is map.config.json's "gulls"; needs world.build done. */
+  build(config, world, origin) {
+    if (!config?.roofs?.length || !origin) return;
+    const random = rng(20261208);
+    const roofs = config.roofs
+      .map((ll) => { const [x, z] = toXZ(ll, origin); return world.buildingUnder(x, z); })
+      .filter(Boolean);
+    if (!roofs.length) return;
+    this.circles = (config.circles || []).map((c) => ({ ...c, xz: toXZ(c.centre, origin) }));
+    if (!this.circles.length) this.circles = [{ xz: [roofs[0].ring[0][0], roofs[0].ring[0][1]], radius: 80 }];
+    // gulls share out by roof area; on each roof about half line the edges, half sit anywhere
+    const areas = roofs.map((r) => Math.abs(polyArea(r.pts)));
+    const total = areas.reduce((a, b) => a + b, 0);
+    const wind = random() * Math.PI * 2; // they all face roughly into the wind
+    let cx = 0; let cz = 0;
+    for (let i = 0; i < roofs.length; i++) {
+      const roof = roofs[i];
+      const want = Math.round(((config.count || 120) * areas[i]) / total);
+      const box = bounds(roof.pts);
+      const spots = [];
+      for (let tries = 0; spots.length < want && tries < want * 60; tries++) {
+        let x; let z;
+        if (random() < 0.5) {
+          // along the edge, just in from the parapet
+          const n = roof.pts.length / 2;
+          const k = Math.floor(random() * n);
+          const j = (k + 1) % n;
+          const t = random();
+          const ax = roof.pts[k * 2]; const az = roof.pts[k * 2 + 1];
+          const bx = roof.pts[j * 2]; const bz = roof.pts[j * 2 + 1];
+          const len = Math.hypot(bx - ax, bz - az) || 1;
+          // inward normal: try one side, flip if it lands outside
+          let nx = -(bz - az) / len; let nz = (bx - ax) / len;
+          x = ax + (bx - ax) * t + nx * 0.7; z = az + (bz - az) * t + nz * 0.7;
+          if (!pointInPoly(x, z, roof.pts)) { nx = -nx; nz = -nz; x += nx * 1.4; z += nz * 1.4; }
+        } else {
+          x = box.minX + random() * (box.maxX - box.minX);
+          z = box.minZ + random() * (box.maxZ - box.minZ);
+        }
+        if (!pointInPoly(x, z, roof.pts) || distToPoly(x, z, roof.pts) < 0.5) continue;
+        if (spots.some((s) => Math.hypot(s[0] - x, s[1] - z) < SPACING)) continue;
+        spots.push([x, z]);
+      }
+      for (const [x, z] of spots) {
+        this.gulls.push({
+          home: new THREE.Vector3(x, roof.top, z),
+          homeHeading: wind + (random() - 0.5) * 0.9,
+          pos: new THREE.Vector3(x, roof.top, z),
+          heading: 0, pitch: 0, roll: 0,
+          state: 'roost',
+          // stagger: the first flights start within a few minutes, never all at once
+          timer: 15 + random() * 240,
+          random: random() * 1000,
+          flap: 0, fold: 1,
+        });
+        cx += x; cz += z;
+      }
+    }
+    for (const g of this.gulls) g.heading = g.homeHeading;
+    this.centre = new THREE.Vector3(cx / this.gulls.length, roofs[0].top, cz / this.gulls.length);
+    this.random = random;
+
+    const geo = gullGeometry();
+    this.wingAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.gulls.length * 2), 2);
+    this.wingAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aGull', this.wingAttr);
+    this.mesh = new THREE.InstancedMesh(geo, gullMaterial(this.scale), this.gulls.length);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false; // flying gulls leave the bounding box of the roofs
+    this.scene.add(this.mesh);
+    this.gulls.forEach((g, i) => this.place(g, i));
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.wingAttr.needsUpdate = true;
+  }
+
+  place(g, i) {
+    _e.set(g.pitch, g.heading, g.roll, 'YXZ');
+    _q.setFromEuler(_e);
+    _m.compose(g.pos, _q, _one);
+    this.mesh.setMatrixAt(i, _m);
+    this.wingAttr.setXY(i, g.flap, g.fold);
+  }
+
+  /**
+   * Move the flock on. dt in seconds; camera to hide the flock when far away; zoom = the map
+   * camera's distance to the point it looks at (gulls are drawn bigger when zoomed out).
+   */
+  update(dt, camera, zoom = 40) {
+    if (!this.mesh) return;
+    const far = camera.position.distanceTo(this.centre);
+    this.mesh.visible = far < SHOW_WITHIN;
+    if (!this.mesh.visible) return;
+    // The map never lets the camera nearer than 40 m, where a real-size gull is a few pixels: draw
+    // them twice life size up close, growing as you zoom out so the flock still reads as gulls.
+    this.scale.value = THREE.MathUtils.clamp(zoom / 40, 2, 6);
+    this.time += dt;
+    let moved = false;
+    for (let i = 0; i < this.gulls.length; i++) {
+      const g = this.gulls[i];
+      g.timer -= dt;
+      if (g.state === 'roost') {
+        if (g.timer > 0) {
+          // now and then shuffle round a little
+          if (Math.sin(this.time * 0.3 + g.random) > 0.999) { g.heading = g.homeHeading + (this.random() - 0.5) * 0.8; this.place(g, i); moved = true; }
+          continue;
+        }
+        // only a few in the air at once
+        if (this.gulls.reduce((n, o) => n + (o.state !== 'roost'), 0) >= Math.max(3, this.gulls.length * 0.12)) { g.timer = 10 + this.random() * 30; continue; }
+        this.takeOff(g);
+      }
+      this.fly(g, dt);
+      this.place(g, i);
+      moved = true;
+    }
+    if (moved) { this.mesh.instanceMatrix.needsUpdate = true; this.wingAttr.needsUpdate = true; }
+  }
+
+  takeOff(g) {
+    const c = this.circles[Math.floor(this.random() * this.circles.length)];
+    g.state = 'takeoff';
+    g.timer = 1.6;
+    g.circle = c;
+    g.radius = c.radius * (0.7 + this.random() * 0.6);
+    g.dir = this.random() < 0.5 ? 1 : -1;
+    g.alt = 28 + this.random() * 22; // above the warehouse roofs and the bridge deck's height
+    g.laps = 20 + this.random() * 50; // seconds circling
+    g.speed = SPEED * (0.9 + this.random() * 0.25);
+  }
+
+  fly(g, dt) {
+    const p = g.pos;
+    const t = this.time + g.random;
+    if (g.state === 'land') {
+      // a smooth glide down onto its own spot (a curve from where it was, ahead of it, to home)
+      g.u = Math.min(1, g.u + dt / g.dur);
+      const u = g.u; const v = 1 - u;
+      const s = u * u * (3 - 2 * u);
+      const ax = v * v * g.from.x + 2 * v * s * g.ctrl.x + s * s * g.home.x;
+      const az = v * v * g.from.z + 2 * v * s * g.ctrl.z + s * s * g.home.z;
+      const y = g.from.y + (g.home.y - g.from.y) * (1 - (1 - u) * (1 - u));
+      const dx = ax - p.x; const dz = az - p.z;
+      if (Math.hypot(dx, dz) > 1e-4 && u < 0.92) g.heading = Math.atan2(dx, dz);
+      else g.heading += angleDiff(g.homeHeading, g.heading) * Math.min(1, dt * 4);
+      p.set(ax, y, az);
+      g.pitch = 0; g.roll *= 0.9;
+      g.flap = u > 0.75 ? 0.8 + Math.sin(t * 14) * 0.5 : 0.25; // wings up, back-flapping to stop
+      g.fold = Math.max(0, (u - 0.85) / 0.15); // wings fold away as it touches down
+      if (u >= 1) {
+        p.copy(g.home); g.heading = g.homeHeading; g.state = 'roost'; g.fold = 1; g.flap = 0; g.roll = 0;
+        g.timer = 60 + this.random() * 300;
+      }
+      return;
+    }
+    // steering: which way does it want to go?
+    let want = g.heading;
+    let climb = 0;
+    if (g.state === 'takeoff') {
+      climb = 3;
+      if (g.timer <= 0) g.state = 'out';
+    } else {
+      const [cx, cz] = g.circle.xz;
+      const dx = p.x - cx; const dz = p.z - cz;
+      const d = Math.hypot(dx, dz) || 1;
+      if (g.state === 'out' || g.state === 'circle') {
+        if (g.state === 'out' && d < g.radius * 1.3) g.state = 'circle';
+        if (g.state === 'circle') {
+          g.laps -= dt;
+          // tangent to the circle, pulled in or out toward its radius
+          const tx = (-dz / d) * g.dir; const tz = (dx / d) * g.dir;
+          const k = THREE.MathUtils.clamp((d - g.radius) / g.radius, -1, 1) * 1.2;
+          want = Math.atan2(tx - (dx / d) * k, tz - (dz / d) * k);
+          if (g.laps <= 0) g.state = 'home';
+        } else want = Math.atan2(-dx, -dz);
+      }
+      if (g.state === 'home') {
+        const hx = g.home.x - p.x; const hz = g.home.z - p.z;
+        const hd = Math.hypot(hx, hz);
+        want = Math.atan2(hx, hz);
+        if (hd < 45 && Math.abs(angleDiff(want, g.heading)) < 0.5) {
+          g.state = 'land';
+          g.u = 0;
+          g.dur = hd / 6 + 1;
+          g.from = p.clone();
+          g.ctrl = new THREE.Vector3(p.x + Math.sin(g.heading) * hd * 0.45, 0, p.z + Math.cos(g.heading) * hd * 0.45);
+          return;
+        }
+      }
+      climb = THREE.MathUtils.clamp((g.alt - p.y) * 0.4, -2, 2.5);
+      // a lazy rise and fall on the breeze
+      climb += Math.sin(t * 0.7) * 0.6;
+    }
+    const turn = THREE.MathUtils.clamp(angleDiff(want, g.heading), -MAX_TURN * dt, MAX_TURN * dt);
+    g.heading += turn;
+    g.roll += (-(turn / dt) * 0.55 - g.roll) * Math.min(1, dt * 3);
+    p.x += Math.sin(g.heading) * g.speed * dt;
+    p.z += Math.cos(g.heading) * g.speed * dt;
+    p.y += climb * dt;
+    g.pitch = -Math.atan2(climb, g.speed);
+    g.fold = Math.max(0, g.fold - dt * 4);
+    // flap hard taking off and climbing; otherwise mostly glide, with a few beats now and then
+    const beating = g.state === 'takeoff' || climb > 1.2 || Math.sin(t * 0.9) > 0.55;
+    g.flap = beating ? Math.sin(t * 11) * 0.6 + 0.05 : 0.08 + Math.sin(t * 2) * 0.03;
+  }
+}
+
+const _e = new THREE.Euler();
+const _q = new THREE.Quaternion();
+const _m = new THREE.Matrix4();
+const _one = new THREE.Vector3(1, 1, 1);
+
+function angleDiff(a, b) {
+  let d = (a - b) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+function polyArea(pts) {
+  let a = 0;
+  const n = pts.length / 2;
+  for (let i = 0, j = n - 1; i < n; j = i++) a += pts[j * 2] * pts[i * 2 + 1] - pts[i * 2] * pts[j * 2 + 1];
+  return a / 2;
+}
+
+function bounds(pts) {
+  const b = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+  for (let i = 0; i < pts.length; i += 2) {
+    b.minX = Math.min(b.minX, pts[i]); b.maxX = Math.max(b.maxX, pts[i]);
+    b.minZ = Math.min(b.minZ, pts[i + 1]); b.maxZ = Math.max(b.maxZ, pts[i + 1]);
+  }
+  return b;
+}
