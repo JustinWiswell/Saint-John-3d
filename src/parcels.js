@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { ground, onGround } from './ground.js';
 
 const LINE_STEP = 12; // metres: lot lines are split this finely so they follow the hills
-const onLot = (x, z) => ground.heightAt(x, z) + 0.3;
+export const onLot = (x, z) => ground.heightAt(x, z) + 0.3;
 
 const CELL = 500; // decimetres (50 m) per index cell
 
@@ -107,21 +107,9 @@ export class ParcelLayer {
   /** Highlight a lot: a soft magenta fill, a glowing outline and rising sparkles. */
   show(p) {
     this.clearHighlight();
-    const shape = [];
-    for (let k = 0; k < p.p.length; k += 2) shape.push(new THREE.Vector2(p.p[k] / 10, -p.p[k + 1] / 10));
-    const tris = THREE.ShapeUtils.triangulateShape(shape, []);
+    const shape = lotShape(p);
     const pos = [];
-    // small triangles, so the fill lies on the hills
-    const put = (x, z) => pos.push(x, onLot(x, z) - 0.1, z);
-    const split = (ax, az, bx, bz, cx, cz) => {
-      const ab = Math.hypot(bx - ax, bz - az); const bc = Math.hypot(cx - bx, cz - bz); const ca = Math.hypot(ax - cx, az - cz);
-      const m = Math.max(ab, bc, ca);
-      if (m <= LINE_STEP || !ground.ready) { put(ax, az); put(bx, bz); put(cx, cz); return; }
-      if (m === ab) { const mx = (ax + bx) / 2; const mz = (az + bz) / 2; split(ax, az, mx, mz, cx, cz); split(mx, mz, bx, bz, cx, cz); }
-      else if (m === bc) { const mx = (bx + cx) / 2; const mz = (bz + cz) / 2; split(ax, az, bx, bz, mx, mz); split(ax, az, mx, mz, cx, cz); }
-      else { const mx = (cx + ax) / 2; const mz = (cz + az) / 2; split(ax, az, bx, bz, mx, mz); split(mx, mz, bx, bz, cx, cz); }
-    };
-    for (const [i, j, k] of tris) split(shape[i].x, shape[i].y, shape[j].x, shape[j].y, shape[k].x, shape[k].y);
+    lotFill(shape, pos);
     const fill = new THREE.BufferGeometry();
     fill.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     this.highlight.add(new THREE.Mesh(fill, onGround(new THREE.MeshBasicMaterial({
@@ -161,6 +149,32 @@ export class ParcelLayer {
     this.lot = null;
     this.building = null;
   }
+}
+
+/** A lot's outline as world x/z points. */
+export function lotShape(p) {
+  const shape = [];
+  for (let k = 0; k < p.p.length; k += 2) shape.push(new THREE.Vector2(p.p[k] / 10, -p.p[k + 1] / 10));
+  return shape;
+}
+
+/**
+ * Fill a lot with triangles lying on the ground, pushed onto pos (x, y, z per vertex).
+ * Long sides are split into small triangles so the fill follows the hills.
+ */
+export function lotFill(shape, pos, lift = -0.1) {
+  let tris;
+  try { tris = THREE.ShapeUtils.triangulateShape(shape, []); } catch { return; }
+  const put = (x, z) => pos.push(x, onLot(x, z) + lift, z);
+  const split = (ax, az, bx, bz, cx, cz) => {
+    const ab = Math.hypot(bx - ax, bz - az); const bc = Math.hypot(cx - bx, cz - bz); const ca = Math.hypot(ax - cx, az - cz);
+    const m = Math.max(ab, bc, ca);
+    if (m <= LINE_STEP || !ground.ready) { put(ax, az); put(bx, bz); put(cx, cz); return; }
+    if (m === ab) { const mx = (ax + bx) / 2; const mz = (az + bz) / 2; split(ax, az, mx, mz, cx, cz); split(mx, mz, bx, bz, cx, cz); }
+    else if (m === bc) { const mx = (bx + cx) / 2; const mz = (bz + cz) / 2; split(ax, az, bx, bz, mx, mz); split(ax, az, mx, mz, cx, cz); }
+    else { const mx = (cx + ax) / 2; const mz = (cz + az) / 2; split(ax, az, bx, bz, mx, mz); split(mx, mz, bx, bz, cx, cz); }
+  };
+  for (const [i, j, k] of tris) split(shape[i].x, shape[i].y, shape[j].x, shape[j].y, shape[k].x, shape[k].y);
 }
 
 /**
