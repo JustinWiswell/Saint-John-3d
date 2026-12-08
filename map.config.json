@@ -3,6 +3,22 @@
   "comment": "Area pulled from OpenStreetMap at build time. south,west,north,east in degrees. Bigger areas load slower on phones.",
   "bbox": { "south": 45.225, "west": -66.135, "north": 45.315, "east": -65.985 },
   "start": { "lat": 45.2733, "lon": -66.0633 },
+  "gulls": {
+    "comment": "Dec 8: Justin: many seagulls roost on the port warehouse roofs close to the Harbour Bridge. These are the four big DP World warehouses on the north pier, beside the bridge's west end (a point on each roof, [lat, lon]); count gulls are spread over them by roof area. Now and then a few take off, circle over the harbour (circles: centre [lat, lon] and radius in metres, all over water) and come back to land.",
+    "count": 220,
+    "roofs": [[45.265999, -66.072912], [45.2671, -66.072408], [45.263322, -66.072253], [45.265091, -66.070742]],
+    "circles": [
+      { "centre": [45.2697, -66.0705], "radius": 90 },
+      { "centre": [45.2668, -66.0645], "radius": 70 },
+      { "centre": [45.2702, -66.0758], "radius": 60 }
+    ],
+    "scatter": {
+      "comment": "Dec 8: Justin: other areas should have some gulls too, not a whole flock, just a natural smattering. Ones and twos (now and then a small group) on this many flat roofs round the city, waterShare of them within nearWater metres of the shore.",
+      "buildings": 110,
+      "waterShare": 0.75,
+      "nearWater": 300
+    }
+  },
   "levelAreas": [
     {
       "name": "DP World container terminal deck",

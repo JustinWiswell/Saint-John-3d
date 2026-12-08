@@ -945,6 +945,23 @@ export class World {
     return { ring, top: best.top };
   }
 
+  /**
+   * The building whose footprint contains (x, z) (the tallest, if parts overlap), or null.
+   * Returns { ring: [[x, z], ...], pts (flat x, z), top }.
+   */
+  buildingUnder(x, z) {
+    const list = this.bldGrid.get(`${Math.floor(x / this.gridSize)},${Math.floor(z / this.gridSize)}`);
+    let best = null;
+    for (const b of list || []) {
+      if (b.lift > 2.5 || !pointInPoly(x, z, b.pts)) continue;
+      if (!best || b.top > best.top) best = b;
+    }
+    if (!best) return null;
+    const ring = [];
+    for (let i = 0; i < best.pts.length; i += 2) ring.push([best.pts[i], best.pts[i + 1]]);
+    return { ring, pts: best.pts, top: best.top };
+  }
+
   /** True if a circle at (x, z) with the given radius overlaps a building footprint. */
   hitsBuilding(x, z, radius) {
     const g = this.gridSize;
@@ -1190,7 +1207,7 @@ function dashes(b, pts, hw, on, off, put) {
   }
 }
 
-function pointInPoly(x, z, pts) {
+export function pointInPoly(x, z, pts) {
   let inside = false;
   const n = pts.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i++) {
@@ -1201,7 +1218,7 @@ function pointInPoly(x, z, pts) {
   return inside;
 }
 
-function distToPoly(x, z, pts) {
+export function distToPoly(x, z, pts) {
   let best = Infinity;
   const n = pts.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i++) {
