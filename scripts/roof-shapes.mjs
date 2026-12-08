@@ -107,6 +107,7 @@ export async function measureRoofs(buildings, bbox, { log = console.log } = {}) 
   const tiffs = new Map();
   const counts = { f: 0, g: 0, x: 0, none: 0 };
   const shifts = [];
+  let failed = 0;
   let done = 0;
   for (const list of blocks.values()) {
     let ex0 = Infinity; let ey0 = Infinity; let ex1 = -Infinity; let ey1 = -Infinity;
@@ -116,18 +117,21 @@ export async function measureRoofs(buildings, bbox, { log = console.log } = {}) 
     }
     ex0 = Math.floor(ex0 / 2) * 2 - 4; ey0 = Math.floor(ey0 / 2) * 2 - 4; ex1 = Math.ceil(ex1 / 2) * 2 + 4; ey1 = Math.ceil(ey1 / 2) * 2 + 4;
     const url = tileUrl(ex0, ey0);
-    if (!tiffs.has(url)) tiffs.set(url, await fromUrl(url));
     const W = Math.round((ex1 - ex0) / 2); const H = Math.round((ey1 - ey0) / 2);
-    let band;
-    for (let attempt = 1; ; attempt++) {
+    // the lidar is read in many small requests; retry each, and skip a block that still fails
+    // (its buildings keep the guessed roof) rather than lose every roof in the city
+    let band = null;
+    for (let attempt = 1; attempt <= 5 && !band; attempt++) {
       try {
+        if (!tiffs.has(url)) tiffs.set(url, await fromUrl(url));
         [band] = await tiffs.get(url).readRasters({ bbox: [ex0, ey0, ex1, ey1], width: W, height: H, resampleMethod: 'nearest', fillValue: -32767 });
-        break;
       } catch (err) {
-        if (attempt >= 3) throw err;
-        await new Promise((r) => setTimeout(r, 3000 * attempt));
+        tiffs.delete(url);
+        if (attempt === 5) log(`  Roof shapes: skipped a block of ${list.length} buildings (${err.message})`);
+        else await new Promise((r) => setTimeout(r, 2000 * attempt));
       }
     }
+    if (!band) { failed++; counts.none += list.length; continue; }
     const zAt = (x, y) => {
       const r = Math.floor((ey1 - y) / 2); const c = Math.floor((x - ex0) / 2);
       if (r < 0 || r >= H || c < 0 || c >= W) return NaN;
@@ -200,5 +204,6 @@ export async function measureRoofs(buildings, bbox, { log = console.log } = {}) 
   }
   const mean = (i) => (shifts.reduce((t, s) => t + s[i], 0) / Math.max(1, shifts.length)).toFixed(1);
   log(`Roof shapes: lidar lined up with the outlines by ${mean(0)} m east, ${mean(1)} m north on average`);
+  if (failed > blocks.size / 2) throw new Error(`lidar unreachable for ${failed} of ${blocks.size} blocks`);
   return counts;
 }
