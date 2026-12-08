@@ -19,19 +19,19 @@ const S = 128; // texels per side
  */
 export const STYLES = {
   b: {
-    wall: T.brick, roof: T.flat, bay: 3.0, floor: 3.8, cornice: [0.3, 0.7],
+    wall: T.brick, roof: T.flat, bay: 4.4, floor: 3.8, cornice: [0.3, 0.7],
     walls: [0xa4563f, 0x934c3a, 0xb2684e, 0x7f4636, 0x9c5d48, 0xc8b28c, 0xa9a397, 0xb98a6a],
     roofs: [0x5d5a57, 0x6a6560, 0x55585c],
     trim: [0xd9cfbb, 0xcfc4ad, 0xb9b0a0],
   },
   w: {
-    wall: T.wood, roof: T.flat, bay: 2.7, floor: 3.2, cornice: [0.45, 0.8],
+    wall: T.wood, roof: T.flat, bay: 4.0, floor: 3.2, cornice: [0.45, 0.8],
     walls: [0xd9c27a, 0xa9bfcc, 0xe8e4da, 0xaec2a0, 0xc9b38a, 0x8ea3a8, 0xb8b8b0, 0xc98f7a, 0x86997a, 0xddd0b0],
     roofs: [0x55585c, 0x5d5a57, 0x4c4f53],
     trim: [0xf0ece2, 0xf0ece2, 0x4a4540, 0xe6dfcf],
   },
   h: {
-    wall: T.siding, roof: T.shingle, bay: 3.4, floor: 2.8, pitched: true,
+    wall: T.siding, roof: T.shingle, bay: 5.2, floor: 2.8, pitched: true,
     walls: [0xe8e3d8, 0xd8cfc0, 0xbcc6c9, 0xc9b9a3, 0xa9b8a0, 0xdcc9a6, 0x9fb0c0, 0xcfcfc8, 0xb59a82],
     roofs: [0x4f4a46, 0x5c5f63, 0x6b4a3d, 0x3f4448, 0x6a6a66],
   },
@@ -41,12 +41,12 @@ export const STYLES = {
     roofs: [0xa3a8ab, 0x8f9599, 0xb0b2ae],
   },
   o: {
-    wall: T.wood, roof: T.shingle, bay: 2.7, floor: 3.0, pitched: true, steep: true,
+    wall: T.wood, roof: T.shingle, bay: 4.2, floor: 3.0, pitched: true, steep: true,
     walls: [0xe8e4da, 0xd9c27a, 0xa9bfcc, 0xaec2a0, 0xc9b38a, 0x8ea3a8, 0xddd0b0, 0xc98f7a, 0xb8b8b0, 0x9fb0a8],
     roofs: [0x4f4a46, 0x5c5f63, 0x3f4448, 0x5a4a42],
   },
   c: {
-    wall: T.office, roof: T.flat, bay: 3.0, floor: 3.5,
+    wall: T.office, roof: T.flat, bay: 4.5, floor: 3.5,
     walls: [0xd2d4d4, 0xd8cfc0, 0xa8a49c, 0x9ea8b0, 0xc2b398, 0xbdb6aa],
     roofs: [0x6b6b6b, 0x76716a, 0x5e6266],
   },
@@ -96,7 +96,7 @@ function makeTextureData() {
 
   // brick: running bond, stone lintel and sill, tall window
   paint(data, T.brick, (u, v, i, j) => {
-    const W = [0.3, 0.2, 0.7, 0.78];
+    const W = [0.37, 0.22, 0.63, 0.76];
     if (inBox(u, v, W[0] - 0.04, W[1] - 0.07, W[2] + 0.04, W[1])) return [0.85, 0.82, 0.76, 0]; // lintel
     if (inBox(u, v, W[0] - 0.03, W[3], W[2] + 0.03, W[3] + 0.04)) return [0.82, 0.79, 0.73, 0]; // sill
     if (inBox(u, v, W[0], W[1], W[2], W[3])) {
@@ -112,10 +112,10 @@ function makeTextureData() {
 
   // clapboard rowhouse: narrow boards, tall two-over-two window with white trim
   paint(data, T.wood, (u, v, i, j) => {
-    const W = [0.32, 0.18, 0.68, 0.78];
-    if (inBox(u, v, W[0] - 0.06, W[1] - 0.08, W[2] + 0.06, W[3] + 0.05)) {
+    const W = [0.38, 0.2, 0.62, 0.76];
+    if (inBox(u, v, W[0] - 0.04, W[1] - 0.07, W[2] + 0.04, W[3] + 0.05)) {
       if (!inBox(u, v, W[0], W[1], W[2], W[3])) return [0.94, 0.93, 0.9, 0]; // trim and hood
-      if (Math.abs(u - 0.5) < 0.018 || Math.abs(v - 0.48) < 0.015) return [0.94, 0.93, 0.9, 0];
+      if (Math.abs(u - 0.5) < 0.012 || Math.abs(v - 0.48) < 0.015) return [0.94, 0.93, 0.9, 0];
       return glass(u, v, ...W);
     }
     const b = (v * 20) % 1;
@@ -126,13 +126,13 @@ function makeTextureData() {
 
   // house siding: wider boards, smaller window with shutters' shade
   paint(data, T.siding, (u, v, i, j) => {
-    const W = [0.3, 0.3, 0.7, 0.72];
-    if (inBox(u, v, W[0] - 0.035, W[1] - 0.035, W[2] + 0.035, W[3] + 0.035)) {
+    const W = [0.39, 0.3, 0.61, 0.72];
+    if (inBox(u, v, W[0] - 0.025, W[1] - 0.035, W[2] + 0.025, W[3] + 0.035)) {
       if (!inBox(u, v, W[0], W[1], W[2], W[3])) return [0.95, 0.95, 0.93, 0];
-      if (Math.abs(u - 0.5) < 0.015) return [0.95, 0.95, 0.93, 0];
+      if (Math.abs(u - 0.5) < 0.01) return [0.95, 0.95, 0.93, 0];
       return glass(u, v, ...W);
     }
-    if (inBox(u, v, W[0] - 0.13, W[1], W[0] - 0.035, W[3]) || inBox(u, v, W[2] + 0.035, W[1], W[2] + 0.13, W[3])) {
+    if (inBox(u, v, W[0] - 0.09, W[1], W[0] - 0.025, W[3]) || inBox(u, v, W[2] + 0.025, W[1], W[2] + 0.09, W[3])) {
       return [0.55, 0.55, 0.57, 1]; // shutters (painted darker)
     }
     const b = (v * 12) % 1;
@@ -149,9 +149,9 @@ function makeTextureData() {
 
   // office / apartment: window band between spandrels, mullions
   paint(data, T.office, (u, v) => {
-    if (v > 0.22 && v < 0.84) {
-      if ((u * 2) % 1 < 0.05) return [0.55, 0.57, 0.6, 0]; // mullion
-      return glass(u, v, 0, 0.22, 1, 0.84);
+    if (v > 0.28 && v < 0.8 && u > 0.2 && u < 0.8) {
+      if (Math.abs(u - 0.5) < 0.012) return [0.55, 0.57, 0.6, 0]; // mullion
+      return glass(u, v, 0.2, 0.28, 0.8, 0.8);
     }
     const s = 0.98 + (v < 0.22 ? 0.03 : -0.03);
     return [s, s, s, 1];
