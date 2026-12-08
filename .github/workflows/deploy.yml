@@ -66,6 +66,14 @@ jobs:
             traffic-${{ hashFiles('map.config.json', 'scripts/traffic-query.overpassql') }}-
             traffic-
 
+      # Last good copy of the Saint John Transit timetable (GTFS), used only if the download fails.
+      - uses: actions/cache@v4
+        with:
+          path: .transit-cache
+          key: transit-${{ github.run_id }}
+          restore-keys: |
+            transit-
+
       - name: Download and convert OpenStreetMap data
         env:
           # 'true' only when the railway download matches this month and query exactly; otherwise

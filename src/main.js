@@ -204,13 +204,14 @@ async function setTraffic(on) {
     if (!ok) { toast('Traffic data is not available in this version of the map.'); return; }
   }
   if (on) {
-    if (traffic.vehicles.length) showHint(mode === 'map', false, 'Tap a train, ship or truck to follow it');
+    if (traffic.vehicles.length) showHint(mode === 'map', false, `Tap a train, ship, truck${traffic.buses ? ' or bus' : ''} to follow it`);
     else toast('No railway, port or ferry found in the map area.');
   } else {
     showHint(false);
     setFollowing(false); // the clock is separate now: it stays wherever it was set
   }
   trafficOn = on;
+  traffic.showBusRoutes(on); // bus route lines only with the controls open (the property view stays clean)
   $('btn-traffic').classList.toggle('on', on);
   show('traffic-bar', mode === 'map' && on);
 }
