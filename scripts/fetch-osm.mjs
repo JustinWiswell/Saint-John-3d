@@ -164,7 +164,7 @@ if (parcelsMap) {
 // Real roof shapes (flat or pitched, which way the ridge runs) from the lidar surface model
 try {
   const roofs = await measureRoofs(map.buildings, config.bbox);
-  console.log(`Roof shapes from lidar: ${roofs.f} flat, ${roofs.g + roofs.x} pitched, ${roofs.none} unreadable`);
+  console.log(`Roof shapes from lidar: ${roofs.f} flat, ${roofs.g + roofs.x + roofs.p} pitched (${roofs.p} hip), ${roofs.none} unreadable`);
 } catch (err) {
   console.warn(`Roof shapes unavailable, guessing them from size and area: ${err.message}`);
 }
