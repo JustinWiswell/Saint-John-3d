@@ -159,6 +159,53 @@ function addFlatPolygon(b, outer, holes, y = 0) {
   for (const [i, j, k] of tris) b.tri(base + i, base + j, base + k);
 }
 
+const SLAB_TILE = 40; // metres covered by one copy of the concrete texture (4 x 4 slabs of 10 m)
+
+/**
+ * Cool grey concrete seen in overcast light: slabs of 10 m with dark joints, each slab a slightly
+ * different shade, fine speckle, and a few darker weathering and oil stains. Drawn once on a canvas.
+ */
+function concreteTexture() {
+  const N = 512;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const c = cv.getContext('2d');
+  let seed = 7;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const S = N / 4;
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j < 4; j++) {
+      const g = 138 + Math.round((rnd() - 0.5) * 14);
+      c.fillStyle = `rgb(${g - 3},${g},${g + 4})`;
+      c.fillRect(i * S, j * S, S, S);
+    }
+  }
+  // speckle
+  const img = c.getImageData(0, 0, N, N);
+  for (let k = 0; k < img.data.length; k += 4) {
+    const d = (rnd() - 0.5) * 16;
+    img.data[k] += d; img.data[k + 1] += d; img.data[k + 2] += d;
+  }
+  c.putImageData(img, 0, 0);
+  // weathering and tyre/oil stains
+  for (let k = 0; k < 40; k++) {
+    const x = rnd() * N; const y = rnd() * N; const r = 6 + rnd() * 40;
+    const gr = c.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, `rgba(70,74,78,${0.08 + rnd() * 0.12})`);
+    gr.addColorStop(1, 'rgba(70,74,78,0)');
+    c.fillStyle = gr;
+    c.fillRect(x - r, y - r, 2 * r, 2 * r);
+  }
+  // joints between the slabs
+  c.fillStyle = 'rgba(60,63,66,0.55)';
+  for (let i = 0; i < 4; i++) { c.fillRect(i * S, 0, 2, N); c.fillRect(0, i * S, N, 2); }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
 /** map.config.json levelAreas ([lat, lon] polygons) -> ground.addLevelAreas areas, in world x/z. */
 export function levelAreas(list = [], origin) {
   return list.map((a) => ({
@@ -286,13 +333,14 @@ export class World {
   addLevelDecks(levels) {
     const pos = [];
     const col = [];
+    const uv = [];
     const idx = [];
-    const TOP = [0xa8, 0xa6, 0xa0]; // concrete
-    const WALL = [0x7c, 0x7a, 0x75];
+    const TOP = [0xff, 0xff, 0xff]; // the concrete texture's own colour
+    const WALL = [0xb4, 0xb6, 0xb8]; // the quay wall, in shade
     for (const { pts, y } of levels) {
       const ring = areaXZ(pts) < 0 ? pts.slice().reverse() : pts;
       const base = pos.length / 3;
-      for (const [x, z] of ring) { pos.push(x, y, z); col.push(...TOP); }
+      for (const [x, z] of ring) { pos.push(x, y, z); col.push(...TOP); uv.push(x / SLAB_TILE, z / SLAB_TILE); }
       const tris = THREE.ShapeUtils.triangulateShape(ring.map(([x, z]) => new THREE.Vector2(x, z)), []);
       for (const [a, b, c] of tris) idx.push(base + a, base + b, base + c);
       // the wall: down to just below the water (the sea is at 0)
@@ -303,15 +351,18 @@ export class World {
         const k = pos.length / 3;
         pos.push(ax, y, az, bx, y, bz, bx, 0.2, bz, ax, 0.2, az);
         for (let v = 0; v < 4; v++) col.push(...WALL);
+        const l = Math.hypot(bx - ax, bz - az) / SLAB_TILE;
+        uv.push(0, 0, l, 0, l, 0.12, 0, 0.12);
         idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
       }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(col), 3, true));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(idx);
     geo.computeBoundingSphere();
-    const mat = onGround(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }), 0.001);
+    const mat = onGround(new THREE.MeshBasicMaterial({ vertexColors: true, map: concreteTexture(), side: THREE.DoubleSide }), 0.001);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = LAYERS.path.order - 0.5;
     mesh.matrixAutoUpdate = false;
