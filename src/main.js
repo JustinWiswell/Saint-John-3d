@@ -738,7 +738,8 @@ function groundPoint(ndcX, ndcY) {
  */
 function followGround(dt) {
   const t = controls.target;
-  const want = ground.heightAt(t.x, t.z);
+  // following Gary: keep the view on him up in the air, not on the ground under him
+  const want = following && followed?.height ? followed.height() : ground.heightAt(t.x, t.z);
   const dy = (want - t.y) * (1 - Math.exp(-dt * 6));
   t.y += dy;
   camera.position.y += dy;
