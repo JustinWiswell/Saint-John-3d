@@ -265,8 +265,9 @@ export class Gulls {
 
   /**
    * Gary (Justin, Dec 8): one gull on the warehouse roofs wears a necktie and now and then
-   * says "I forgot my briefcase!". It is the flock gull nearest config.near ([lat, lon]); it stays
-   * put (it is waiting for someone to bring the briefcase) and faces config.face ([lat, lon]).
+   * says "I forgot my briefcase!". It is the flock gull nearest config.near ([lat, lon]) and faces
+   * config.face ([lat, lon]) when perched. He flies off to look for his briefcase more often than
+   * the others (Justin: "Gary should fly"), circling the harbour and coming back to his spot.
    */
   pickCommuter(cfg, origin) {
     const [nx, nz] = toXZ(cfg.near, origin);
@@ -278,7 +279,8 @@ export class Gulls {
     }
     if (!best) return null;
     const g = best.g;
-    g.stay = true;
+    g.gary = true;
+    g.timer = 8 + this.random() * 10; // first search soon after the map opens
     g.size = cfg.size || 1.6; // a big lad, so his tie shows
     if (cfg.face) { const [fx, fz] = toXZ(cfg.face, origin); g.homeHeading = g.heading = Math.atan2(fx - g.home.x, fz - g.home.z); }
     g.text = cfg.says || 'I forgot my briefcase!';
@@ -290,9 +292,10 @@ export class Gulls {
       visible: true,
       position: () => ({ x: g.pos.x, z: g.pos.z }),
       heading: () => g.heading,
+      height: () => g.pos.y + 0.3 * this.scale.value * g.size,
       setHighlight() {},
-      status: () => 'Seagull · waiting for his briefcase',
-      details: () => [['Where', cfg.where || 'On a port warehouse roof by the Harbour Bridge'], ['Wearing', 'A red tie']],
+      status: () => 'Looking for his briefcase',
+      details: () => [['Where', g.state === 'roost' ? cfg.where || 'On a port warehouse roof by the Harbour Bridge' : 'Flying over the harbour'], ['Wearing', 'A red tie']],
     };
     g.every = cfg.every || 12;
     g.showFor = cfg.showFor || 4.5;
@@ -371,9 +374,8 @@ export class Gulls {
           if (Math.sin(this.time * 0.3 + g.random) > 0.999) { g.heading = g.homeHeading + (this.random() - 0.5) * 0.8; this.place(g, i); moved = true; }
           continue;
         }
-        if (g.stay) { g.timer = 1e9; continue; }
-        // only a few in the air at once
-        if (this.gulls.reduce((n, o) => n + (o.state !== 'roost'), 0) >= Math.max(3, this.gulls.length * 0.12)) { g.timer = 10 + this.random() * 30; continue; }
+        // only a few in the air at once (Gary goes whenever he likes)
+        if (!g.gary && this.gulls.reduce((n, o) => n + (o.state !== 'roost'), 0) >= Math.max(3, this.gulls.length * 0.12)) { g.timer = 10 + this.random() * 30; continue; }
         this.takeOff(g);
       }
       this.fly(g, dt);
@@ -416,7 +418,7 @@ export class Gulls {
       g.fold = Math.max(0, (u - 0.85) / 0.15); // wings fold away as it touches down
       if (u >= 1) {
         p.copy(g.home); g.heading = g.homeHeading; g.state = 'roost'; g.fold = 1; g.flap = 0; g.roll = 0;
-        g.timer = g.lazy ? 200 + this.random() * 900 : 60 + this.random() * 300;
+        g.timer = g.gary ? 25 + this.random() * 35 : g.lazy ? 200 + this.random() * 900 : 60 + this.random() * 300;
       }
       return;
     }
