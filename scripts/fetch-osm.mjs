@@ -10,6 +10,7 @@ import { processOverpass, makeProjection } from './osm-process.mjs';
 import { downloadParcels, parcelsToMap } from './parcels.mjs';
 import { classifyBuildings } from './building-styles.mjs';
 import { measureRoofs } from './roof-shapes.mjs';
+import { splitRows } from './split-rows.mjs';
 import { processTraffic } from './traffic-process.mjs';
 import { downloadTerrain, fitWater, encodeHeights, sampleDecks, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
@@ -152,6 +153,12 @@ try {
   parcelsMap = parcelsToMap(rows, config);
 } catch (err) {
   console.warn(`Property parcels unavailable, the property layer will be hidden: ${err.message}`);
+}
+// One piece per lot where a lidar outline covers a row of attached houses
+if (parcelsMap) {
+  const r = splitRows(map.buildings, parcelsMap.parcels);
+  map.buildings = r.buildings;
+  console.log(`Rows split by lot lines: ${r.split} outlines into ${r.pieces} houses`);
 }
 // Real roof shapes (flat or pitched, which way the ridge runs) from the lidar surface model
 try {

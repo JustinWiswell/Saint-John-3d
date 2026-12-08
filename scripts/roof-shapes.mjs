@@ -171,9 +171,32 @@ export async function measureRoofs(buildings, bbox, { log = console.log } = {}) 
       }
       const shape = roofShape(cells, it.e);
       if (shape) { it.b.r = shape; counts[shape]++; } else counts.none++;
+      if (it.b.g != null && cells.length >= 3) {
+        const zs = cells.map((c) => c.z).sort((p, q) => p - q);
+        it.b._top = zs[Math.floor(zs.length * 0.9)];
+      }
     }
     done += list.length;
     if (blocks.size > 20 && done % 5000 < list.length) log(`  Roof shapes: ${done} buildings`);
+  }
+  // pieces of a row split by lot lines: each house its own height. The row's height belongs to
+  // its tallest house; the others are lower by as much as the lidar says their roofs are.
+  const rows = new Map();
+  for (const b of buildings) {
+    if (b.g == null) continue;
+    if (!rows.has(b.g)) rows.set(b.g, []);
+    rows.get(b.g).push(b);
+  }
+  for (const list of rows.values()) {
+    const tops = list.filter((b) => b._top != null);
+    if (tops.length) {
+      const max = Math.max(...tops.map((b) => b._top));
+      for (const b of tops) {
+        const z = b.z - (max - b._top);
+        b.z = Math.round(Math.max(3, (b.m || 0) + 2.5, z) * 10) / 10;
+      }
+    }
+    for (const b of list) delete b._top;
   }
   const mean = (i) => (shifts.reduce((t, s) => t + s[i], 0) / Math.max(1, shifts.length)).toFixed(1);
   log(`Roof shapes: lidar lined up with the outlines by ${mean(0)} m east, ${mean(1)} m north on average`);
