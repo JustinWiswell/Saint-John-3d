@@ -29,7 +29,7 @@ const BOX_COLOURS = [0xb3261e, 0x1f6feb, 0x2e8b57, 0xe0b43a, 0x7a4a32, 0x6b6f76,
 const boxHex = (tr, which) => BOX_COLOURS[Math.floor((which === 'in' ? tr.boxColour : tr.boxColour2) * BOX_COLOURS.length)];
 
 /** Tractor unit, front at x = 0, pointing along +x; cab is white (tinted per truck). */
-function tractorGeometry() {
+export function tractorGeometry() {
   const dark = 0x2a2c30;
   return mergeGeometries([
     box(6.2, 0.55, 2.3, -3.1, 0.55, dark), // frame
@@ -39,14 +39,14 @@ function tractorGeometry() {
   ]);
 }
 /** Container chassis, kingpin end at x = 0, running back along -x. */
-function trailerGeometry() {
+export function trailerGeometry() {
   return mergeGeometries([
     box(TRAILER, 0.3, 2.4, 0.8 - TRAILER / 2, 1.05, 0x6a6e75),
     box(2.6, 0.95, 2.5, -(REAR_AXLE - KINGPIN), 0.15, 0x26282b),
   ]);
 }
 /** Reach stacker, centre at 0, facing +x: body, counterweight, cab, wheels and boom. Yellow. */
-function stackerGeometry() {
+export function stackerGeometry() {
   const y = 0xf2b01e;
   const tyre = 0x1b1d20;
   const boom = new THREE.BoxGeometry(9.5, 0.9, 0.9).toNonIndexed();
