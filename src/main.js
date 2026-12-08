@@ -11,6 +11,8 @@ import { createTelegraph } from './telegraph.js';
 import { localSeconds } from './traffic-sim.js';
 import { Gulls } from './gulls.js';
 import { Search } from './search.js';
+import { LayersMenu, VacantLayer } from './layers.js';
+import { isVacant } from './vacant.js';
 import mapConfig from '../map.config.json';
 
 const $ = (id) => document.getElementById(id);
@@ -108,6 +110,7 @@ function setMode(m) {
   show('drive-ui', m === 'drive');
   if (m !== 'map') showHint(false);
   if (m !== 'map') search.close();
+  if (m !== 'map') layers.close();
   show('time-bar', m === 'map' && traffic.loaded);
   if (m !== 'map' && following) setFollowing(false);
   if (m !== 'map') closeCard();
@@ -430,6 +433,7 @@ async function startProperty() {
   }
   propertyOn = true;
   parcels.setVisible(true);
+  layers.start();
   hint.textContent = 'Tap a building or lot for its tax info, or a ship, train or bus to follow it';
   showHint(mode === 'map');
 }
@@ -455,7 +459,7 @@ function showProperty(x, z, building = null, closer = Infinity) {
     ['Account (PAN)', esc(p.n)],
   ];
   let html = `<h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
-  if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}</div>`;
+  if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}${isVacant(p.d) ? ' <span class="tag-vacant">Vacant land</span>' : ''}</div>`;
   html += mapButtons(p, x, z);
   html += `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
   if (hit.units.length) {
@@ -519,10 +523,19 @@ const search = new Search({
   },
 });
 const SEARCH_DIST = 320; // metres from the camera to a searched address: close enough to see the house
-$('btn-search').addEventListener('click', () => (search.open ? search.close() : search.show()));
+$('btn-search').addEventListener('click', () => { layers.close(); if (search.open) search.close(); else search.show(); });
+
+// ---------- 🗂 Layers: extra things drawn on the map, switched on and off ----------
+const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), list: $('layers-list') });
+layers.add(new VacantLayer(scene, parcels));
+$('btn-layers').addEventListener('click', () => { search.close(); showHint(false); });
+$('layers-close').addEventListener('click', () => layers.close());
 // tapping or dragging the map closes the search panel (the keyboard goes away with it)
 let dismissTap = null; // the tap that closed the search panel only closes it
-canvas.addEventListener('pointerdown', (e) => { if (search.open) { search.close(); dismissTap = e.pointerId; } });
+canvas.addEventListener('pointerdown', (e) => {
+  if (search.open) { search.close(); dismissTap = e.pointerId; }
+  if (layers.open) { layers.close(); dismissTap = e.pointerId; }
+});
 
 /** The building standing on a point, for outlining it with the lot (or null). */
 function buildingOnLot(x, z) {
