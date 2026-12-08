@@ -198,6 +198,9 @@ export class Terminal {
     }
     hs.sort((p, r) => p - r);
     this.base = Math.max(0, hs[Math.floor(hs.length * 0.85)]);
+    // on the terminal's level concrete deck (map.config.json levelAreas), the cranes stand on it
+    const deck = ground.levelAt(this.quay.x + land[0] * this.gauge / 2, this.quay.z + land[1] * this.gauge / 2);
+    if (deck != null) this.base = deck;
     // the second container berth, if it lies on the same quay face, shares the crane rail
     if (berth2 && schedule2) {
       const l2 = new Path(berth2.lane);
@@ -253,8 +256,9 @@ export class Terminal {
     rails.matrix.copy(this.local((r0 + r1) / 2, 0, 0, 1, 1, 1, new THREE.Matrix4()));
     group.add(rails);
     // The quay apron, as a solid slab from the water's edge back into the yard. The lidar ground
-    // (2015-2018) still has water where the newer quay is, so without it the cranes would stand in the harbour.
-    if (this.base > 1) {
+    // (2015-2018) still has water where the newer quay is, so without it the cranes would stand in
+    // the harbour. Not needed where the level terminal deck (world.js addLevelDecks) is.
+    if (this.base > 1 && deck == null) {
       const deep = this.gauge + 45;
       const slab = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial({ color: 0x9a9c9e }));
       slab.matrixAutoUpdate = false;
