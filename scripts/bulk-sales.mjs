@@ -4,7 +4,6 @@
 // across PANs finds the deal. Data: the GeoNB property assessment bulk download
 // (Sales.tsv = PAN, date, price, back to 2009; Tombstone.tsv = PAN, address, taxing authority).
 // Licence: Open Government Licence - New Brunswick. No owner names are included.
-import { readZip } from './transit.mjs';
 
 export const EVAN_URL = 'https://geonb.snb.ca/downloads/evan/geonb_evan_tsv.zip';
 export const SAINT_JOHN_TA = '450';
@@ -125,4 +124,3 @@ export function bulkFromEvan(files, parcels, ta = SAINT_JOHN_TA) {
   };
 }
 
-export { readZip };

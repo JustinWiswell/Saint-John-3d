@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { processOverpass, makeProjection } from './osm-process.mjs';
 import { downloadParcels, parcelsToMap } from './parcels.mjs';
-import { downloadEvan, readZip, bulkFromEvan } from './bulk-sales.mjs';
+import { downloadEvan, bulkFromEvan } from './bulk-sales.mjs';
 import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
 import { streetGraph, snapShape } from './bus-snap.mjs';
