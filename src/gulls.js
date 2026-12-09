@@ -122,6 +122,7 @@ export class Gulls {
       .filter(Boolean);
     if (!roofs.length) return;
     this.circles = (config.circles || []).map((c) => ({ ...c, xz: toXZ(c.centre, origin) }));
+    this.roamShare = config.scatter?.roamShare;
     if (!this.circles.length) this.circles = [{ xz: [roofs[0].ring[0][0], roofs[0].ring[0][1]], radius: 80 }];
     // gulls share out by roof area; on each roof about half line the edges, half sit anywhere
     const areas = roofs.map((r) => Math.abs(polyArea(r.pts)));
@@ -163,6 +164,7 @@ export class Gulls {
     }
     this.centre = new THREE.Vector3(cx / this.gulls.length, roofs[0].top, cz / this.gulls.length);
     this.random = random;
+    this.world = world;
     if (config.scatter) this.scatter(config.scatter, world, roofs, wind, random);
     if (config.gary) this.commuter = this.pickCommuter(config.gary, origin);
 
@@ -220,12 +222,23 @@ export class Gulls {
       }
     }
     // a fixed share near the water; the rest anywhere
-    const want = cfg.buildings || 120;
     const picks = [];
     const take = (pool, n) => {
       for (let k = 0; k < n && pool.length; k++) picks.push(pool.splice(Math.floor(random() * pool.length), 1)[0]);
     };
-    take(near, Math.round(want * (cfg.waterShare ?? 0.75)));
+    // extra gulls in named areas first (Justin, Dec 8: more on the Uptown side), mostly at the water
+    for (const area of cfg.areas || []) {
+      const [ax, az] = toXZ(area.centre, world.data.origin);
+      const inArea = (b) => Math.hypot((b.minX + b.maxX) / 2 - ax, (b.minZ + b.maxZ) / 2 - az) < area.radius;
+      const n0 = near.filter(inArea); const i0 = inland.filter(inArea);
+      const before = picks.length;
+      take(n0, Math.round((area.buildings || 30) * (area.waterShare ?? cfg.waterShare ?? 0.75)));
+      take(i0, (area.buildings || 30) - (picks.length - before));
+      const got = new Set(picks.slice(before));
+      for (const pool of [near, inland]) for (let k = pool.length - 1; k >= 0; k--) if (got.has(pool[k])) pool.splice(k, 1);
+    }
+    const want = picks.length + (cfg.buildings || 120);
+    take(near, Math.round((cfg.buildings || 120) * (cfg.waterShare ?? 0.75)));
     take(inland, want - picks.length);
     for (const b of picks) {
       const r = random();
@@ -247,11 +260,24 @@ export class Gulls {
       // its own loafing circle, nearby and above the rooftops
       const a = random() * Math.PI * 2;
       const own = { xz: [spots[0][0] + Math.cos(a) * 40, spots[0][1] + Math.sin(a) * 40], radius: 35 + random() * 40 };
-      const alt = Math.max(b.top + 18, 30) + random() * 12;
+      // above its own roof and any taller building it circles over
+      const alt = Math.max(b.top + 18, this.tallestNear(world, own.xz[0], own.xz[1], own.radius + 30) + 12, 30) + random() * 12;
       for (const [x, z] of spots) {
         this.addGull(x, b.top, z, wind + (random() - 0.5) * 1.4, 30 + random() * 600, random, { own, ownAlt: alt, lazy: true });
       }
     }
+  }
+
+  /** The highest roof within r metres of (x, z). */
+  tallestNear(world, x, z, r) {
+    const gs = world.gridSize;
+    let top = 0;
+    for (let i = Math.floor((x - r) / gs); i <= Math.floor((x + r) / gs); i++) {
+      for (let j = Math.floor((z - r) / gs); j <= Math.floor((z + r) / gs); j++) {
+        for (const b of world.bldGrid.get(`${i},${j}`) || []) if (b.top > top && b.maxX > x - r && b.minX < x + r && b.maxZ > z - r && b.minZ < z + r) top = b.top;
+      }
+    }
+    return top;
   }
 
   place(g, i) {
@@ -387,15 +413,29 @@ export class Gulls {
   }
 
   takeOff(g) {
-    const c = g.own || this.circles[Math.floor(this.random() * this.circles.length)];
     g.state = 'takeoff';
     g.timer = 1.6;
+    g.speed = SPEED * (0.9 + this.random() * 0.25);
+    // Justin (Dec 8): gulls roam the harbour, Uptown and the North End, not just their own roof.
+    // Flock gulls visit one to three of the circles before heading home; the scattered ones mostly
+    // loaf over their own block, but now and then join the others.
+    const roam = !g.own || this.random() < (this.roamShare ?? 0.3);
+    g.tour = roam ? Math.floor(this.random() * 3) : 0;
+    this.nextCircle(g, roam ? null : g.own);
+  }
+
+  /** Off to circle c (or a random one of the shared circles, not the one it is at now). */
+  nextCircle(g, c) {
+    if (!c) {
+      const others = this.circles.length > 1 ? this.circles.filter((o) => o !== g.circle) : this.circles;
+      c = others[Math.floor(this.random() * others.length)];
+    }
     g.circle = c;
     g.radius = c.radius * (0.7 + this.random() * 0.6);
     g.dir = this.random() < 0.5 ? 1 : -1;
-    g.alt = g.ownAlt ?? 28 + this.random() * 22; // above the warehouse roofs and the bridge deck's height
-    g.laps = (g.own ? 15 : 20) + this.random() * (g.own ? 30 : 50); // seconds circling
-    g.speed = SPEED * (0.9 + this.random() * 0.25);
+    const [lo, hi] = c.alt || [28, 50]; // the default: above the warehouse roofs and the bridge deck
+    g.alt = c === g.own ? g.ownAlt : lo + this.random() * (hi - lo);
+    g.laps = (c === g.own ? 15 : 20) + this.random() * (c === g.own ? 30 : 40); // seconds circling
   }
 
   fly(g, dt) {
@@ -440,14 +480,18 @@ export class Gulls {
           const tx = (-dz / d) * g.dir; const tz = (dx / d) * g.dir;
           const k = THREE.MathUtils.clamp((d - g.radius) / g.radius, -1, 1) * 1.2;
           want = Math.atan2(tx - (dx / d) * k, tz - (dz / d) * k);
-          if (g.laps <= 0) g.state = 'home';
+          if (g.laps <= 0) {
+            if (g.tour > 0) { g.tour--; this.nextCircle(g, null); g.state = 'out'; } else g.state = 'home';
+          }
         } else want = Math.atan2(-dx, -dz);
       }
       if (g.state === 'home') {
         const hx = g.home.x - p.x; const hz = g.home.z - p.z;
         const hd = Math.hypot(hx, hz);
         want = Math.atan2(hx, hz);
-        if (hd < 45 && Math.abs(angleDiff(want, g.heading)) < 0.5) {
+        // come down to just above the roofs once near home (not while still over Uptown's towers)
+        if (hd < 400) g.alt = Math.min(g.alt, g.home.y + 20);
+        if (hd < 45 && p.y - g.home.y < 32 && Math.abs(angleDiff(want, g.heading)) < 0.5) {
           g.state = 'land';
           g.u = 0;
           g.dur = hd / 6 + 1;
@@ -456,7 +500,15 @@ export class Gulls {
           return;
         }
       }
-      climb = THREE.MathUtils.clamp((g.alt - p.y) * 0.4, -2, 2.5);
+      // keep clear of the roofs it is crossing: look a little ahead every half second or so
+      g.check = (g.check || 0) - dt;
+      if (g.check <= 0 && this.world) {
+        g.check = 0.4;
+        const ax = p.x + Math.sin(g.heading) * 45; const az = p.z + Math.cos(g.heading) * 45;
+        g.floor = Math.max(this.tallestNear(this.world, p.x, p.z, 20), this.tallestNear(this.world, ax, az, 30)) + 8;
+      }
+      const target = g.state === 'home' && Math.hypot(g.home.x - p.x, g.home.z - p.z) < 45 ? g.alt : Math.max(g.alt, g.floor || 0);
+      climb = THREE.MathUtils.clamp((target - p.y) * 0.5, -2, p.y < (g.floor || 0) ? 7 : 2.5);
       // a lazy rise and fall on the breeze
       climb += Math.sin(t * 0.7) * 0.6;
     }
