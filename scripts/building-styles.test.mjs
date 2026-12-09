@@ -193,3 +193,12 @@ test('a taller building keeps its cornice over a much lower neighbour, along the
   addKitBuilding(c, B, [], { bottom: 0, top: 14, base: 0, style: 'w', hash: 3, edgeTops: same[1] });
   assert.ok(Math.min(...c.v.map((p) => p.x)) >= 6 - 1e-9);
 });
+
+test('row roofs within 1.5 m become one height; a real storey step stays', async () => {
+  const { sharedWallLinks, evenRowTops } = await import('../src/building-kit.js');
+  const sq = (x) => [[x, 0], [x, 10], [x + 6, 10], [x + 6, 0]];
+  const bs = [{ outer: sq(0), top: 10, flat: true }, { outer: sq(6), top: 10.8, flat: true }, { outer: sq(12), top: 13.5, flat: true }];
+  evenRowTops(bs, sharedWallLinks(bs));
+  assert.ok(Math.abs(bs[0].top - 10.4) < 1e-6 && Math.abs(bs[1].top - 10.4) < 1e-6);
+  assert.equal(bs[2].top, 13.5);
+});

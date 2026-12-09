@@ -5,7 +5,7 @@
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
 import { ground, onGround, decksFromData } from './ground.js';
-import { addKitBuilding, kitMaterial, sharedWalls } from './building-kit.js';
+import { addKitBuilding, kitMaterial, sharedWallLinks, evenRowTops } from './building-kit.js';
 import { addHouseDetails } from './building-details.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
@@ -459,7 +459,11 @@ export class World {
     this.coreAreas = o ? coreAreas((lat, lon) => [(lon - o.lon) * o.mLon, (lat - o.lat) * o.mLat]) : [];
     // outlines and heights first, so each building knows which walls it shares with a neighbour
     const prepared = blds.map((item) => this.prepareBuilding(item));
-    const shared = sharedWalls(prepared);
+    const links = sharedWallLinks(prepared);
+    // row houses with nearly the same height get one roofline
+    prepared.forEach((p, i) => { if (p) p.flat = !'gxp'.includes(blds[i].r || '-') && blds[i].k !== 'h' && blds[i].k !== 'o'; });
+    evenRowTops(prepared, links);
+    const shared = links.map((list) => list && list.map((ns) => (ns ? Math.max(...ns.map((o) => prepared[o].top)) : undefined)));
     for (let i = 0; i < blds.length; i++) {
       if (prepared[i]) this.addBuilding(blds[i], i, prepared[i], shared[i]);
       if (i % 4000 === 3999) {

@@ -28,7 +28,7 @@ export const STYLES = {
     wall: T.wood, roof: T.flat, bay: 4.0, floor: 3.2, cornice: [0.45, 0.8],
     walls: [0xd9c27a, 0xa9bfcc, 0xe8e4da, 0xaec2a0, 0xc9b38a, 0x8ea3a8, 0xb8b8b0, 0xc98f7a, 0x86997a, 0xddd0b0],
     roofs: [0x55585c, 0x5d5a57, 0x4c4f53],
-    trim: [0xf0ece2, 0xf0ece2, 0x4a4540, 0xe6dfcf],
+    trim: [0xf0ece2, 0xf0ece2, 0xd9d2c3, 0xe6dfcf],
   },
   h: {
     wall: T.siding, roof: T.shingle, bay: 5.2, floor: 2.8, pitched: true,
@@ -59,7 +59,7 @@ export const STYLES = {
   },
   c: {
     wall: T.office, roof: T.flat, bay: 4.5, floor: 3.5, cornice: [0.3, 0.8],
-    trim: [0x5f5e5b, 0x77756f, 0x4f5256, 0xe8e4dc],
+    trim: [0xd8d4cc, 0xc4c0b8, 0xb5b1a9, 0xe8e4dc],
     walls: [0xd2d4d4, 0xd8cfc0, 0xa8a49c, 0x9ea8b0, 0xc2b398, 0xbdb6aa],
     roofs: [0x6b6b6b, 0x76716a, 0x5e6266],
   },
@@ -542,10 +542,10 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
     const trimDark = toRGB(pick(st.trim, th >>> 4), 0.55);
     const sgn = signedArea(outer) > 0 ? 1 : -1;
     const n = outer.length;
-    // a neighbour lower than the band's foot leaves the wall top open: the cornice runs on there.
+    // a neighbour a storey or more lower leaves the wall top open: the cornice runs on there.
     // Decided per straight stretch of wall (by most of its length), so lidar wobbles where only
     // some short pieces touch the neighbour can't break the band into dashes.
-    const blocks = (i) => edgeTops && edgeTops[i] != null && edgeTops[i] > top - h - 0.3;
+    const blocks = (i) => edgeTops && edgeTops[i] != null && edgeTops[i] > top - Math.max(2.5, h + 0.3);
     const keep = new Array(outer.length).fill(true);
     for (const run of wallRuns(outer)) {
       let blocked = 0;
@@ -681,6 +681,12 @@ function addRoofTris(b, s, all, tris) {
  * buildings: [{ outer: [[x, z], …], top } | null, …]
  */
 export function sharedWalls(buildings) {
+  const links = sharedWallLinks(buildings);
+  return links.map((list) => list && list.map((ns) => (ns ? Math.max(...ns.map((o) => buildings[o].top)) : undefined)));
+}
+
+/** Like sharedWalls, but per edge the list of neighbours' indices (or undefined). */
+export function sharedWallLinks(buildings) {
   const CELL = 5;
   const grid = new Map();
   const cellsOf = (e, fn) => {
@@ -712,7 +718,7 @@ export function sharedWalls(buildings) {
     list.forEach((e, i) => {
       if (e.len < 0.5) return;
       const seen = new Set();
-      let best;
+      let best = null;
       cellsOf(e, (key) => {
         for (const o of grid.get(key) || []) {
           if (o.bi === bi || seen.has(o)) continue;
@@ -726,12 +732,63 @@ export function sharedWalls(buildings) {
           const t2 = (o.bx - e.ax) * e.ux + (o.bz - e.az) * e.uz;
           const overlap = Math.min(e.len, Math.max(t1, t2)) - Math.max(0, Math.min(t1, t2));
           if (overlap < 0.75 * e.len) continue;
-          const top = buildings[o.bi].top;
-          if (best == null || top > best) best = top;
+          if (!best) best = [];
+          if (!best.includes(o.bi)) best.push(o.bi);
         }
       });
-      if (best != null) (out ||= [])[i] = best;
+      if (best) (out ||= [])[i] = best;
     });
     return out;
   });
+}
+
+/**
+ * Row houses side by side whose flat roofs are within 1.5 m of each other (lidar and lot splits
+ * make small steps that aren't really there) get one roof height: the area-weighted mean.
+ * A group never spans more than 1.5 m, so real steps (a three-storey next to a two) stay.
+ * buildings: [{ outer, top, flat } | null]; links: from sharedWallLinks. Changes top in place.
+ */
+export function evenRowTops(buildings, links, spread = 1.5) {
+  const n = buildings.length;
+  const parent = new Int32Array(n).map((_, i) => i);
+  const lo = buildings.map((b) => (b ? b.top : 0));
+  const hi = lo.slice();
+  const find = (i) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  const pairs = [];
+  links.forEach((list, i) => {
+    if (!list || !buildings[i].flat) return;
+    for (const ns of list) {
+      if (!ns) continue;
+      for (const j of ns) {
+        if (j <= i || !buildings[j].flat) continue;
+        const d = Math.abs(buildings[i].top - buildings[j].top);
+        if (d <= spread) pairs.push([d, i, j]);
+      }
+    }
+  });
+  pairs.sort((a, b) => a[0] - b[0]);
+  for (const [, i, j] of pairs) {
+    const a = find(i); const b = find(j);
+    if (a === b) continue;
+    const l = Math.min(lo[a], lo[b]); const h = Math.max(hi[a], hi[b]);
+    if (h - l > spread) continue;
+    parent[b] = a; lo[a] = l; hi[a] = h;
+  }
+  const sum = new Map();
+  buildings.forEach((b, i) => {
+    if (!b) return;
+    const r = find(i);
+    const w = Math.max(1, Math.abs(signedArea(b.outer)));
+    const s = sum.get(r) || { w: 0, t: 0 };
+    s.w += w; s.t += w * b.top;
+    sum.set(r, s);
+  });
+  let changed = 0;
+  buildings.forEach((b, i) => {
+    if (!b) return;
+    const s = sum.get(find(i));
+    const t = s.t / s.w;
+    if (Math.abs(t - b.top) > 1e-6) { b.top = t; changed++; }
+  });
+  return changed;
 }
