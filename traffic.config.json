@@ -38,9 +38,9 @@
         "lon": -66.067419,
         "ships": "container",
         "containerTrain": true,
-        "note": "Dec 9: the north berth, where Justin's Apple Maps satellite view shows the four big cranes (Virginia and Charleston pairs), about 390 m up the quay from the south berth. It lies along the same straight quay line as the south berth (quayAs/quayAlong), because the mapped shore here bends inland of where the real quay edge and crane rail are.",
+        "note": "Dec 9: the north berth, where Justin's Apple Maps satellite view shows the four big cranes (Virginia and Charleston pairs), about 455 m up the quay from the south berth, up by the north tip near the warehouses (Justin drew where on Dec 9). It lies along the same straight quay line as the south berth (quayAs/quayAlong), because the mapped shore here bends inland of where the real quay edge and crane rail are.",
         "quayAs": "rodney2",
-        "quayAlong": 405,
+        "quayAlong": 455,
         "alongside": true
       },
       {
