@@ -40,7 +40,7 @@
         "containerTrain": true,
         "note": "Dec 9: the north berth, where Justin's Apple Maps satellite view shows the four big cranes (Virginia and Charleston pairs), about 390 m up the quay from the south berth. It lies along the same straight quay line as the south berth (quayAs/quayAlong), because the mapped shore here bends inland of where the real quay edge and crane rail are.",
         "quayAs": "rodney2",
-        "quayAlong": 390,
+        "quayAlong": 405,
         "alongside": true
       },
       {
@@ -221,14 +221,14 @@
       ],
       "movesPerCranePerHour": 25,
       "gateDays": 3,
-      "stacksComment": "Dec 9: laid out from Justin's Apple Maps satellite view (lined up with the map by its roads, rail and shoreline, about 10 m accuracy). Rows of stacks parallel to the quay: six in the main yard behind the four north cranes, two behind the south berth, and one along the north side of the big white warehouse in the south. Boxes lie along the rows, as in the photo. No stacks on the open gravel patch between the main yard and the south berth. headingDeg -53.4 = parallel to the quay.",
-      "stacks": { "name": "main yard, row nearest the north cranes", "lat": 45.265735, "lon": -66.068505, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 14, "tiers": 4 },
+      "stacksComment": "Dec 9: laid out from Justin's Apple Maps satellite view (lined up with the map by its roads, rail and shoreline, about 10 m accuracy). Rows of stacks parallel to the quay: six in the main yard behind the four north cranes (Dec 9: moved 50 m north-west, closer to the north warehouses, per Justin), two behind the south berth, and one along the north side of the big white warehouse in the south. Boxes lie along the rows, as in the photo. No stacks on the open gravel patch between the main yard and the south berth. headingDeg -53.4 = parallel to the quay.",
+      "stacks": { "name": "main yard, row nearest the north cranes", "lat": 45.266096, "lon": -66.068885, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 14, "tiers": 4 },
       "moreStacks": [
-        { "name": "main yard, 2nd row back", "lat": 45.265594, "lon": -66.06904, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 18, "tiers": 4 },
-        { "name": "main yard, 3rd row back", "lat": 45.265309, "lon": -66.069423, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 18, "tiers": 4 },
-        { "name": "main yard, 4th row back", "lat": 45.264775, "lon": -66.069853, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 18, "tiers": 4 },
-        { "name": "main yard, 5th row back", "lat": 45.264318, "lon": -66.070404, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 17, "tiers": 4 },
-        { "name": "main yard, back row", "lat": 45.264105, "lon": -66.071076, "headingDeg": -53.4, "blocks": 1, "rows": 7, "bays": 11, "tiers": 3 },
+        { "name": "main yard, 2nd row back", "lat": 45.265955, "lon": -66.069420, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 18, "tiers": 4 },
+        { "name": "main yard, 3rd row back", "lat": 45.265670, "lon": -66.069803, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 18, "tiers": 4 },
+        { "name": "main yard, 4th row back", "lat": 45.265136, "lon": -66.070233, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 18, "tiers": 4 },
+        { "name": "main yard, 5th row back", "lat": 45.264679, "lon": -66.070784, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 17, "tiers": 4 },
+        { "name": "main yard, back row", "lat": 45.264466, "lon": -66.071456, "headingDeg": -53.4, "blocks": 1, "rows": 7, "bays": 11, "tiers": 3 },
         { "name": "south berth, row along the water notch", "lat": 45.262937, "lon": -66.065719, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 15, "tiers": 4 },
         { "name": "south berth, 2nd row back", "lat": 45.262664, "lon": -66.066186, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 13, "tiers": 4 },
         { "name": "along the big white warehouse in the south", "lat": 45.261975, "lon": -66.068652, "headingDeg": -41.6, "blocks": 1, "rows": 5, "bays": 14, "tiers": 3 }
