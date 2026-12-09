@@ -530,26 +530,6 @@ class BusStop {
     return txt;
   }
 
-  /** Where the bus for an arrival is now, by the timetable. */
-  whereIs(a) {
-    const data = this.data;
-    const pat = data.patterns[a.trip[0]];
-    const st = this.fleet.state.get(`${a.ymd}:${a.bi}`);
-    const nm = (i) => data.stops[pat.st[i]][0];
-    if (st && !st.wait && st.trip === a.trip) {
-      const { i, f } = stopProgress(pat.d, st.dist);
-      const moving = f >= 0.02;
-      if (!moving && i === a.k) return 'At this stop now';
-      const away = a.k - i;
-      const where = moving ? `between ${nm(i)} and ${nm(i + 1)}` : `at ${nm(i)}`;
-      return away === 1 && moving ? `On its way here, ${where}` : `${away} stops away, ${where}`;
-    }
-    const first = nm(0);
-    if (st && st.wait && st.next === a.trip) return a.k === 0 ? 'Waiting here to leave' : `Waiting at ${first}, leaves ${this.fleet.handle(st.id).clock(a.trip[1])}`;
-    if (st) return `Finishing a trip to ${st.pat.h || data.stops[st.pat.st[st.pat.st.length - 1]][0]} first`;
-    return a.k === 0 ? 'Not out yet: starts from this stop' : `Not out yet: starts from ${first}`;
-  }
-
   label(a, to = true) {
     const pat = this.data.patterns[a.trip[0]];
     const r = this.data.routes[pat.r];
@@ -559,12 +539,16 @@ class BusStop {
   /** Card rows, all from the timetable. Rows the feed has nothing for are left off. */
   details() {
     const data = this.data;
-    const list = arrivalsAt(data, this.fleet.layer.now(), this.s, 3);
+    const list = arrivalsAt(data, this.fleet.layer.now(), this.s, 1);
     const rows = [];
     if (list.length) {
-      rows.push(['Next bus', `${this.label(list[0])} · ${this.when(list[0].wait)}`]);
-      rows.push(['Where it is', this.whereIs(list[0])]);
-      if (list.length > 1) rows.push(['After that', list.slice(1).map((a) => `${this.label(a, false)} ${this.when(a.wait).replace(/ \(in (\d+) min\)/, ' ($1 min)')}`).join(', ')]);
+      const a = list[0];
+      const pat = data.patterns[a.trip[0]];
+      const n = pat.st.length - 1;
+      rows.push(['Next', this.when(a.wait)]);
+      // where the bus is shows on the route line below; its trip ends here
+      const r = data.routes[pat.r];
+      if (a.k < n) rows.push(['Destination', `${r?.n ? `Route ${r.n} to ` : ''}${pat.h || data.stops[pat.st[n]][0]}`]);
     }
     return rows;
   }
@@ -584,7 +568,7 @@ class BusStop {
     return {
       key: `stop${this.s}|${a.ymd}:${a.bi}:${a.trip[1]}:${a.k}|${at == null ? 'n' : 'y'}`,
       full: true,
-      title: `Its route, ${pat.st.length} stops`,
+      title: `Its route · ${pat.st.length} stops`,
       stops: pat.st.map((s, i) => ({ name: data.stops[s][0], time: fmt(stopTime(a.trip, i)) })),
       at,
       waiting,

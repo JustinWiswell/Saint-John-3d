@@ -97,8 +97,7 @@ export class BusStopsPanel {
       this.rows.push(row);
     }
     const bus = document.createElement('div');
-    bus.className = 'bus-here';
-    bus.textContent = '🚌';
+    bus.className = 'bus-here'; // a dot on the leading edge of the green
     rail.append(bus);
     this.done = done; this.bus = bus;
     if (line.full) {
