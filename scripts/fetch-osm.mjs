@@ -11,6 +11,7 @@ import { downloadParcels, parcelsToMap } from './parcels.mjs';
 import { classifyBuildings } from './building-styles.mjs';
 import { measureRoofs } from './roof-shapes.mjs';
 import { markHouses } from './split-rows.mjs';
+import { dropOnVacantLots } from './vacant-buildings.mjs';
 import { sampleRoofColours, ORTHO_ATTRIBUTION } from './roof-colours.mjs';
 import { downloadEvan, bulkFromEvan } from './bulk-sales.mjs';
 import { processTraffic } from './traffic-process.mjs';
@@ -158,6 +159,12 @@ try {
   parcelsMap = parcelsToMap(rows, config);
 } catch (err) {
   console.warn(`Property parcels unavailable, the property layer will be hidden: ${err.message}`);
+}
+// Buildings the lidar (2015-18) saw on land the tax roll now calls vacant have been torn down
+if (parcelsMap) {
+  const { buildings, dropped } = dropOnVacantLots(map.buildings, parcelsMap.parcels, parcelsMap.units);
+  map.buildings = buildings;
+  console.log(`Removed ${dropped.length} buildings standing on vacant lots (demolished since the lidar)`);
 }
 // One piece per lot where a lidar outline covers a row of attached houses
 if (parcelsMap) {
