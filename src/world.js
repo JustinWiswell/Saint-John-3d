@@ -5,7 +5,7 @@
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
 import { ground, onGround, decksFromData } from './ground.js';
-import { addKitBuilding, kitMaterial, sharedWallLinks, evenRowTops, hasCornice, addRowCornice, orientedBox } from './building-kit.js';
+import { addKitBuilding, kitMaterial, sharedWallLinks, evenRowTops, hasCornice, addRowCornice, addRowRoof, orientedBox } from './building-kit.js';
 import polygonClipping from 'polygon-clipping';
 import { addHouseDetails } from './building-details.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
@@ -462,7 +462,18 @@ export class World {
     const prepared = blds.map((item) => this.prepareBuilding(item));
     const links = sharedWallLinks(prepared);
     // row houses with nearly the same height get one roofline
-    prepared.forEach((p, i) => { if (p) p.flat = !'gxp'.includes(blds[i].r || '-') && blds[i].k !== 'h' && blds[i].k !== 'o'; });
+    prepared.forEach((p, i) => { if (p) p.flat = !'gxp'.includes(blds[i].r || '-') && !(blds[i].r == null && (blds[i].k === 'h' || blds[i].k === 'o')); });
+    // a row split into houses keeps the row's one flat top (as the lidar outline had it before
+    // the split): the area-weighted height of its flat-roofed houses
+    const byRow = new Map();
+    prepared.forEach((p, i) => {
+      if (!p || !p.flat || blds[i].g == null) return;
+      const a = Math.abs(areaXZ(p.outer));
+      const r = byRow.get(blds[i].g) || { w: 0, t: 0, list: [] };
+      r.w += a; r.t += a * p.top; r.list.push(p);
+      byRow.set(blds[i].g, r);
+    });
+    for (const r of byRow.values()) for (const p of r.list) p.top = r.t / r.w;
     evenRowTops(prepared, links);
     const shared = links.map((list) => list && list.map((ns) => (ns ? Math.max(...ns.map((o) => prepared[o].top)) : undefined)));
     const rows = this.rowCornices(blds, prepared, links);
@@ -861,14 +872,14 @@ export class World {
   }
 
   /**
-   * Houses joined wall to wall at one roof height, all with a cornice in the same style, get one
-   * cornice around the outline of the whole row (drawn here), and none of their own: one
-   * unbroken band, no joins. Returns { member: Set of building indices covered }.
+   * Flat-roofed houses joined wall to wall at one roof height, in one style, get one roof and
+   * one cornice over the outline of the whole row (drawn here), and none of their own: no joins
+   * show, and far fewer roof triangles. Returns { member: Set of building indices covered }.
    */
   rowCornices(blds, prepared, links) {
     const member = new Set();
     const styleOf = (i) => blds[i].k || 'c';
-    const ok = prepared.map((p, i) => !!p && !p.holes.length && hasCornice({ style: styleOf(i), roof: blds[i].r, top: p.top, bottom: p.bottom, holes: p.holes }));
+    const ok = prepared.map((p) => !!p && p.flat && !p.holes.length);
     const seen = new Uint8Array(prepared.length);
     for (let i = 0; i < prepared.length; i++) {
       if (!ok[i] || seen[i]) continue;
@@ -889,18 +900,26 @@ export class World {
       try { u = polygonClipping.union(...group.map((j) => [prepared[j].outer.concat([prepared[j].outer[0]])])); } catch { continue; }
       if (u.length !== 1) continue; // not one joined outline: each keeps its own
       const ring = u[0][0].slice(0, -1);
+      const holes = u[0].slice(1).map((h) => h.slice(0, -1));
       if (areaXZ(ring) > 0) ring.reverse();
-      // walls of the row against other buildings (taller or lower neighbours)
-      const others = new Set();
-      for (const j of group) for (const ns of links[j] || []) for (const o of ns || []) if (!group.includes(o)) others.add(o);
-      const tops = sharedWallLinks([{ outer: ring }, ...[...others].map((o) => prepared[o])])[0];
-      const list = [...others];
-      const edgeTops = tops && tops.map((ns) => (ns ? Math.max(...ns.map((o) => prepared[list[o - 1]].top)) : undefined));
+      for (const h of holes) if (areaXZ(h) < 0) h.reverse();
       const p0 = prepared[i];
       const b = this.builder(p0.cx, p0.cz, 'buildings');
-      const g = blds[i].g;
-      const trimHash = g != null ? ((g + 1) * 2654435761) >>> 0 : (i * 2654435761) >>> 0;
-      addRowCornice(b, ring, { style: styleOf(i), top: p0.top, trimHash, edgeTops });
+      // roof colour and tone of the row's biggest house
+      let big = i;
+      for (const j of group) if (Math.abs(areaXZ(prepared[j].outer)) > Math.abs(areaXZ(prepared[big].outer))) big = j;
+      addRowRoof(b, ring, { style: styleOf(i), top: p0.top, hash: (big * 2654435761) >>> 0, roofColour: blds[big].c, holes });
+      if (hasCornice({ style: styleOf(i), roof: blds[i].r, top: p0.top, bottom: p0.bottom })) {
+        // walls of the row against other buildings (taller or lower neighbours)
+        const others = new Set();
+        for (const j of group) for (const ns of links[j] || []) for (const o of ns || []) if (!group.includes(o)) others.add(o);
+        const list = [...others];
+        const tops = sharedWallLinks([{ outer: ring }, ...list.map((o) => prepared[o])])[0];
+        const edgeTops = tops && tops.map((ns) => (ns ? Math.max(...ns.map((o) => prepared[list[o - 1]].top)) : undefined));
+        const g = blds[i].g;
+        const trimHash = g != null ? ((g + 1) * 2654435761) >>> 0 : (i * 2654435761) >>> 0;
+        addRowCornice(b, ring, { style: styleOf(i), top: p0.top, trimHash, edgeTops });
+      }
       for (const j of group) member.add(j);
     }
     return { member };
@@ -917,7 +936,7 @@ export class World {
     }
     // houses split from one row share its trim colour, so the cornice reads as one
     const trimHash = item.g != null ? ((item.g + 1) * 2654435761) >>> 0 : hash;
-    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, edgeTops, trimHash, drawCornice: !inRow });
+    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, edgeTops, trimHash, drawCornice: !inRow, drawRoof: !inRow });
     const eave = kit.eave;
     // doors, steps, porches and bay windows: kept as a recipe, built when the camera comes near
     if ((style === 'h' || style === 'o' || style === 'w' || style === 'b') && !holes.length && Math.abs(areaXZ(outer)) < 600 && lift < 1) {

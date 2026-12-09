@@ -43,7 +43,7 @@ export const STYLES = {
     roofs: [0x4f4a46, 0x5c5f63, 0x6b4a3d, 0x3f4448, 0x6a6a66],
   },
   i: {
-    wall: T.metal, roof: T.ribs, bay: 3.0, floor: 4.5, cornice: [0.1, 0.35],
+    wall: T.metal, roof: T.ribs, bay: 3.0, floor: 4.5,
     trim: [0x8f969a, 0xa8adb0, 0x7c8388],
     walls: [0xb4babd, 0x95a0a8, 0xc6c3ba, 0x84928a, 0xa8aeb3, 0xc0b39a],
     roofs: [0xa3a8ab, 0x8f9599, 0xb0b2ae],
@@ -59,7 +59,7 @@ export const STYLES = {
   },
   c: {
     wall: T.office, roof: T.flat, bay: 4.5, floor: 3.5, cornice: [0.3, 0.8],
-    trim: [0xd8d4cc, 0xc4c0b8, 0xb5b1a9, 0xe8e4dc],
+    trim: [0x9c978e, 0xa8a49c, 0x8f8b85, 0xb3aea4],
     walls: [0xd2d4d4, 0xd8cfc0, 0xa8a49c, 0x9ea8b0, 0xc2b398, 0xbdb6aa],
     roofs: [0x6b6b6b, 0x76716a, 0x5e6266],
   },
@@ -407,7 +407,7 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour, edgeTops, trimHash, drawCornice }) {
+export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour, edgeTops, trimHash, drawCornice, drawRoof }) {
   let st = STYLES[style] || STYLES.c;
   if (st.variants) {
     // pick a wall covering (brick veneer only on one-storey houses)
@@ -420,14 +420,7 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
   const wallHex = pick(st.walls, hash);
   const wall = toRGB(wallHex);
   const wallDark = toRGB(wallHex, 0.72);
-  let roof = toRGB(pick(st.roofs, hash >>> 8));
-  if (roofColour != null) {
-    // the real colour from the aerial photo, toned down a little (the photos run warm and
-    // bright) and mixed with some of the kit's tone so roofs stay calm
-    const real = toRGB(roofColour, 0.85);
-    const grey = (real[0] + real[1] + real[2]) / 3;
-    roof = roof.map((v, i) => Math.round((real[i] * 0.7 + grey * 0.3) * 0.7 + v * 0.3));
-  }
+  const roof = roofRGB(st, hash, roofColour);
 
   // pitched roof: measured by the lidar ('g' gable along the long side, 'x' gable across,
   // 'p' hip, with the ridge's measured rise), or guessed for houses when it wasn't measured
@@ -472,11 +465,14 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
       else if (k >= 0.55) { u0 = 0.5 - k / 2; du = 1 / st.bay; }
       else { u0 = PLAIN_U[0]; du = Math.min(k, PLAIN_U[1] - PLAIN_U[0]) / run.len; }
       let s0 = 0;
-      for (const [p, q] of run.edges) {
+      for (let k = 0; k < run.edges.length; k++) {
+        const [p, q] = run.edges[k];
         const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
         const ua = u0 + s0 * du; const ub = u0 + (s0 + len) * du;
         s0 += len;
         if (len < 0.05) continue;
+        // a party wall wholly behind a neighbour as tall: never seen, not drawn
+        if (ring === outer && edgeTops && edgeTops[run.idx[k]] >= top - 0.01) continue;
         const yp = roofY(p); const yq = roofY(q);
         const yTop = Math.min(eave, yp, yq);
         let s = b.nv;
@@ -519,18 +515,7 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
       }
       addRoofTris(b, s, all, tris);
     }
-  } else {
-    const box = style === 'i' ? orientedBox(outer) : null;
-    const { all, tris } = triangulate(outer, holes);
-    const s = b.nv;
-    for (const pt of all) {
-      // metal roof ribs run down the short way; tar roofs just tile
-      const u = box ? (pt.x * box.ax + pt.y * box.az) / 4 : pt.x / 9;
-      const v = box ? (pt.x * box.cx + pt.y * box.cz) / 4 : pt.y / 9;
-      b.vert(pt.x, top, pt.y, roof, u, v, st.roof);
-    }
-    addRoofTris(b, s, all, tris);
-  }
+  } else if (drawRoof !== false) addFlatRoof(b, outer, holes, { top, roof, st, style });
 
   // cornice (or a commercial parapet's coping); a row of houses at one height gets one band
   // around the whole row instead (World draws it with addRowCornice), so no joins show
@@ -542,22 +527,25 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
 // with an underside and a top. Not along a wall shared with a neighbour about as tall (a party
 // wall between row houses), where two cornices would fight over the roofs; the band stops
 // square there.
-function addCornice(b, outer, { top, cornice, st, th, edgeTops }) {
+function addCornice(b, outline, { top, cornice, st, th, edgeTops }) {
   const [out, h] = cornice;
   const trim = toRGB(pick(st.trim, th >>> 4));
-  const trimDark = toRGB(pick(st.trim, th >>> 4), 0.55);
-  const sgn = signedArea(outer) > 0 ? 1 : -1;
-  const n = outer.length;
+  const sgn = signedArea(outline) > 0 ? 1 : -1;
   // a neighbour a storey or more lower leaves the wall top open: the cornice runs on there.
   // Decided per straight stretch of wall (by most of its length), so lidar wobbles where only
   // some short pieces touch the neighbour can't break the band into dashes.
   const blocks = (i) => edgeTops && edgeTops[i] != null && edgeTops[i] > top - Math.max(2.5, h + 0.3);
-  const keep = new Array(outer.length).fill(true);
-  for (const run of wallRuns(outer)) {
+  // the band runs straight along each stretch of wall (lidar wobbles smoothed out): one piece
+  // per stretch, not per outline point, which keeps it cheap to draw
+  const runs = wallRuns(outline).filter((r) => r.len >= 0.05);
+  if (runs.length < 3) return;
+  const outer = runs.map((r) => r.edges[0][0]);
+  const n = outer.length;
+  const keep = runs.map((run) => {
     let blocked = 0;
     run.idx.forEach((i, k) => { if (blocks(i)) blocked += Math.hypot(run.edges[k][1][0] - run.edges[k][0][0], run.edges[k][1][1] - run.edges[k][0][1]); });
-    if (blocked >= 0.5 * run.len) for (const i of run.idx) keep[i] = false;
-  }
+    return blocked < 0.5 * run.len;
+  });
   const off = [];
   const inn = [];
   for (let i = 0; i < n; i++) {
@@ -577,7 +565,7 @@ function addCornice(b, outer, { top, cornice, st, th, edgeTops }) {
   }
   // the band's top laps in over the roof's edge and stands a little proud of it, so from above
   // the cap and the roof never meet in one line (that showed as a seam)
-  const y0 = top - h; const y1 = top + 0.12;
+  const y0 = top - h; const y1 = top + 0.08;
   const quad = (A, B, C, D, rgb, both) => {
     const s = b.nv;
     for (const P of [A, B, C, D]) b.vert(P[0], P[1], P[2], rgb, 0, 0, T.plain);
@@ -592,26 +580,18 @@ function addCornice(b, outer, { top, cornice, st, th, edgeTops }) {
     if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05) continue;
     const len = Math.hypot(Q[0] - P[0], Q[1] - P[1]);
     const u = len / 0.6;
-    let s = b.nv; // front
-    b.vert(P[0], y0, P[1], trim, 0, 0, T.plain); b.vert(Q[0], y0, Q[1], trim, u, 0, T.plain);
+    let s = b.nv; // front: slopes out from the wall up to the band's lip (a cove: no underside needed)
+    b.vert(p[0], y0, p[1], trim, 0, 0, T.plain); b.vert(q[0], y0, q[1], trim, u, 0, T.plain);
     b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
     b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
-    s = b.nv; // underside (in shadow)
-    b.vert(p[0], y0, p[1], trimDark, 0, 0, T.plain); b.vert(q[0], y0, q[1], trimDark, u, 0, T.plain);
-    b.vert(Q[0], y0, Q[1], trimDark, u, 1, T.plain); b.vert(P[0], y0, P[1], trimDark, 0, 1, T.plain);
-    b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2);
     s = b.nv; // top, from just inside the roof's edge out to the front
     b.vert(I[0], y1, I[1], trim, 0, 0, T.plain); b.vert(J[0], y1, J[1], trim, u, 0, T.plain);
     b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
     b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
-    s = b.nv; // its inner lip, facing the roof
-    b.vert(J[0], top - 0.05, J[1], trim, 0, 0, T.plain); b.vert(I[0], top - 0.05, I[1], trim, u, 0, T.plain);
-    b.vert(I[0], y1, I[1], trim, u, 1, T.plain); b.vert(J[0], y1, J[1], trim, 0, 1, T.plain);
-    b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
     // closed ends where the band stops at a neighbour
-    for (const [w, W, k] of [[I, P, (i + n - 1) % n], [J, Q, j]]) {
+    for (const [w, x, W, k] of [[I, p, P, (i + n - 1) % n], [J, q, Q, j]]) {
       if (keep[k]) continue;
-      quad([w[0], y0, w[1]], [W[0], y0, W[1]], [W[0], y1, W[1]], [w[0], y1, w[1]], trim, true);
+      quad([x[0], y0, x[1]], [W[0], y1, W[1]], [w[0], y1, w[1]], [w[0], y0, w[1]], trim, true);
     }
   }
 }
@@ -622,6 +602,37 @@ export function hasCornice({ style, roof, top, bottom, holes }) {
   if (!st.cornice || top - bottom <= 4) return false;
   if (roof === 'g' || roof === 'x' || roof === 'p') return false;
   return !(st.pitched && roof == null && !(holes && holes.length));
+}
+
+function roofRGB(st, hash, roofColour) {
+  let roof = toRGB(pick(st.roofs, hash >>> 8));
+  if (roofColour != null) {
+    // the real colour from the aerial photo, toned down a little (the photos run warm and
+    // bright) and mixed with some of the kit's tone so roofs stay calm
+    const real = toRGB(roofColour, 0.85);
+    const grey = (real[0] + real[1] + real[2]) / 3;
+    roof = roof.map((v, i) => Math.round((real[i] * 0.7 + grey * 0.3) * 0.7 + v * 0.3));
+  }
+  return roof;
+}
+
+function addFlatRoof(b, outer, holes, { top, roof, st, style }) {
+  const box = style === 'i' ? orientedBox(outer) : null;
+  const { all, tris } = triangulate(outer, holes);
+  const s = b.nv;
+  for (const pt of all) {
+    // metal roof ribs run down the short way; tar roofs just tile
+    const u = box ? (pt.x * box.ax + pt.y * box.az) / 4 : pt.x / 9;
+    const v = box ? (pt.x * box.cx + pt.y * box.cz) / 4 : pt.y / 9;
+    b.vert(pt.x, top, pt.y, roof, u, v, st.roof);
+  }
+  addRoofTris(b, s, all, tris);
+}
+
+/** One flat roof over a whole row (outline of the joined houses), in the row's style. */
+export function addRowRoof(b, ring, { style, top, hash, roofColour, holes = [] }) {
+  const st = STYLES[style] || STYLES.c;
+  addFlatRoof(b, ring, holes, { top, roof: roofRGB(st, hash, roofColour), st, style });
 }
 
 /** One cornice around a whole row (outline of the joined houses), in the row's style. */
