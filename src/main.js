@@ -14,6 +14,7 @@ import { Search } from './search.js';
 import { LayersMenu, VacantLayer } from './layers.js';
 import { BulkLayer } from './bulk.js';
 import { isVacant } from './vacant.js';
+import { BusStopsPanel } from './bus-card.js';
 import mapConfig from '../map.config.json';
 
 const $ = (id) => document.getElementById(id);
@@ -305,6 +306,7 @@ function centred() {
 }
 $('veh-close').addEventListener('click', () => setFollowing(false));
 let cardText = '';
+const busPanel = new BusStopsPanel($('veh-stops'));
 function updateCard(force = false) {
   if (!followed) return;
   const txt = traffic.statusOf(followed);
@@ -332,6 +334,7 @@ function updateCard(force = false) {
     box.classList.toggle('hidden', !rows.length);
     cardText = key;
   }
+  busPanel.show(followed.stopLine ? followed.stopLine() : null);
 }
 function clampToMap(p) {
   const r = traffic.rect;
@@ -1002,4 +1005,4 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, THREE };
+window.__app = { world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, THREE, follow };
