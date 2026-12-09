@@ -289,9 +289,27 @@ export function harbourLanes(map, cfg) {
   };
   const entrance = nearestWater(G, cfg.entrance[0], cfg.entrance[1], 4, 1500);
   const tugBase = cfg.tugBase ? nearestWater(G, cfg.tugBase[0], cfg.tugBase[1], 2, 800) : null;
-  const berths = [];
+  const done = new Map();
+  const fits = new Map(); // quay edge fitted at each berth, for berths that share its quay line
   let fine = null;
-  for (const b of cfg.berths) {
+  // berths that lie along another berth's quay line (quayAs) go after the others
+  const order = [...cfg.berths].sort((p, r) => (p.quayAs ? 1 : 0) - (r.quayAs ? 1 : 0));
+  for (const b of order) {
+    const ref = b.quayAs ? fits.get(b.quayAs) : null;
+    if (b.quayAs && !ref) problems.push(`${b.id}: no quay line at ${b.quayAs} to line up with`);
+    if (ref && b.pullToQuay) {
+      // Same straight quay as berth quayAs, quayAlong metres further along it (positive = the way
+      // its heading runs): where the photo shows the cranes, even where the mapped shore bends
+      const h = ref.heading;
+      const e = [ref.edge[0] + Math.cos(h) * (b.quayAlong || 0), ref.edge[1] + Math.sin(h) * (b.quayAlong || 0)];
+      const spot = [e[0] - ref.n[0] * b.pullToQuay, e[1] - ref.n[1] * b.pullToQuay];
+      const at = nearestWater(G, spot[0], spot[1], 2, 800);
+      const ln = lane(entrance, at, b.id);
+      if (!ln || ln.length < 2) continue;
+      ln.push(spot);
+      done.set(b.id, finish(b, ln, h, { depth: ref.depth }, at));
+      continue;
+    }
     // ships lie about 40-60 m off the quay line, in water at least 2 cells from land
     const at = nearestWater(G, b.x, b.y, 2, 800);
     const ln = lane(entrance, at, b.id);
@@ -308,18 +326,22 @@ export function harbourLanes(map, cfg) {
         bh = fit.heading;
         ln.push([fit.edge[0] - fit.n[0] * b.pullToQuay, fit.edge[1] - fit.n[1] * b.pullToQuay]);
         quay = { depth: Math.round(fit.depth) };
+        fits.set(b.id, { ...fit, depth: quay.depth });
       } else problems.push(`${b.id}: no quay edge found near the berth`);
     }
+    done.set(b.id, finish(b, ln, bh, quay, at));
+  }
+  function finish(b, ln, bh, quay, at) {
     const out = { ...b, lane: flat(ln), laneLen: Math.round(len(ln)), bh: +bh.toFixed(3) };
     if (quay) out.quayDepth = quay.depth;
-    delete out.pullToQuay;
-    delete out.x;
-    delete out.y;
+    for (const k of ['pullToQuay', 'x', 'y', 'quayAs', 'quayAlong']) delete out[k];
     if (tugBase != null) {
       const t = lane(tugBase, at, `tugs to ${b.id}`);
       if (t && t.length >= 2) { out.tug = flat(t); out.tugLen = Math.round(len(t)); }
     }
-    berths.push(out);
+    return out;
   }
+  // in the order the config lists them
+  const berths = cfg.berths.map((b) => done.get(b.id)).filter(Boolean);
   return { berths, problems };
 }
