@@ -353,7 +353,6 @@ function clipHalf(ring, side) {
 
 // a strip of every wall texture with no window in it (left of the window, right of any corner board)
 const PLAIN_U = [0.05, 0.17];
-const LIP = 0.25; // m the cornice's top laps in over the roof
 const CORNER_COS = Math.cos((15 * Math.PI) / 180);
 
 /**
@@ -545,89 +544,52 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
       }
       addRoofTris(b, s, all, tris);
     }
-  } else addFlatRoof(b, outer, holes, { top, roof, st, style });
+  } else if (cornice) addRoofBlock(b, outer, holes, { top, cornice, st, th: hash, roof, style });
+  else addFlatRoof(b, outer, holes, { top, roof, st, style });
 
-  // cornice (or a commercial parapet's coping)
-  if (cornice) addCornice(b, outer, { top, cornice, st, th: hash });
   return { eave, floorH, wall, wallHex };
 }
 
-// cornice (or a commercial parapet's coping): a band standing out from the top of the wall,
-// with an underside and a top. Not along a wall shared with a neighbour about as tall (a party
-// wall between row houses), where two cornices would fight over the roofs; the band stops
-// square there.
-function addCornice(b, outline, { top, cornice, st, th, edgeTops }) {
+// a flat roof with a cornice (or a commercial parapet) is one block: the roof slab sits on the
+// walls, a little wider than them, its sides painted as the fascia. Nothing to line up between a
+// border and the roof, so no seams.
+function addRoofBlock(b, outer, holes, { top, cornice, st, th, roof, style }) {
   const [out, h] = cornice;
   const trim = toRGB(pick(st.trim, th >>> 4));
   const trimDark = toRGB(pick(st.trim, th >>> 4), 0.55);
-  const sgn = signedArea(outline) > 0 ? 1 : -1;
-  // a neighbour a storey or more lower leaves the wall top open: the cornice runs on there.
-  // Decided per straight stretch of wall (by most of its length), so lidar wobbles where only
-  // some short pieces touch the neighbour can't break the band into dashes.
-  const blocks = (i) => edgeTops && edgeTops[i] != null && edgeTops[i] > top - Math.max(2.5, h + 0.3);
-  // the band runs straight along each stretch of wall (lidar wobbles smoothed out): one piece
-  // per stretch, not per outline point, which keeps it cheap to draw
-  const runs = wallRuns(outline).filter((r) => r.len >= 0.05);
-  if (runs.length < 3) return;
-  const outer = runs.map((r) => r.edges[0][0]);
+  const sgn = signedArea(outer) > 0 ? 1 : -1;
   const n = outer.length;
-  const keep = runs.map((run) => {
-    let blocked = 0;
-    run.idx.forEach((i, k) => { if (blocks(i)) blocked += Math.hypot(run.edges[k][1][0] - run.edges[k][0][0], run.edges[k][1][1] - run.edges[k][0][1]); });
-    return blocked < 0.5 * run.len;
-  });
   const off = [];
-  const inn = [];
   for (let i = 0; i < n; i++) {
-    const ip = (i + n - 1) % n;
-    const a = outer[ip]; const p = outer[i]; const c = outer[(i + 1) % n];
+    const a = outer[(i + n - 1) % n]; const p = outer[i]; const c = outer[(i + 1) % n];
     const n1 = normal(a, p, sgn); const n2 = normal(p, c, sgn);
-    let mx; let mz;
-    if (keep[ip] && keep[i]) {
-      mx = n1[0] + n2[0]; mz = n1[1] + n2[1];
-      const d = 1 + n1[0] * n2[0] + n1[1] * n2[1];
-      if (d < 0.2) { mx = n1[0]; mz = n1[1]; } else { mx /= d; mz /= d; }
-      const m = Math.hypot(mx, mz);
-      if (m > 2.5) { mx *= 2.5 / m; mz *= 2.5 / m; }
-    } else [mx, mz] = keep[i] ? n2 : n1; // square end against the neighbour
+    let mx = n1[0] + n2[0]; let mz = n1[1] + n2[1];
+    const d = 1 + n1[0] * n2[0] + n1[1] * n2[1];
+    if (d < 0.2) { mx = n1[0]; mz = n1[1]; } else { mx /= d; mz /= d; }
+    const m = Math.hypot(mx, mz);
+    if (m > 2.5) { mx *= 2.5 / m; mz *= 2.5 / m; }
     off.push([p[0] + mx * out, p[1] + mz * out]);
-    inn.push([p[0] - mx * LIP, p[1] - mz * LIP]);
   }
-  // the band's top laps in over the roof's edge and stands a little proud of it, so from above
-  // the cap and the roof never meet in one line (that showed as a seam)
-  const y0 = top - h; const y1 = top + 0.08;
-  const quad = (A, B, C, D, rgb, both) => {
-    const s = b.nv;
-    for (const P of [A, B, C, D]) b.vert(P[0], P[1], P[2], rgb, 0, 0, T.plain);
-    b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
-    if (both) { b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2); }
-  };
+  const y0 = top - h;
   for (let i = 0; i < n; i++) {
-    if (!keep[i]) continue;
     const j = (i + 1) % n;
     const p = outer[i]; const q = outer[j]; const P = off[i]; const Q = off[j];
-    const I = inn[i]; const J = inn[j];
     if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05) continue;
-    const len = Math.hypot(Q[0] - P[0], Q[1] - P[1]);
-    const u = len / 0.6;
-    let s = b.nv; // front
+    const u = Math.hypot(Q[0] - P[0], Q[1] - P[1]) / 0.6;
+    let s = b.nv; // fascia
     b.vert(P[0], y0, P[1], trim, 0, 0, T.plain); b.vert(Q[0], y0, Q[1], trim, u, 0, T.plain);
-    b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
+    b.vert(Q[0], top, Q[1], trim, u, 1, T.plain); b.vert(P[0], top, P[1], trim, 0, 1, T.plain);
     b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
-    s = b.nv; // underside (in shadow)
+    s = b.nv; // underside of the overhang
     b.vert(p[0], y0, p[1], trimDark, 0, 0, T.plain); b.vert(q[0], y0, q[1], trimDark, u, 0, T.plain);
     b.vert(Q[0], y0, Q[1], trimDark, u, 1, T.plain); b.vert(P[0], y0, P[1], trimDark, 0, 1, T.plain);
     b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2);
-    s = b.nv; // top, from just inside the roof's edge out to the front
-    b.vert(I[0], y1, I[1], trim, 0, 0, T.plain); b.vert(J[0], y1, J[1], trim, u, 0, T.plain);
-    b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
-    b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
-    // closed ends where the band stops at a neighbour
-    for (const [w, x, W, k] of [[I, p, P, (i + n - 1) % n], [J, q, Q, j]]) {
-      if (keep[k]) continue;
-      quad([x[0], y0, x[1]], [W[0], y0, W[1]], [W[0], y1, W[1]], [w[0], y1, w[1]], trim, true);
-    }
   }
+  // the slab's top is the roof (over the wider outline, unless offsetting tangled it)
+  const ok = Math.sign(signedArea(off)) === Math.sign(signedArea(outer)) && Math.abs(signedArea(off)) >= Math.abs(signedArea(outer));
+  const before = b.nv;
+  if (ok) addFlatRoof(b, off, holes, { top, roof, st, style });
+  if (!ok || b.nv === before) addFlatRoof(b, outer, holes, { top, roof, st, style });
 }
 
 
