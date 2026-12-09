@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { processOverpass, makeProjection } from './osm-process.mjs';
 import { downloadParcels, parcelsToMap } from './parcels.mjs';
+import { downloadEvan, readZip, bulkFromEvan } from './bulk-sales.mjs';
 import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
 import { streetGraph, snapShape } from './bus-snap.mjs';
@@ -160,6 +161,28 @@ try {
   const ptext = JSON.stringify(parcels);
   await writeFile(join(root, 'public/data/parcels.json'), ptext);
   console.log(`Wrote parcels.json: ${(ptext.length / 1e6).toFixed(1)} MB, ${parcels.parcels.length} parcels, ${parcels.units.length} condo units`);
+
+  // Bulk transactions layer: same-day same-price sales from the GeoNB assessment bulk download
+  // (35 MB zip, cached for a month in .evan-cache). If it fails, the layer says it has no data.
+  try {
+    const zipCache = join(root, '.evan-cache/geonb_evan_tsv.zip');
+    let zip = null;
+    try {
+      const s = await stat(zipCache);
+      if (!process.argv.includes('--refresh') && (Date.now() - s.mtimeMs) / 86400000 <= MAX_AGE_DAYS) zip = await readFile(zipCache);
+    } catch { /* not cached yet */ }
+    if (!zip) {
+      console.log('Downloading GeoNB property sales…');
+      zip = await downloadEvan();
+      await mkdir(dirname(zipCache), { recursive: true });
+      await writeFile(zipCache, zip);
+    }
+    const bulk = bulkFromEvan(readZip(zip), parcels);
+    await writeFile(join(root, 'public/data/bulk.json'), JSON.stringify(bulk));
+    console.log('Wrote bulk.json:', JSON.stringify(bulk.stats));
+  } catch (err) {
+    console.warn(`Property sales unavailable, the bulk transactions layer will be empty: ${err.message}`);
+  }
 } catch (err) {
   console.warn(`Property parcels unavailable, the property layer will be hidden: ${err.message}`);
 }

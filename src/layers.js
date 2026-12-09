@@ -129,7 +129,7 @@ export class LayersMenu {
       li.className = on ? 'on' : '';
       li.setAttribute('role', 'switch');
       li.setAttribute('aria-checked', String(on));
-      li.innerHTML = `<span class="sw" style="--c:${l.swatch}"></span><span class="tx"><b></b><small></small></span><span class="tg"></span>`;
+      li.innerHTML = `<span class="sw" style="${l.swatchStyle || `--c:${l.swatch}`}"></span><span class="tx"><b></b><small></small></span><span class="tg"></span>`;
       li.querySelector('b').textContent = l.label;
       li.querySelector('small').textContent = l.note();
       li.addEventListener('click', () => this.toggle(l));

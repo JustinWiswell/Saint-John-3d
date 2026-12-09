@@ -153,3 +153,11 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 .gull-bubble { position: fixed; z-index: 4; transform: translate(-50%, calc(-100% - 12px)); background: #fff; color: #1c2430; padding: 6px 10px; border-radius: 14px; font-size: 13px; font-weight: 700; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,.25); pointer-events: none; }
 .gull-bubble::after { content: ''; position: absolute; left: 50%; bottom: -8px; margin-left: -8px; border: 8px solid transparent; border-bottom: 0; border-top-color: #fff; }
 .gull-bubble[hidden] { display: none; }
+#prop-body .bulk { margin-top: 12px; border-top: 1px solid #e3e8ef; padding-top: 10px; font-size: 14px; }
+#prop-body .bulk .deal + .deal { margin-top: 10px; }
+#prop-body .bulk .dot { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; border: 1px solid rgba(0,0,0,0.25); }
+#prop-body .bulk .sub { color: #556; margin: 2px 0 4px; }
+#prop-body .bulk ul { margin: 4px 0 0; padding-left: 20px; }
+#prop-body .bulk li { padding: 2px 0; }
+#prop-body .bulk a { color: #1a5fd0; font-weight: 600; text-decoration: none; }
+#prop-body .bulk small { color: #889; }

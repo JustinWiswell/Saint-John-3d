@@ -7,3 +7,4 @@ public/data/
 .DS_Store
 .traffic-cache/
 .transit-cache/
+.evan-cache/
