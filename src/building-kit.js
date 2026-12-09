@@ -406,7 +406,7 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour, edgeTops, trimHash }) {
+export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour, edgeTops, trimHash, drawCornice }) {
   let st = STYLES[style] || STYLES.c;
   if (st.variants) {
     // pick a wall covering (brick veneer only on one-storey houses)
@@ -531,76 +531,93 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
     addRoofTris(b, s, all, tris);
   }
 
-  // cornice (or a commercial parapet's coping): a band standing out from the top of the wall,
-  // with an underside and a top. Not along a wall shared with a neighbour about as tall (a party
-  // wall between row houses), where two cornices would fight over the roofs; the band stops
-  // square there.
-  if (cornice) {
-    const [out, h] = cornice;
-    const th = trimHash ?? hash;
-    const trim = toRGB(pick(st.trim, th >>> 4));
-    const trimDark = toRGB(pick(st.trim, th >>> 4), 0.55);
-    const sgn = signedArea(outer) > 0 ? 1 : -1;
-    const n = outer.length;
-    // a neighbour a storey or more lower leaves the wall top open: the cornice runs on there.
-    // Decided per straight stretch of wall (by most of its length), so lidar wobbles where only
-    // some short pieces touch the neighbour can't break the band into dashes.
-    const blocks = (i) => edgeTops && edgeTops[i] != null && edgeTops[i] > top - Math.max(2.5, h + 0.3);
-    const keep = new Array(outer.length).fill(true);
-    for (const run of wallRuns(outer)) {
-      let blocked = 0;
-      run.idx.forEach((i, k) => { if (blocks(i)) blocked += Math.hypot(run.edges[k][1][0] - run.edges[k][0][0], run.edges[k][1][1] - run.edges[k][0][1]); });
-      if (blocked >= 0.5 * run.len) for (const i of run.idx) keep[i] = false;
-    }
-    const off = [];
-    for (let i = 0; i < n; i++) {
-      const ip = (i + n - 1) % n;
-      const a = outer[ip]; const p = outer[i]; const c = outer[(i + 1) % n];
-      const n1 = normal(a, p, sgn); const n2 = normal(p, c, sgn);
-      let mx; let mz;
-      if (keep[ip] && keep[i]) {
-        mx = n1[0] + n2[0]; mz = n1[1] + n2[1];
-        const d = 1 + n1[0] * n2[0] + n1[1] * n2[1];
-        if (d < 0.2) { mx = n1[0]; mz = n1[1]; } else { mx /= d; mz /= d; }
-        const m = Math.hypot(mx, mz);
-        if (m > 2.5) { mx *= 2.5 / m; mz *= 2.5 / m; }
-      } else [mx, mz] = keep[i] ? n2 : n1; // square end against the neighbour
-      off.push([p[0] + mx * out, p[1] + mz * out]);
-    }
-    const y0 = top - h; const y1 = top + 0.06;
-    const quad = (A, B, C, D, rgb, both) => {
-      const s = b.nv;
-      for (const P of [A, B, C, D]) b.vert(P[0], P[1], P[2], rgb, 0, 0, T.plain);
-      b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
-      if (both) { b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2); }
-    };
-    for (let i = 0; i < n; i++) {
-      if (!keep[i]) continue;
-      const j = (i + 1) % n;
-      const p = outer[i]; const q = outer[j]; const P = off[i]; const Q = off[j];
-      if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05) continue;
-      const len = Math.hypot(Q[0] - P[0], Q[1] - P[1]);
-      const u = len / 0.6;
-      let s = b.nv; // front
-      b.vert(P[0], y0, P[1], trim, 0, 0, T.plain); b.vert(Q[0], y0, Q[1], trim, u, 0, T.plain);
-      b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
-      b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
-      s = b.nv; // underside (in shadow)
-      b.vert(p[0], y0, p[1], trimDark, 0, 0, T.plain); b.vert(q[0], y0, q[1], trimDark, u, 0, T.plain);
-      b.vert(Q[0], y0, Q[1], trimDark, u, 1, T.plain); b.vert(P[0], y0, P[1], trimDark, 0, 1, T.plain);
-      b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2);
-      s = b.nv; // top
-      b.vert(p[0], y1, p[1], trim, 0, 0, T.plain); b.vert(q[0], y1, q[1], trim, u, 0, T.plain);
-      b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
-      b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
-      // closed ends where the band stops at a neighbour
-      for (const [w, W, k] of [[p, P, (i + n - 1) % n], [q, Q, j]]) {
-        if (keep[k]) continue;
-        quad([w[0], y0, w[1]], [W[0], y0, W[1]], [W[0], y1, W[1]], [w[0], y1, w[1]], trim, true);
-      }
+  // cornice (or a commercial parapet's coping); a row of houses at one height gets one band
+  // around the whole row instead (World draws it with addRowCornice), so no joins show
+  if (cornice && drawCornice !== false) addCornice(b, outer, { top, cornice, st, th: trimHash ?? hash, edgeTops });
+  return { eave, floorH, wall, wallHex };
+}
+
+// cornice (or a commercial parapet's coping): a band standing out from the top of the wall,
+// with an underside and a top. Not along a wall shared with a neighbour about as tall (a party
+// wall between row houses), where two cornices would fight over the roofs; the band stops
+// square there.
+function addCornice(b, outer, { top, cornice, st, th, edgeTops }) {
+  const [out, h] = cornice;
+  const trim = toRGB(pick(st.trim, th >>> 4));
+  const trimDark = toRGB(pick(st.trim, th >>> 4), 0.55);
+  const sgn = signedArea(outer) > 0 ? 1 : -1;
+  const n = outer.length;
+  // a neighbour a storey or more lower leaves the wall top open: the cornice runs on there.
+  // Decided per straight stretch of wall (by most of its length), so lidar wobbles where only
+  // some short pieces touch the neighbour can't break the band into dashes.
+  const blocks = (i) => edgeTops && edgeTops[i] != null && edgeTops[i] > top - Math.max(2.5, h + 0.3);
+  const keep = new Array(outer.length).fill(true);
+  for (const run of wallRuns(outer)) {
+    let blocked = 0;
+    run.idx.forEach((i, k) => { if (blocks(i)) blocked += Math.hypot(run.edges[k][1][0] - run.edges[k][0][0], run.edges[k][1][1] - run.edges[k][0][1]); });
+    if (blocked >= 0.5 * run.len) for (const i of run.idx) keep[i] = false;
+  }
+  const off = [];
+  for (let i = 0; i < n; i++) {
+    const ip = (i + n - 1) % n;
+    const a = outer[ip]; const p = outer[i]; const c = outer[(i + 1) % n];
+    const n1 = normal(a, p, sgn); const n2 = normal(p, c, sgn);
+    let mx; let mz;
+    if (keep[ip] && keep[i]) {
+      mx = n1[0] + n2[0]; mz = n1[1] + n2[1];
+      const d = 1 + n1[0] * n2[0] + n1[1] * n2[1];
+      if (d < 0.2) { mx = n1[0]; mz = n1[1]; } else { mx /= d; mz /= d; }
+      const m = Math.hypot(mx, mz);
+      if (m > 2.5) { mx *= 2.5 / m; mz *= 2.5 / m; }
+    } else [mx, mz] = keep[i] ? n2 : n1; // square end against the neighbour
+    off.push([p[0] + mx * out, p[1] + mz * out]);
+  }
+  const y0 = top - h; const y1 = top + 0.06;
+  const quad = (A, B, C, D, rgb, both) => {
+    const s = b.nv;
+    for (const P of [A, B, C, D]) b.vert(P[0], P[1], P[2], rgb, 0, 0, T.plain);
+    b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
+    if (both) { b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2); }
+  };
+  for (let i = 0; i < n; i++) {
+    if (!keep[i]) continue;
+    const j = (i + 1) % n;
+    const p = outer[i]; const q = outer[j]; const P = off[i]; const Q = off[j];
+    if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05) continue;
+    const len = Math.hypot(Q[0] - P[0], Q[1] - P[1]);
+    const u = len / 0.6;
+    let s = b.nv; // front
+    b.vert(P[0], y0, P[1], trim, 0, 0, T.plain); b.vert(Q[0], y0, Q[1], trim, u, 0, T.plain);
+    b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
+    b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
+    s = b.nv; // underside (in shadow)
+    b.vert(p[0], y0, p[1], trimDark, 0, 0, T.plain); b.vert(q[0], y0, q[1], trimDark, u, 0, T.plain);
+    b.vert(Q[0], y0, Q[1], trimDark, u, 1, T.plain); b.vert(P[0], y0, P[1], trimDark, 0, 1, T.plain);
+    b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2);
+    s = b.nv; // top
+    b.vert(p[0], y1, p[1], trim, 0, 0, T.plain); b.vert(q[0], y1, q[1], trim, u, 0, T.plain);
+    b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
+    b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
+    // closed ends where the band stops at a neighbour
+    for (const [w, W, k] of [[p, P, (i + n - 1) % n], [q, Q, j]]) {
+      if (keep[k]) continue;
+      quad([w[0], y0, w[1]], [W[0], y0, W[1]], [W[0], y1, W[1]], [w[0], y1, w[1]], trim, true);
     }
   }
-  return { eave, floorH, wall, wallHex };
+}
+
+/** Does a building of this style and roof get a cornice band? (as addKitBuilding decides) */
+export function hasCornice({ style, roof, top, bottom, holes }) {
+  const st = STYLES[style] || STYLES.c;
+  if (!st.cornice || top - bottom <= 4) return false;
+  if (roof === 'g' || roof === 'x' || roof === 'p') return false;
+  return !(st.pitched && roof == null && !(holes && holes.length));
+}
+
+/** One cornice around a whole row (outline of the joined houses), in the row's style. */
+export function addRowCornice(b, ring, { style, top, trimHash, edgeTops }) {
+  const st = STYLES[style] || STYLES.c;
+  addCornice(b, ring, { top, cornice: st.cornice, st, th: trimHash, edgeTops });
 }
 
 /**

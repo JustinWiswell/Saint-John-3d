@@ -202,3 +202,12 @@ test('row roofs within 1.5 m become one height; a real storey step stays', async
   assert.ok(Math.abs(bs[0].top - 10.4) < 1e-6 && Math.abs(bs[1].top - 10.4) < 1e-6);
   assert.equal(bs[2].top, 13.5);
 });
+
+test('cornice rules: flat rowhouses and offices yes, pitched or low no', async () => {
+  const { hasCornice } = await import('../src/building-kit.js');
+  assert.equal(hasCornice({ style: 'w', roof: 'f', top: 10, bottom: 0 }), true);
+  assert.equal(hasCornice({ style: 'c', roof: null, top: 30, bottom: 0 }), true);
+  assert.equal(hasCornice({ style: 'w', roof: 'g', top: 10, bottom: 0 }), false);
+  assert.equal(hasCornice({ style: 'h', roof: null, top: 8, bottom: 0 }), false);
+  assert.equal(hasCornice({ style: 'b', roof: 'f', top: 3, bottom: 0 }), false);
+});
