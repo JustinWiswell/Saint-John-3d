@@ -1,0 +1,14 @@
+name: Probe sales data (temporary)
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -sSL --retry 3 -o z.zip https://geonb.snb.ca/downloads/evan/geonb_evan_tsv.zip
+          unzip -o z.zip -d z >/dev/null
+          ls -la z
+          for f in z/*.tsv; do echo "== $f"; wc -l "$f"; head -6 "$f" | cut -c1-400; done
