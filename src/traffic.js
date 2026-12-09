@@ -368,6 +368,7 @@ export class TrafficLayer {
       try {
         this.buses = new BusFleet(this, transit);
         this.vehicles.push(this.buses);
+        if (this.busRoutesOn) this.buses.showLines(true);
       } catch (err) {
         console.warn('Buses unavailable', err);
       }
@@ -375,8 +376,8 @@ export class TrafficLayer {
     this.loaded = true;
   }
 
-  /** Bus route lines on (Traffic controls open) or off. */
-  showBusRoutes(on) { this.buses?.showLines(on); }
+  /** Every bus route's line and stops on (🗂 Transit layer) or off; applied once the buses load. */
+  showBusRoutes(on) { this.busRoutesOn = on; this.buses?.showLines(on); }
 
   build(data) {
     this.data = data;

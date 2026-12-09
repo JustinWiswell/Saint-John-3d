@@ -76,6 +76,27 @@ export class VacantLayer {
   }
 }
 
+/** Transit map: every Saint John Transit route on its streets, and every stop painted on the ground. */
+export class TransitLayer {
+  constructor(traffic) {
+    this.id = 'transit';
+    this.icon = '🚌';
+    this.label = 'Transit map';
+    this.swatch = '#1b4a8d';
+    this.swatchStyle = 'background:linear-gradient(135deg,#1b4a8d 0 20%,#ec6631 20% 40%,#fac938 40% 60%,#8d0074 60% 80%,#71b64b 80%);border:2px solid #fff';
+    this.traffic = traffic;
+  }
+
+  note() {
+    const d = this.traffic.buses?.data;
+    if (!d) return this.traffic.loaded ? 'No bus timetable available' : 'Loading bus routes…';
+    const stops = new Set(d.patterns.flatMap((p) => p.st)).size;
+    return `${d.routes.length} bus routes and ${stops} stops, from the city's transit data`;
+  }
+
+  setVisible(on) { this.traffic.showBusRoutes(on); }
+}
+
 /** The 🗂 Layers button and its drop-down list of switches. */
 export class LayersMenu {
   constructor({ button, panel, list }) {

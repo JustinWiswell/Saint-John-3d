@@ -11,7 +11,7 @@ import { createTelegraph } from './telegraph.js';
 import { localSeconds } from './traffic-sim.js';
 import { Gulls } from './gulls.js';
 import { Search } from './search.js';
-import { LayersMenu, VacantLayer } from './layers.js';
+import { LayersMenu, TransitLayer, VacantLayer } from './layers.js';
 import { BulkLayer } from './bulk.js';
 import { isVacant } from './vacant.js';
 import { BusStopsPanel } from './bus-card.js';
@@ -597,6 +597,7 @@ $('btn-search').addEventListener('click', () => { layers.close(); if (search.ope
 const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), list: $('layers-list') });
 layers.add(new VacantLayer(scene, parcels));
 layers.add(bulk);
+layers.add(new TransitLayer(traffic));
 $('btn-layers').addEventListener('click', () => { search.close(); showHint(false); });
 $('layers-close').addEventListener('click', () => layers.close());
 // tapping or dragging the map closes the search panel (the keyboard goes away with it)
