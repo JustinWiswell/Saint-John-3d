@@ -34,22 +34,24 @@
       {
         "id": "rodney",
         "name": "Rodney Container Terminal",
-        "lat": 45.2645,
-        "lon": -66.0645,
+        "lat": 45.266445,
+        "lon": -66.067419,
         "ships": "container",
         "containerTrain": true,
-        "note": "Moved Dec 6 to where the ship-to-shore cranes stand in the 2020 GeoNB aerial photo (cranes at about 45.2640, -66.0652; ships lie on the river side).",
+        "note": "Dec 9: the north berth, where Justin's Apple Maps satellite view shows the four big cranes (Virginia and Charleston pairs), about 390 m up the quay from the south berth. It lies along the same straight quay line as the south berth (quayAs/quayAlong), because the mapped shore here bends inland of where the real quay edge and crane rail are.",
+        "quayAs": "rodney2",
+        "quayAlong": 390,
         "alongside": true
       },
       {
         "id": "rodney2",
         "name": "Rodney Container Terminal, second berth",
-        "lat": 45.2619,
-        "lon": -66.0622,
+        "lat": 45.26371,
+        "lon": -66.064549,
         "ships": "container",
         "alongside": true,
         "liveOnly": true,
-        "note": "Dec 6: further along the same river face as the first berth (2020 GeoNB photo); the modernised quay takes two container ships. Real ships only (no simulated calls)."
+        "note": "Dec 9: the south berth, on the narrow quay between the river and the water notch, where Justin's Apple Maps satellite view shows the two small 2017 cranes. Real ships only (no simulated calls)."
       },
       {
         "id": "potash",
@@ -203,14 +205,15 @@
       "note": "Real cruise calls replace the simulated cruise ships; at other berths they take the place of any simulated call that would overlap."
     },
     "terminal": {
-      "comment": "Estimates. 239,364 TEU in 2025 (DP World, Mar 2026) = about 137,000 boxes a year at 1.75 TEU per box, about 3 calls a week, so about 880 box moves per call. 6 ship-to-shore cranes in three pairs (fleet below; parked as in Justin's satellite view: Virginia (dark) at the north end, then Charleston (light blue), and the two small 2017 cranes on the newer south stretch (per Justin)), 3 working each ship at about 25 moves an hour each. The 2020 GeoNB photo shows about 250 boxes in the stacks, about 2 days of that year's volume; at today's volume that is about 500 to 1,200 boxes through a ship cycle (baseBoxes = long-stay and empty boxes on top of the boxes for each call). The stacking area is the paved yard in that photo (the 2026 terminal is larger after the West Side Modernization).",
+      "comment": "Estimates. 239,364 TEU in 2025 (DP World, Mar 2026) = about 137,000 boxes a year at 1.75 TEU per box, about 3 calls a week, so about 880 box moves per call. 6 ship-to-shore cranes in three pairs (fleet below; parked as in Justin's satellite view: Virginia (dark) at the north end, then Charleston (light blue), and the two small 2017 cranes on the newer south stretch (per Justin)), 3 working each ship at about 25 moves an hour each. The 2020 GeoNB photo shows about 250 boxes in the stacks, about 2 days of that year's volume; at today's volume that is about 500 to 1,200 boxes through a ship cycle. Dec 9: Justin's Apple Maps satellite view shows the yard much fuller than that (well over 1,000 boxes), so baseBoxes (long-stay and empty boxes on top of the boxes for each call) is 700, an estimate read off the photo. Cranes park 38 m apart (parkSpacing), as in the photo.",
       "name": "Container terminal (DP World Saint John)",
       "berth": "rodney",
-      "baseBoxes": 50,
+      "baseBoxes": 700,
       "movesPerCall": 880,
       "secondBerth": "rodney2",
       "cranesOnQuay": 6,
       "cranes": 3,
+      "parkSpacing": 38,
       "fleet": [
         { "name": "2024/25 pair (from the Port of Virginia)", "short": "Virginia pair", "count": 2, "outreach": 65, "rowsWide": 24, "lift": 40.4, "vessel": "super post-Panamax, over 10,000 TEU", "colour": "#2a4f86" },
         { "name": "2023 pair (from Charleston, SC)", "short": "Charleston pair", "count": 2, "outreach": 57.9, "rowsWide": 21, "lift": 35, "vessel": "post-Panamax, 10,000 to 14,000 TEU", "colour": "#6fa8dc" },
@@ -218,17 +221,17 @@
       ],
       "movesPerCranePerHour": 25,
       "gateDays": 3,
-      "stacks": {
-        "lat": 45.262881,
-        "lon": -66.066625,
-        "headingDeg": -53.8,
-        "blocks": 5,
-        "rows": 6,
-        "bays": 17,
-        "tiers": 4
-      },
+      "stacksComment": "Dec 9: laid out from Justin's Apple Maps satellite view (lined up with the map by its roads, rail and shoreline, about 10 m accuracy). Rows of stacks parallel to the quay: six in the main yard behind the four north cranes, two behind the south berth, and one along the north side of the big white warehouse in the south. Boxes lie along the rows, as in the photo. No stacks on the open gravel patch between the main yard and the south berth. headingDeg -53.4 = parallel to the quay.",
+      "stacks": { "name": "main yard, row nearest the north cranes", "lat": 45.265735, "lon": -66.068505, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 14, "tiers": 4 },
       "moreStacks": [
-        { "name": "south of the gravel area", "comment": "Dec 7: the stacks south of the gravel area towards the south berth, from Justin's Apple Maps screenshot (where GeoNB had buildings). Shifted a little west of where they are in the photo so they stay clear of the OpenStreetMap rail spur, which is drawn east of where the real track runs. No stacks by the big warehouse to the west: Justin says it belongs to AIM (scrap recycling), not the terminal", "lat": 45.260702, "lon": -66.065055, "headingDeg": -63.9, "blocks": 2, "rows": 6, "bays": 10, "tiers": 3 }
+        { "name": "main yard, 2nd row back", "lat": 45.265594, "lon": -66.06904, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 18, "tiers": 4 },
+        { "name": "main yard, 3rd row back", "lat": 45.265309, "lon": -66.069423, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 18, "tiers": 4 },
+        { "name": "main yard, 4th row back", "lat": 45.264775, "lon": -66.069853, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 18, "tiers": 4 },
+        { "name": "main yard, 5th row back", "lat": 45.264318, "lon": -66.070404, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 17, "tiers": 4 },
+        { "name": "main yard, back row", "lat": 45.264105, "lon": -66.071076, "headingDeg": -53.4, "blocks": 1, "rows": 7, "bays": 11, "tiers": 3 },
+        { "name": "south berth, row along the water notch", "lat": 45.262937, "lon": -66.065719, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 15, "tiers": 4 },
+        { "name": "south berth, 2nd row back", "lat": 45.262664, "lon": -66.066186, "headingDeg": -53.4, "blocks": 1, "rows": 8, "bays": 13, "tiers": 4 },
+        { "name": "along the big white warehouse in the south", "lat": 45.261975, "lon": -66.068652, "headingDeg": -41.6, "blocks": 1, "rows": 5, "bays": 14, "tiers": 3 }
       ]
     }
   },

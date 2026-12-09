@@ -47,6 +47,12 @@
   ],
   "clearAreas": [
     {
+      "name": "DP World main yard (old shed outline)",
+      "comment": "Dec 9: Justin's Apple Maps satellite view, lined up with the map by its roads, rail and shoreline, shows container stacks in the main yard behind the four north cranes where this 5,755 m2 outline is; there is no shed there today. Only this outline is dropped (the big warehouses further back stay).",
+      "maxArea": 6000,
+      "polygon": [[45.265501, -66.071214], [45.265501, -66.070067], [45.264421, -66.070067], [45.264421, -66.071214]]
+    },
+    {
       "name": "DP World container yard",
       "comment": "Dec 7: Justin's satellite view shows open yard with container stacks here; the GeoNB lidar outlines (2015-2018) traced old container stacks as buildings. Read off his Apple Maps screenshot (about 10 m accuracy). Justin: only the small ones were stacks, the warehouses stay, so only footprints under maxArea square metres are dropped.",
       "maxArea": 300,
