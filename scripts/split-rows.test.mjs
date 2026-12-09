@@ -46,3 +46,13 @@ test('a narrow strip between a lot line and the wall joins its neighbour (no lon
     assert.ok(minWidth([ring]) >= 3);
   }
 });
+
+test('houses along a row: corners at lot lines, each wall edge knows its house', async () => {
+  const { markHouses } = await import('./split-rows.mjs');
+  const r = (x0, y0, x1, y1) => [x0, y0, x1, y0, x1, y1, x0, y1].map((v) => v * 10);
+  const b = { p: r(0, 0, 20, 10), z: 9 };
+  markHouses([b], [{ p: r(-5, -5, 10, 15) }, { p: r(10, -5, 25, 15) }]);
+  assert.equal(b.p.length / 2, 6); // two extra corners where the lot line crosses
+  assert.equal(b.hs.length, 6);
+  assert.equal(new Set(b.hs).size, 2);
+});

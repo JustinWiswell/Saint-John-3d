@@ -360,7 +360,7 @@ const CORNER_COS = Math.cos((15 * Math.PI) / 180);
  * A ring's walls in straight stretches: consecutive edges that bend by less than 15 degrees
  * (lidar outlines wobble) are one stretch; anything sharper is a corner. [{ edges, len }]
  */
-export function wallRuns(ring) {
+export function wallRuns(ring, houses = null) {
   const n = ring.length;
   const dir = [];
   for (let i = 0; i < n; i++) {
@@ -375,7 +375,7 @@ export function wallRuns(ring) {
     let j = (i + n - 1) % n;
     while (j !== i && !dir[j]) j = (j + n - 1) % n;
     if (j === i) continue;
-    corner[i] = dir[i][0] * dir[j][0] + dir[i][1] * dir[j][1] < CORNER_COS;
+    corner[i] = dir[i][0] * dir[j][0] + dir[i][1] * dir[j][1] < CORNER_COS || (houses != null && houses[i] !== houses[j]);
   }
   let start = corner.indexOf(true);
   if (start < 0) start = 0;
@@ -427,7 +427,7 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour, edgeTops, trimHash, drawCornice, drawRoof }) {
+export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour, houses }) {
   let st = STYLES[style] || STYLES.c;
   if (st.variants) {
     // pick a wall covering (brick veneer only on one-storey houses)
@@ -439,7 +439,16 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
   }
   const wallHex = pick(st.walls, hash);
   const wall = toRGB(wallHex);
-  const wallDark = toRGB(wallHex, 0.72);
+  const wall0 = wall; const wallDark0 = toRGB(wallHex, 0.72);
+  // houses along one row (lot by lot): the first in the building's colour, the rest their own
+  const houseColours = [];
+  if (houses) {
+    for (const h of houses) {
+      if (houseColours[h]) continue;
+      const hex = h === 0 ? wallHex : pick(st.walls, (hash + h * 40503) >>> 0);
+      houseColours[h] = [toRGB(hex), toRGB(hex, 0.72)];
+    }
+  }
   const roof = roofRGB(st, hash, roofColour);
 
   // pitched roof: measured by the lidar ('g' gable along the long side, 'x' gable across,
@@ -476,7 +485,7 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
         for (const t of cuts) ring.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
       }
     }
-    for (const run of wallRuns(ring)) {
+    for (const run of wallRuns(ring, ring === outer ? houses : null)) {
       // whole windows along each straight stretch of wall, never across a corner; a stretch too
       // short for a whole window shows one squeezed in the middle, or plain wall
       const k = run.len / st.bay;
@@ -491,14 +500,9 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
         const ua = u0 + s0 * du; const ub = u0 + (s0 + len) * du;
         s0 += len;
         if (len < 0.05) continue;
-        // a party wall wholly behind a neighbour as tall: never seen, not drawn; one standing
-        // above a lower neighbour is a blank side wall (no windows cut off by the next roof)
-        let wa = ua; let wb = ub;
-        if (ring === outer && edgeTops && edgeTops[run.idx[k]] != null) {
-          if (edgeTops[run.idx[k]] >= top - 0.01) continue;
-          wa = PLAIN_U[0] + (PLAIN_U[1] - PLAIN_U[0]) * ((s0 - len) / run.len);
-          wb = PLAIN_U[0] + (PLAIN_U[1] - PLAIN_U[0]) * (s0 / run.len);
-        }
+        const wa = ua; const wb = ub;
+        // each house along a row in its own paint
+        const [wall, wallDark] = ring === outer && houses ? houseColours[houses[run.idx[k]]] : [wall0, wallDark0];
         const yp = roofY(p); const yq = roofY(q);
         const yTop = Math.min(eave, yp, yq);
         let s = b.nv;
@@ -541,11 +545,10 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
       }
       addRoofTris(b, s, all, tris);
     }
-  } else if (drawRoof !== false) addFlatRoof(b, outer, holes, { top, roof, st, style });
+  } else addFlatRoof(b, outer, holes, { top, roof, st, style });
 
-  // cornice (or a commercial parapet's coping); a row of houses at one height gets one band
-  // around the whole row instead (World draws it with addRowCornice), so no joins show
-  if (cornice && drawCornice !== false) addCornice(b, outer, { top, cornice, st, th: trimHash ?? hash, edgeTops });
+  // cornice (or a commercial parapet's coping)
+  if (cornice) addCornice(b, outer, { top, cornice, st, th: hash });
   return { eave, floorH, wall, wallHex };
 }
 
@@ -627,13 +630,6 @@ function addCornice(b, outline, { top, cornice, st, th, edgeTops }) {
   }
 }
 
-/** Does a building of this style and roof get a cornice band? (as addKitBuilding decides) */
-export function hasCornice({ style, roof, top, bottom, holes }) {
-  const st = STYLES[style] || STYLES.c;
-  if (!st.cornice || top - bottom <= 4) return false;
-  if (roof === 'g' || roof === 'x' || roof === 'p') return false;
-  return !(st.pitched && roof == null && !(holes && holes.length));
-}
 
 function roofRGB(st, hash, roofColour) {
   let roof = toRGB(pick(st.roofs, hash >>> 8));
@@ -660,17 +656,7 @@ function addFlatRoof(b, outer, holes, { top, roof, st, style }) {
   addRoofTris(b, s, all, tris);
 }
 
-/** One flat roof over a whole row (outline of the joined houses), in the row's style. */
-export function addRowRoof(b, ring, { style, top, hash, roofColour, holes = [] }) {
-  const st = STYLES[style] || STYLES.c;
-  addFlatRoof(b, ring, holes, { top, roof: roofRGB(st, hash, roofColour), st, style });
-}
 
-/** One cornice around a whole row (outline of the joined houses), in the row's style. */
-export function addRowCornice(b, ring, { style, top, trimHash, edgeTops }) {
-  const st = STYLES[style] || STYLES.c;
-  addCornice(b, ring, { top, cornice: st.cornice, st, th: trimHash, edgeTops });
-}
 
 /**
  * A pitched roof over an outline: { eave, y(p), creases, faces } where y gives the roof height
@@ -743,121 +729,3 @@ function addRoofTris(b, s, all, tris) {
   }
 }
 
-/**
- * Walls two buildings share (row houses split along lot lines, or lidar outlines that touch):
- * for each building, per outer edge, the top of the tallest neighbour whose wall runs along it
- * (back to back, within 35 cm, over at least three quarters of the edge), or undefined.
- * buildings: [{ outer: [[x, z], …], top } | null, …]
- */
-export function sharedWalls(buildings) {
-  const links = sharedWallLinks(buildings);
-  return links.map((list) => list && list.map((ns) => (ns ? Math.max(...ns.map((o) => buildings[o].top)) : undefined)));
-}
-
-/** Like sharedWalls, but per edge the list of neighbours' indices (or undefined). */
-export function sharedWallLinks(buildings) {
-  const CELL = 5;
-  const grid = new Map();
-  const cellsOf = (e, fn) => {
-    const steps = Math.max(1, Math.ceil(e.len / 2.5));
-    let last = null;
-    for (let k = 0; k <= steps; k++) {
-      const t = k / steps;
-      const key = Math.floor((e.ax + (e.bx - e.ax) * t) / CELL) * 65536 + Math.floor((e.az + (e.bz - e.az) * t) / CELL);
-      if (key !== last) fn(key);
-      last = key;
-    }
-  };
-  const edges = buildings.map((bl, bi) => {
-    if (!bl) return null;
-    const ring = bl.outer;
-    return ring.map((p, i) => {
-      const q = ring[(i + 1) % ring.length];
-      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      return { bi, ax: p[0], az: p[1], bx: q[0], bz: q[1], len, ux: (q[0] - p[0]) / (len || 1), uz: (q[1] - p[1]) / (len || 1) };
-    });
-  });
-  for (const list of edges) {
-    if (!list) continue;
-    for (const e of list) if (e.len >= 0.5) cellsOf(e, (key) => { let l = grid.get(key); if (!l) grid.set(key, (l = [])); l.push(e); });
-  }
-  return edges.map((list, bi) => {
-    if (!list) return null;
-    let out = null;
-    list.forEach((e, i) => {
-      if (e.len < 0.5) return;
-      const seen = new Set();
-      let best = null;
-      cellsOf(e, (key) => {
-        for (const o of grid.get(key) || []) {
-          if (o.bi === bi || seen.has(o)) continue;
-          seen.add(o);
-          if (e.ux * o.ux + e.uz * o.uz > -0.97) continue; // walls back to back run opposite ways
-          // the other wall's ends: across this wall's line, and along it
-          const d1 = (o.ax - e.ax) * -e.uz + (o.az - e.az) * e.ux;
-          const d2 = (o.bx - e.ax) * -e.uz + (o.bz - e.az) * e.ux;
-          if (Math.abs(d1) > 0.35 || Math.abs(d2) > 0.35) continue;
-          const t1 = (o.ax - e.ax) * e.ux + (o.az - e.az) * e.uz;
-          const t2 = (o.bx - e.ax) * e.ux + (o.bz - e.az) * e.uz;
-          const overlap = Math.min(e.len, Math.max(t1, t2)) - Math.max(0, Math.min(t1, t2));
-          if (overlap < 0.75 * e.len) continue;
-          if (!best) best = [];
-          if (!best.includes(o.bi)) best.push(o.bi);
-        }
-      });
-      if (best) (out ||= [])[i] = best;
-    });
-    return out;
-  });
-}
-
-/**
- * Row houses side by side whose flat roofs are within 1.5 m of each other (lidar and lot splits
- * make small steps that aren't really there) get one roof height: the area-weighted mean.
- * A group never spans more than 1.5 m, so real steps (a three-storey next to a two) stay.
- * buildings: [{ outer, top, flat } | null]; links: from sharedWallLinks. Changes top in place.
- */
-export function evenRowTops(buildings, links, spread = 1.5) {
-  const n = buildings.length;
-  const parent = new Int32Array(n).map((_, i) => i);
-  const lo = buildings.map((b) => (b ? b.top : 0));
-  const hi = lo.slice();
-  const find = (i) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
-  const pairs = [];
-  links.forEach((list, i) => {
-    if (!list || !buildings[i].flat) return;
-    for (const ns of list) {
-      if (!ns) continue;
-      for (const j of ns) {
-        if (j <= i || !buildings[j].flat) continue;
-        const d = Math.abs(buildings[i].top - buildings[j].top);
-        if (d <= spread) pairs.push([d, i, j]);
-      }
-    }
-  });
-  pairs.sort((a, b) => a[0] - b[0]);
-  for (const [, i, j] of pairs) {
-    const a = find(i); const b = find(j);
-    if (a === b) continue;
-    const l = Math.min(lo[a], lo[b]); const h = Math.max(hi[a], hi[b]);
-    if (h - l > spread) continue;
-    parent[b] = a; lo[a] = l; hi[a] = h;
-  }
-  const sum = new Map();
-  buildings.forEach((b, i) => {
-    if (!b) return;
-    const r = find(i);
-    const w = Math.max(1, Math.abs(signedArea(b.outer)));
-    const s = sum.get(r) || { w: 0, t: 0 };
-    s.w += w; s.t += w * b.top;
-    sum.set(r, s);
-  });
-  let changed = 0;
-  buildings.forEach((b, i) => {
-    if (!b) return;
-    const s = sum.get(find(i));
-    const t = s.t / s.w;
-    if (Math.abs(t - b.top) > 1e-6) { b.top = t; changed++; }
-  });
-  return changed;
-}

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyBuildings } from './building-styles.mjs';
-import { useOf, styleFor, unifyRows } from '../src/building-style.js';
-import { addKitBuilding, orientedBox, wallRuns, sharedWalls, STYLES } from '../src/building-kit.js';
+import { useOf, styleFor } from '../src/building-style.js';
+import { addKitBuilding, orientedBox, wallRuns, STYLES } from '../src/building-kit.js';
 import { makeProjection } from './osm-process.mjs';
 
 const proj = makeProjection({ south: 45.225, west: -66.135, north: 45.315, east: -65.985 }).project;
@@ -130,22 +130,6 @@ test('wall stretches: slight lidar wobbles stay one wall, real corners split', (
   assert.ok(curved.length > 4);
 });
 
-test('row houses: shared walls are found, and the cornice stops square there', () => {
-  // two houses side by side (walls facing out, clockwise in x-z), sharing the wall at x = 6
-  const A = [[0, 0], [0, 10], [6, 10], [6, 0]];
-  const B = [[6, 0], [6, 10], [12, 10], [12, 0]];
-  const shared = sharedWalls([{ outer: A, top: 10 }, { outer: B, top: 11 }, null]);
-  assert.equal(shared[0][2], 11); // A's edge (6,10)-(6,0) is B's wall
-  assert.equal(shared[1][0], 10);
-  assert.equal(shared[0].filter((t) => t != null).length, 1);
-  assert.equal(shared[2], null);
-  const b = collect();
-  addKitBuilding(b, A, [], { bottom: 0, top: 10, base: 0, style: 'w', hash: 3, edgeTops: shared[0] });
-  const xs = b.v.map((p) => p.x);
-  assert.ok(Math.min(...xs) < -0.3, 'cornice on the open side');
-  assert.ok(Math.max(...xs) <= 6 + 1e-9, 'nothing sticks over the neighbour');
-});
-
 test('commercial buildings get a parapet edge', () => {
   const b = collect();
   addKitBuilding(b, [[0, 0], [0, 30], [40, 30], [40, 0]], [], { bottom: 0, top: 20, base: 0, style: 'c', hash: 5 });
@@ -173,46 +157,15 @@ test('windows: whole ones per wall, none across a corner or under the roof edge'
   }
 });
 
-test('a row split into houses keeps one flat-roof style', () => {
-  const rows = [
-    { p: rect(0, 0, 6, 10), g: 1, k: 'w', r: 'f' },
-    { p: rect(6, 0, 6, 10), g: 1, k: 'w', r: 'f' },
-    { p: rect(12, 0, 5, 10), g: 1, k: 'c', r: 'f' },
-    { p: rect(18, 0, 6, 10), g: 1, k: 'o', r: 'g' },
-  ];
-  assert.equal(unifyRows(rows), 1);
-  assert.deepEqual(rows.map((b) => b.k), ['w', 'w', 'w', 'o']);
-});
-
-test('a taller building keeps its cornice over a much lower neighbour, along the whole wall', () => {
-  const A = [[0, 0], [0, 10], [6, 10], [6, 0]];
-  // B's shared wall wobbles: three pieces, only the middle one lies on A's wall
-  const B = [[6, 0], [6, 4], [6.02, 6], [6, 10], [12, 10], [12, 0]];
-  const low = sharedWalls([{ outer: A, top: 7 }, { outer: B, top: 14 }]);
-  const b = collect();
-  addKitBuilding(b, B, [], { bottom: 0, top: 14, base: 0, style: 'w', hash: 3, edgeTops: low[1] });
-  assert.ok(Math.min(...b.v.map((p) => p.x)) < 6 - 0.3, 'cornice over the lower roof');
-  // same height: the whole wobbly wall goes without, no dashes
-  const same = sharedWalls([{ outer: [[0, 0], [0, 10], [6, 10], [6, 0]], top: 14 }, { outer: B, top: 14 }]);
-  const c = collect();
-  addKitBuilding(c, B, [], { bottom: 0, top: 14, base: 0, style: 'w', hash: 3, edgeTops: same[1] });
-  assert.ok(Math.min(...c.v.map((p) => p.x)) >= 6 - 1e-9);
-});
-
-test('row roofs within 1.5 m become one height; a real storey step stays', async () => {
-  const { sharedWallLinks, evenRowTops } = await import('../src/building-kit.js');
-  const sq = (x) => [[x, 0], [x, 10], [x + 6, 10], [x + 6, 0]];
-  const bs = [{ outer: sq(0), top: 10, flat: true }, { outer: sq(6), top: 10.8, flat: true }, { outer: sq(12), top: 13.5, flat: true }];
-  evenRowTops(bs, sharedWallLinks(bs));
-  assert.ok(Math.abs(bs[0].top - 10.4) < 1e-6 && Math.abs(bs[1].top - 10.4) < 1e-6);
-  assert.equal(bs[2].top, 13.5);
-});
-
-test('cornice rules: flat rowhouses and offices yes, pitched or low no', async () => {
-  const { hasCornice } = await import('../src/building-kit.js');
-  assert.equal(hasCornice({ style: 'w', roof: 'f', top: 10, bottom: 0 }), true);
-  assert.equal(hasCornice({ style: 'c', roof: null, top: 30, bottom: 0 }), true);
-  assert.equal(hasCornice({ style: 'w', roof: 'g', top: 10, bottom: 0 }), false);
-  assert.equal(hasCornice({ style: 'h', roof: null, top: 8, bottom: 0 }), false);
-  assert.equal(hasCornice({ style: 'b', roof: 'f', top: 3, bottom: 0 }), false);
+test('a row of houses: one building, each house painted its own colour, windows per house', () => {
+  const b = { v: [], t: [], get nv() { return this.v.length; }, vert(x, y, z, c, u, w, tile) { this.v.push({ x, y, z, c, u, tile }); return this.v.length - 1; }, tri(a, c, d) { this.t.push([a, c, d]); } };
+  // a 20 m front split at x = 10 between two lots (walls facing out: clockwise in x-z)
+  const ring = [[0, 0], [0, 10], [10, 10], [20, 10], [20, 0], [10, 0]];
+  const houses = [0, 0, 1, 1, 1, 0];
+  addKitBuilding(b, ring, [], { bottom: 0, top: 9, base: 0, style: 'w', hash: 11, houses });
+  const front = b.v.filter((p) => p.tile === STYLES.w.wall && Math.abs(p.z - 10) < 1e-9);
+  const left = front.filter((p) => p.x < 10 - 1e-9).map((p) => p.c.join());
+  const right = front.filter((p) => p.x > 10 + 1e-9).map((p) => p.c.join());
+  assert.ok(left.length && right.length);
+  assert.ok(!left.some((c) => right.includes(c)), 'the two houses differ in colour');
 });

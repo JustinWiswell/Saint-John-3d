@@ -10,7 +10,7 @@ import { processOverpass, makeProjection } from './osm-process.mjs';
 import { downloadParcels, parcelsToMap } from './parcels.mjs';
 import { classifyBuildings } from './building-styles.mjs';
 import { measureRoofs } from './roof-shapes.mjs';
-import { splitRows } from './split-rows.mjs';
+import { markHouses } from './split-rows.mjs';
 import { sampleRoofColours, ORTHO_ATTRIBUTION } from './roof-colours.mjs';
 import { processTraffic } from './traffic-process.mjs';
 import { downloadTerrain, fitWater, encodeHeights, sampleDecks, TERRAIN_ATTRIBUTION } from './terrain.mjs';
@@ -157,9 +157,8 @@ try {
 }
 // One piece per lot where a lidar outline covers a row of attached houses
 if (parcelsMap) {
-  const r = splitRows(map.buildings, parcelsMap.parcels);
-  map.buildings = r.buildings;
-  console.log(`Rows split by lot lines: ${r.split} outlines into ${r.pieces} houses`);
+  const r = markHouses(map.buildings, parcelsMap.parcels);
+  console.log(`Rows marked by lot lines: ${r.marked} outlines hold ${r.houses} houses`);
 }
 // Real roof shapes (flat or pitched, which way the ridge runs) from the lidar surface model
 try {

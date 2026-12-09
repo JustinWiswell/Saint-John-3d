@@ -82,27 +82,3 @@ export function ringStats(flat) {
   return { area: Math.abs(a / 2), x: cx / (3 * a), y: cy / (3 * a) };
 }
 
-/**
- * Houses split from one row (same `g`) with flat roofs take the row's most common style
- * (by floor area), so a terrace reads as one: same wall pattern, a cornice along all of it.
- * Pitched pieces keep their own. Returns how many pieces changed.
- */
-export function unifyRows(buildings) {
-  const groups = new Map();
-  for (const b of buildings) {
-    if (b.g == null || !b.k || b.r === 'g' || b.r === 'x' || b.r === 'p') continue;
-    if (!'bwch'.includes(b.k)) continue;
-    let l = groups.get(b.g);
-    if (!l) groups.set(b.g, (l = []));
-    l.push(b);
-  }
-  let changed = 0;
-  for (const list of groups.values()) {
-    if (list.length < 2) continue;
-    const w = {};
-    for (const b of list) w[b.k] = (w[b.k] || 0) + ringStats(b.p).area;
-    const k = Object.keys(w).sort((a, c) => w[c] - w[a])[0];
-    for (const b of list) if (b.k !== k) { b.k = k; changed++; }
-  }
-  return changed;
-}
