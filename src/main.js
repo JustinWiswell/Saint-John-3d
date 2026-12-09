@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
-import { ground } from './ground.js';
+import { ground, onGround } from './ground.js';
 import { Car } from './car.js';
 import { ParcelLayer, pointIn } from './parcels.js';
 import { VehicleSparkle } from './vehicle-sparkle.js';
@@ -10,6 +10,12 @@ import { TrafficLayer } from './traffic.js';
 import { createTelegraph } from './telegraph.js';
 import { localSeconds } from './traffic-sim.js';
 import { NeighbourhoodLabels } from './labels.js';
+import { Gulls } from './gulls.js';
+import { Search } from './search.js';
+import { LayersMenu, VacantLayer } from './layers.js';
+import { BulkLayer } from './bulk.js';
+import { isVacant } from './vacant.js';
+import mapConfig from '../map.config.json';
 
 const $ = (id) => document.getElementById(id);
 const SKY = 0xa9c8e8;
@@ -46,7 +52,7 @@ scene.add(car.object);
 const parcels = new ParcelLayer(scene);
 let propertyOn = false;
 const traffic = new TrafficLayer(scene);
-let trafficOn = false; // the Traffic controls are open (vehicles themselves always run)
+const gulls = new Gulls(scene);
 let following = false; // camera follows the train
 const lastFollow = new THREE.Vector3();
 
@@ -87,7 +93,7 @@ function toast(msg, ms = 2500) {
   toastTimer = setTimeout(() => show('toast', false), ms);
 }
 // The yellow hint pill shows for 4.5 s, then fades away. It says "tap a building or lot" once at
-// startup, and explains the time controls each time 🚆 Traffic opens.
+// startup, and carries short messages after that (a ship has left, a street's name...).
 let hintTimer = 0;
 function showHint(on, stay = false, text = null) {
   const el = $('prop-hint');
@@ -107,7 +113,8 @@ function setMode(m) {
   show('place-ui', m === 'place');
   show('drive-ui', m === 'drive');
   if (m !== 'map') showHint(false);
-  show('traffic-bar', m === 'map' && trafficOn);
+  if (m !== 'map') search.close();
+  if (m !== 'map') layers.close();
   show('time-bar', m === 'map' && traffic.loaded);
   if (m !== 'map' && following) setFollowing(false);
   if (m !== 'map') closeCard();
@@ -157,6 +164,7 @@ async function load() {
     $('loading-label').textContent = label;
   });
   if (data.origin) labels = new NeighbourhoodLabels(canvas, data.origin);
+  try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
   if (data.generated) $('data-date').textContent = `Data from ${data.generated.slice(0, 10)}.`;
   if (data.name) document.title = `${data.name} Digital Twin`;
 
@@ -188,10 +196,8 @@ $('btn-place-centre').addEventListener('click', () => {
 });
 
 // ---------- simulated traffic ----------
-// Trains, ships, tugs and the ferry always run quietly in the background at real-time pace, with
-// no controls showing, so the property finder stays clean but the city feels alive. Taps go to
-// lots and buildings. Tapping 🚆 Traffic opens the controls (scrub, follow, 🛳) and lets a tap on a
-// vehicle follow it; closing them brings the clock back to now.
+// Ships, trains, trucks, buses and cranes always run on the main view, alongside the lots. A tap
+// squarely on one follows it; anywhere else picks the lot. 🔍 finds them by name too.
 let trafficLoading = null;
 function startTraffic() {
   if (!trafficLoading) {
@@ -201,25 +207,6 @@ function startTraffic() {
   }
   return trafficLoading;
 }
-async function setTraffic(on) {
-  if (on && !traffic.loaded) {
-    $('btn-traffic').textContent = '🚆 Loading…';
-    const ok = await startTraffic();
-    $('btn-traffic').textContent = '🚆 Traffic';
-    if (!ok) { toast('Traffic data is not available in this version of the map.'); return; }
-  }
-  if (on) {
-    if (traffic.vehicles.length) showHint(mode === 'map', false, 'Tap a train, ship or truck to follow it');
-    else toast('No railway, port or ferry found in the map area.');
-  } else {
-    showHint(false);
-    setFollowing(false); // the clock is separate now: it stays wherever it was set
-  }
-  trafficOn = on;
-  $('btn-traffic').classList.toggle('on', on);
-  show('traffic-bar', mode === 'map' && on);
-}
-$('btn-traffic').addEventListener('click', () => setTraffic(!trafficOn));
 // Time: a ship's engine-order telegraph (see telegraph.js). Push the lever towards AHEAD and time
 // runs forward, towards ASTERN and it runs back; let go and it springs back to STOP (real time) from
 // wherever time got to. Tap the clock to come back to now.
@@ -272,7 +259,7 @@ function hopTo(e) {
   traffic.jumpTo(hopAt(e));
   traffic.update();
   const ship = traffic.vehicles.find((v) => v.state?.c === e.c);
-  if (ship) { if (!trafficOn) setTraffic(true); follow(ship, true); }
+  if (ship) follow(ship, true);
   lastClock = '';
   updateTrafficClock();
   updateHops();
@@ -285,9 +272,9 @@ $('traffic-time').addEventListener('click', () => {
   lastClock = '';
   updateTrafficClock();
 });
-// Following: tap a train or ship (or 🔍) and the view paces it, with a magenta glow and a small
-// card saying what it is. Drag, pinch or twist to look around: it stays selected and the view
-// keeps pace from wherever you put it. 🔍 re-centres, then moves on to the next one; ✕ stops.
+// Following: tap a train or ship (or find it with 🔍) and the view paces it, with a magenta glow
+// and a small card saying what it is. Drag, pinch or twist to look around: it stays selected and
+// the view keeps pace from wherever you put it. ✕ stops.
 let followed = null;
 let vehicleSparkle = null; // magenta sparkles around the followed ship or crane
 function setFollowing(on, vehicle = null) {
@@ -296,7 +283,6 @@ function setFollowing(on, vehicle = null) {
   followed = on ? vehicle : null;
   if (followed) followed.setHighlight(true);
   vehicleSparkle?.set(followed);
-  $('btn-find-train').classList.toggle('on', on);
   controls.zoomToCursor = !on; // zoom towards the middle while following, not towards a finger
   show('veh-card', on);
   if (on) updateCard(true);
@@ -322,18 +308,6 @@ function centred() {
   const p = clampToMap(followed.position());
   return Math.hypot(controls.target.x - p.x, controls.target.z - p.z) < 20;
 }
-$('btn-find-train').addEventListener('click', () => {
-  const list = traffic.vehicles;
-  if (!list.length) { toast('Nothing moving on this map.'); return; }
-  if (following && !centred()) { follow(followed, true); return; } // looked around: re-centre
-  // next vehicle that is on the map right now (trains first, then ships), or the first one
-  const start = following ? list.indexOf(followed) + 1 : 0;
-  for (let k = 0; k < list.length; k++) {
-    const v = list[(start + k) % list.length];
-    if (v.visible) { follow(v); return; }
-  }
-  follow(list[0]);
-});
 $('veh-close').addEventListener('click', () => setFollowing(false));
 let cardText = '';
 function updateCard(force = false) {
@@ -386,7 +360,7 @@ function backTo(where, msg) {
   setFollowing(false);
   const off = camera.position.clone().sub(controls.target);
   if (off.length() > 900) off.setLength(900);
-  fly = { t: 0, fromTarget: controls.target.clone(), fromPos: camera.position.clone(), toTarget: where.clone(), toPos: where.clone().add(off) };
+  startFly(where.clone(), where.clone().add(off));
   if (msg) showHint(true, false, msg); // same yellow pill as the other hints, fades after 4.5 s
 }
 function followVehicle() {
@@ -451,6 +425,7 @@ const money2 = (v) => (v == null ? '—' : v.toLocaleString('en-CA', { style: 'c
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const niceDate = (t) => new Date(`${t}T12:00:00`).toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' });
 const titleCase = (t) => String(t || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
+const bulk = new BulkLayer(scene, parcels, world); // 🗂 Bulk transactions layer + the deals on the property card
 
 async function startProperty() {
   const hint = $('prop-hint');
@@ -463,18 +438,22 @@ async function startProperty() {
     showHint(false);
     return;
   }
+  await bulk.load(`${import.meta.env.BASE_URL}data/bulk.json`);
   propertyOn = true;
   parcels.setVisible(true);
-  hint.textContent = 'Tap a building or lot for its tax info';
+  layers.start();
+  hint.textContent = 'Tap a building or lot for its tax info, or a ship, train or bus to follow it';
   showHint(mode === 'map');
 }
 $('prop-close').addEventListener('click', closeCard);
 function closeCard() {
   show('prop-card', false);
   parcels.clearHighlight();
+  bulk.showDeal(null);
 }
 
-function showProperty(x, z, building = null) {
+function showProperty(x, z, building = null, closer = Infinity) {
+  clearStreet();
   const hit = parcels.pick(x, z);
   if (!hit) {
     closeCard();
@@ -489,9 +468,10 @@ function showProperty(x, z, building = null) {
     ['Account (PAN)', esc(p.n)],
   ];
   let html = `<h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
-  if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}</div>`;
+  if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}${isVacant(p.d) ? ' <span class="tag-vacant">Vacant land</span>' : ''}</div>`;
   html += mapButtons(p, x, z);
   html += `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+  html += bulkDealsHtml(p, hit.units);
   if (hit.units.length) {
     const u = hit.units.slice().sort((a, b) => String(a.a).localeCompare(String(b.a), 'en', { numeric: true }));
     const totV = u.reduce((t, x) => t + (x.v || 0), 0);
@@ -504,6 +484,9 @@ function showProperty(x, z, building = null) {
   const date = parcels.data.generated ? ` Data downloaded ${parcels.data.generated.slice(0, 10)}.` : '';
   html += `<div class="src">Source: Service New Brunswick property assessment, Open Government Licence – New Brunswick.${date}</div>`;
   $('prop-body').innerHTML = html;
+  for (const a of $('prop-body').querySelectorAll('a.bulk-go')) a.addEventListener('click', (e) => { e.preventDefault(); goToPan(a.dataset.pan); });
+  // outline the rest of this lot's newest bulk deal
+  bulk.showDeal(bulkDealsOf(p, hit.units)[0]?.i ?? null);
   show('prop-card', true);
   $('prop-card').scrollTop = 0;
 
@@ -518,24 +501,164 @@ function showProperty(x, z, building = null) {
   if (Math.max(lotBox.max.x - lotBox.min.x, lotBox.max.z - lotBox.min.z) > LARGE_LOT) pts = [new THREE.Vector3(x, ground.heightAt(x, z), z)];
   if (building) for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, building.top, bz));
   if (following) setFollowing(false);
-  frameSelection(pts);
+  frameSelection(pts, closer);
 }
 
-/** With the Traffic controls closed, a tap squarely on a ship (not near it) still picks the ship. */
-function tapShip(x, y, r) {
-  const v = traffic.pick(camera, x, y, r.width, r.height, 22, { shipsOnly: true });
+// ---------- bulk transactions on the property card ----------
+const BULK_LIST = 25; // other properties listed per deal before "and N more"
+
+/** Bulk deals of a lot's account, and of the condo units in it, newest first. */
+function bulkDealsOf(p, units = []) {
+  if (!bulk.data) return [];
+  const seen = new Map();
+  for (const pan of [p.n, ...units.map((u) => u.n)]) for (const d of bulk.dealsFor(pan)) if (!seen.has(d.i)) seen.set(d.i, d);
+  return [...seen.values()].sort((a, b) => (a.t < b.t ? 1 : a.t > b.t ? -1 : 0));
+}
+
+function bulkDealsHtml(p, units) {
+  const deals = bulkDealsOf(p, units);
+  if (!deals.length) return '';
+  const addrOf = new Map();
+  const descOf = new Map();
+  for (const x of [...parcels.data.parcels, ...parcels.data.units]) if (!addrOf.has(x.n)) { addrOf.set(x.n, x.a); descOf.set(x.n, x.d); }
+  let html = '<div class="bulk">';
+  for (const d of deals) {
+    const mine = new Set([p.n, ...units.map((u) => u.n)]);
+    const others = d.n.filter((n) => !mine.has(n));
+    const here = d.n.length - others.length;
+    html += `<div class="deal"><b><span class="dot" style="background:${d.colour}"></span>Bulk sale · ${d.n.length} properties</b>`;
+    html += `<div class="sub">${money(d.v)} on ${niceDate(d.t)}, the same price recorded for each property${here > 1 ? ` (${here} of them here)` : ''}</div>`;
+    if (others.length) {
+      html += '<ul>';
+      for (const n of others.slice(0, BULK_LIST)) {
+        const a = addrOf.get(n) ?? bulk.data.off?.[n];
+        const name = esc(titleCase(a) || 'No street address');
+        const desc = descOf.get(n) ? ` <small>${esc(titleCase(descOf.get(n)))}</small>` : '';
+        html += addrOf.has(n)
+          ? `<li><a href="#" class="bulk-go" data-pan="${esc(n)}">${name}</a>${desc}</li>`
+          : `<li>${name} <small>(off the map)</small></li>`;
+      }
+      if (others.length > BULK_LIST) html += `<li>…and ${others.length - BULK_LIST} more</li>`;
+      html += '</ul>';
+    }
+    html += '</div>';
+  }
+  return html + '</div>';
+}
+
+/** Fly to another property in a bulk deal and open its card. */
+function goToPan(pan) {
+  const at = bulk.placeOf(pan);
+  if (!at) return;
+  showProperty(at[0], at[1], buildingOnLot(at[0], at[1]), ADDRESS_VIEW);
+}
+
+/**
+ * A tap squarely on a vehicle (within about a fingertip of it on screen) follows it; a tap anywhere
+ * else goes to the lot under it. Ships get a little more room (they sit over big harbour lots), and
+ * cranes and the terminal a little less (they stand on the yard's lots), see traffic.pick.
+ */
+const VEHICLE_TAP_PX = 24;
+function tapVehicle(x, y, r) {
+  if (!traffic.loaded) return false;
+  const v = traffic.pick(camera, x, y, r.width, r.height, VEHICLE_TAP_PX);
   if (!v) return false;
-  setTraffic(true);
   closeCard();
   follow(v, true);
   return true;
 }
-function tapVehicle(x, y, r) {
-  const v = traffic.pick(camera, x, y, r.width, r.height, 36);
-  if (!v) return false;
+
+// ---------- 🔍 search: addresses, streets and vehicles ----------
+const search = new Search({
+  parcels,
+  world,
+  vehicles: () => {
+    if (!traffic.loaded) return [];
+    const extra = [...(traffic.trucks?.visibleTrucks() || []), ...(traffic.terminal?.tractors?.visibleTrucks() || []), ...(traffic.buses?.visibleBuses() || [])];
+    return [...traffic.vehicles, ...extra, ...(gulls.gary ? [gulls.gary] : [])].filter((v) => v.visible && v.name && !v.position().offMap);
+  },
+  statusOf: (v) => traffic.statusOf(v),
+  onPick: (it) => {
+    if (it.type === 'vehicle') {
+      clearStreet(); closeCard(); follow(it.v, true);
+      // Gary is small: come in close, in front of him (so his tie shows) and high enough that he sits below the card
+      if (it.v.isGull) { const h = it.v.heading?.() ?? 0; camera.position.copy(controls.target).add(new THREE.Vector3(Math.sin(h) * 40, 57, Math.cos(h) * 40)); controls.update(); }
+      return;
+    }
+    if (it.type === 'address') { clearStreet(); showProperty(it.x, it.z, buildingOnLot(it.x, it.z), ADDRESS_VIEW); return; }
+    showStreet(it);
+  },
+});
+const SEARCH_DIST = 320; // metres from the camera to a searched street (it zooms out to fit a long one)
+// A searched address lands at the view Justin picked (69 Dufferin Ave): about 85 m from the lot,
+// looking down at 48 degrees from straight overhead, the house and its neighbours filling the screen.
+const ADDRESS_VIEW = { dist: 85, tilt: 48 * (Math.PI / 180) };
+$('btn-search').addEventListener('click', () => { layers.close(); if (search.open) search.close(); else search.show(); });
+
+// ---------- 🗂 Layers: extra things drawn on the map, switched on and off ----------
+const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), list: $('layers-list') });
+layers.add(new VacantLayer(scene, parcels));
+layers.add(bulk);
+$('btn-layers').addEventListener('click', () => { search.close(); showHint(false); });
+$('layers-close').addEventListener('click', () => layers.close());
+// tapping or dragging the map closes the search panel (the keyboard goes away with it)
+let dismissTap = null; // the tap that closed the search panel only closes it
+canvas.addEventListener('pointerdown', (e) => {
+  if (search.open) { search.close(); dismissTap = e.pointerId; }
+  if (layers.open) { layers.close(); dismissTap = e.pointerId; }
+});
+
+/** The building standing on a point, for outlining it with the lot (or null). */
+function buildingOnLot(x, z) {
+  raycaster.set(new THREE.Vector3(x, 2000, z), new THREE.Vector3(0, -1, 0));
+  const hits = raycaster.intersectObjects(world.buildingMeshes, false);
+  return hits.length ? world.buildingAt(hits[0].point.x, hits[0].point.y, hits[0].point.z) : null;
+}
+
+// A street found by search: a magenta band along it, and the view framed on the whole street.
+let streetMark = null;
+const streetMat = onGround(new THREE.MeshBasicMaterial({ color: 0xff1fcf, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide }), 0.004);
+function clearStreet() {
+  if (!streetMark) return;
+  scene.remove(streetMark);
+  streetMark.geometry.dispose();
+  streetMark = null;
+}
+function showStreet(st) {
+  clearStreet();
   closeCard();
-  follow(v, true);
-  return true;
+  if (following) setFollowing(false);
+  const pos = [];
+  const pts = [];
+  const STEP = 10; // metres: the band follows the hills this finely
+  for (const r of st.roads) {
+    const hw = Math.max(3, (r.w || 6) / 2 + 1);
+    const p = r.p;
+    for (let k = 2; k < p.length; k += 2) {
+      const ax = p[k - 2] / 10; const az = -p[k - 1] / 10; const bx = p[k] / 10; const bz = -p[k + 1] / 10;
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 0.01) continue;
+      const nx = -(bz - az) / len * hw; const nz = (bx - ax) / len * hw;
+      const n = Math.max(1, Math.ceil(len / STEP));
+      for (let i = 0; i < n; i++) {
+        const x0 = ax + ((bx - ax) * i) / n; const z0 = az + ((bz - az) * i) / n;
+        const x1 = ax + ((bx - ax) * (i + 1)) / n; const z1 = az + ((bz - az) * (i + 1)) / n;
+        const y0 = (ground.deckAt(x0, z0, 'road') ?? ground.heightAt(x0, z0)) + 0.6;
+        const y1 = (ground.deckAt(x1, z1, 'road') ?? ground.heightAt(x1, z1)) + 0.6;
+        pos.push(x0 + nx, y0, z0 + nz, x0 - nx, y0, z0 - nz, x1 + nx, y1, z1 + nz,
+          x0 - nx, y0, z0 - nz, x1 - nx, y1, z1 - nz, x1 + nx, y1, z1 + nz);
+        if (i === 0) pts.push(new THREE.Vector3(x0, y0, z0));
+      }
+      pts.push(new THREE.Vector3(bx, ground.heightAt(bx, bz), bz));
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  streetMark = new THREE.Mesh(geo, streetMat);
+  streetMark.renderOrder = 2;
+  scene.add(streetMark);
+  showHint(true, false, st.label);
+  frameSelection(pts, SEARCH_DIST);
 }
 
 /** "Open in Maps" buttons: Apple Maps first on iPhone/iPad, Google Maps everywhere. */
@@ -562,7 +685,7 @@ function openArea() {
     a.top = Math.max(a.top, el.getBoundingClientRect().bottom);
   }
   const card = $('prop-card').getBoundingClientRect();
-  if (card.width > W * 0.6) a.bottom = Math.min(a.bottom, card.top); // phone: card along the bottom
+  if (!card.width) { /* no card open (a street from search): the whole screen below the top bar */ } else if (card.width > W * 0.6) a.bottom = Math.min(a.bottom, card.top); // phone: card along the bottom
   else a.right = Math.min(a.right, card.left); // wide screen: card on the right
   const m = 18; // breathing room around the selection
   return { left: a.left + m, top: a.top + m, right: a.right - m, bottom: a.bottom - m, W, H };
@@ -570,7 +693,11 @@ function openArea() {
 const flyCam = new THREE.PerspectiveCamera();
 const flyRay = new THREE.Raycaster();
 const LARGE_LOT = 600; // metres across: bigger lots are framed at the tap, not as a whole
-function frameSelection(pts) {
+/**
+ * Glide so pts sit in the open area. Never zooms in, unless closer is given (search results).
+ * closer may be a distance in metres, or a view { dist, tilt } to land at that height and angle.
+ */
+function frameSelection(pts, closer = Infinity) {
   if (!pts.length) return;
   const area = openArea();
   if (area.right - area.left < 40 || area.bottom - area.top < 40) return;
@@ -579,8 +706,18 @@ function frameSelection(pts) {
   const box = new THREE.Box3().setFromPoints(pts);
   const centre = box.getCenter(new THREE.Vector3());
   const dir = camera.position.clone().sub(controls.target);
-  let dist = dir.length();
-  dir.normalize();
+  let dist;
+  if (typeof closer === 'object') {
+    // a set view: keep the compass heading, set the tilt and the distance
+    const sph = new THREE.Spherical().setFromVector3(dir);
+    sph.phi = closer.tilt;
+    sph.radius = 1;
+    dir.setFromSpherical(sph);
+    dist = closer.dist;
+  } else {
+    dist = Math.min(dir.length(), closer);
+    dir.normalize();
+  }
   const target = controls.target.clone();
   flyCam.copy(camera);
   const hit = new THREE.Vector3();
@@ -611,19 +748,43 @@ function frameSelection(pts) {
     if (scale <= 1 || dist >= controls.maxDistance) break;
     dist = Math.min(controls.maxDistance, dist * scale * 1.08);
   }
+  startFly(target, target.clone().addScaledVector(dir, dist));
+}
+/**
+ * A smooth camera glide. The view swings round (tilt, heading) and zooms evenly rather than
+ * sliding in a straight line, and a long hop across the city rises up and comes back down, like a
+ * plane, so you can see where you're going. Longer hops take a little longer (0.7 to 1.6 s).
+ */
+const sphA = new THREE.Spherical();
+const sphB = new THREE.Spherical();
+function startFly(toTarget, toPos) {
+  const fromTarget = controls.target.clone();
+  sphA.setFromVector3(camera.position.clone().sub(fromTarget));
+  sphB.setFromVector3(toPos.clone().sub(toTarget));
+  let dTheta = sphB.theta - sphA.theta; // turn the short way round
+  if (dTheta > Math.PI) dTheta -= 2 * Math.PI;
+  if (dTheta < -Math.PI) dTheta += 2 * Math.PI;
+  const travel = Math.hypot(toTarget.x - fromTarget.x, toTarget.z - fromTarget.z);
+  const high = Math.max(sphA.radius, sphB.radius);
   fly = {
     t: 0,
-    fromTarget: controls.target.clone(),
-    fromPos: camera.position.clone(),
-    toTarget: target,
-    toPos: target.clone().addScaledVector(dir, dist),
+    dur: 0.7 + 0.9 * Math.min(1, travel / 2500),
+    fromTarget, toTarget,
+    r0: sphA.radius, r1: sphB.radius, p0: sphA.phi, p1: sphB.phi, th0: sphA.theta, dth: dTheta,
+    rise: Math.max(0, Math.min(travel * 0.45, controls.maxDistance) - high), // extra height mid-hop
   };
 }
+const flySph = new THREE.Spherical();
 function updateFly(dt) {
-  fly.t = Math.min(1, fly.t + dt / 0.7);
-  const e = 1 - (1 - fly.t) ** 3; // ease out
+  fly.t = Math.min(1, fly.t + dt / fly.dur);
+  const t = fly.t;
+  const e = t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2; // ease in and out
   controls.target.lerpVectors(fly.fromTarget, fly.toTarget, e);
-  camera.position.lerpVectors(fly.fromPos, fly.toPos, e);
+  // zoom evenly (a step in, or out, looks the same at any height), plus the rise for a long hop
+  flySph.radius = fly.r0 * (fly.r1 / fly.r0) ** e + fly.rise * Math.sin(Math.PI * e);
+  flySph.phi = fly.p0 + (fly.p1 - fly.p0) * e;
+  flySph.theta = fly.th0 + fly.dth * e;
+  camera.position.setFromSpherical(flySph).add(controls.target);
   if (fly.t >= 1) fly = null;
 }
 canvas.addEventListener('wheel', () => { fly = null; }, { passive: true });
@@ -640,7 +801,8 @@ function groundPoint(ndcX, ndcY) {
  */
 function followGround(dt) {
   const t = controls.target;
-  const want = ground.heightAt(t.x, t.z);
+  // following Gary: keep the view on him up in the air, not on the ground under him
+  const want = following && followed?.height ? followed.height() : ground.heightAt(t.x, t.z);
   const dy = (want - t.y) * (1 - Math.exp(-dt * 6));
   t.y += dy;
   camera.position.y += dy;
@@ -681,7 +843,8 @@ canvas.addEventListener('pointerdown', (e) => {
   down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
 });
 canvas.addEventListener('pointerup', (e) => {
-  const tapMode = mode === 'place' || (mode === 'map' && ((propertyOn && parcels.loaded) || trafficOn));
+  const tapMode = mode === 'place' || (mode === 'map' && ((propertyOn && parcels.loaded) || traffic.loaded));
+  if (dismissTap === e.pointerId) { dismissTap = null; down = null; return; }
   if (!tapMode || !down || down.id !== e.pointerId) return;
   const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
   if (moved < 10 && performance.now() - down.t < 600) {
@@ -691,10 +854,9 @@ canvas.addEventListener('pointerup', (e) => {
     if (mode === 'place') {
       const p = groundPoint(nx, ny);
       if (p) tryPlace(p.x, p.z);
-    } else if (trafficOn && tapVehicle(e.clientX - r.left, e.clientY - r.top, r)) {
-      // tapped a train or ship: follow it
-    } else if (!trafficOn && traffic.loaded && tapShip(e.clientX - r.left, e.clientY - r.top, r)) {
-      // controls closed, but the tap landed right on a ship: open them and follow it
+    } else if (tapVehicle(e.clientX - r.left, e.clientY - r.top, r)) {
+      // tapped a ship, train, truck, bus or crane: follow it
+      clearStreet();
     } else if (propertyOn && parcels.loaded) {
       // a tap on a roof means the lot under that roof
       raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
@@ -728,7 +890,10 @@ document.querySelectorAll('.ctl').forEach((btn) => {
 });
 const keys = new Set();
 const KEYMAP = { ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' };
-window.addEventListener('keydown', (e) => { if (KEYMAP[e.code]) { keys.add(KEYMAP[e.code]); e.preventDefault(); } });
+// Only while driving, and never while typing in a box (the search field): there, W A S D and the
+// arrows are letters and cursor keys, not the car's controls.
+const typing = (e) => e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+window.addEventListener('keydown', (e) => { if (mode === 'drive' && !typing(e) && KEYMAP[e.code]) { keys.add(KEYMAP[e.code]); e.preventDefault(); } });
 window.addEventListener('keyup', (e) => keys.delete(KEYMAP[e.code]));
 window.addEventListener('blur', () => { keys.clear(); held.clear(); });
 const isDown = (n) => held.has(n) || keys.has(n);
@@ -835,15 +1000,14 @@ renderer.setAnimationLoop(() => {
     if (frame % 15 === 7) world.updateDetails(controls.target.x, controls.target.z, dist < 1100);
     if (labels) labels.update(camera, canvas.clientWidth, canvas.clientHeight);
   }
+  gulls.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target));
   traffic.update(); // always running (does nothing until loaded)
   if (traffic.loaded) {
     if (frame % (scrub ? 3 : 10) === 0) { updateTrafficClock(); updateHops(); }
   }
-  if (trafficOn) {
-    if (following && mode === 'map') followVehicle();
-    if (frame % 10 === 0) updateCard();
-  }
+  if (following && mode === 'map') followVehicle();
+  if (following && frame % 10 === 0) updateCard();
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { world, ground, car, camera, controls, scene, renderer, parcels, traffic, THREE };
+window.__app = { world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, THREE };

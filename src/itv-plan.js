@@ -307,3 +307,28 @@ export function itvPlan(layout, { Tc, N, serviceAt, stopMin = 32 }) {
   };
   return { m, C, Kr, D, at, trip, svc, bayOf, layout: L, B, stop: Kr - detour };
 }
+
+/**
+ * The terminal's stack columns (every spot a pile of boxes can stand): { x, z, ang, slots:
+ * indices of its tiers in the order the stacks fill }. Worked out once per terminal.
+ */
+export function stackColumns(T) {
+  if (T.columns) return T.columns;
+  const map = new Map();
+  (T.slots || []).forEach((sl, i) => {
+    const key = `${sl.x.toFixed(1)},${sl.z.toFixed(1)}`;
+    let c = map.get(key);
+    if (!c) { c = { x: sl.x, z: sl.z, ang: sl.ang, slots: [] }; map.set(key, c); }
+    c.slots.push(i);
+  });
+  T.columns = [...map.values()];
+  return T.columns;
+}
+
+/** Boxes standing in a stack column now. */
+export function filledIn(T, col) {
+  const n = T.stacks.count;
+  let k = 0;
+  for (const i of col.slots) if (i < n) k++;
+  return k;
+}

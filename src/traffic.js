@@ -18,6 +18,7 @@ import { ground, onGround, decksFromData } from './ground.js';
 import { joinLines } from './world.js';
 import { Terminal } from './terminal.js';
 import { TruckFleet } from './trucks.js';
+import { BusFleet } from './buses.js';
 
 // Live ship calls worked out from the free Open Waters AIS feed every 15 minutes by a GitHub
 // Action (scripts/live-ships.mjs), kept on the repo's live-data branch. Public data, no key.
@@ -351,15 +352,31 @@ export class TrafficLayer {
     this.vehicles = [];
   }
 
-  async load(url, liveUrl = LIVE_URL) {
+  async load(url, liveUrl = LIVE_URL, transitUrl = url.replace(/traffic\.json$/, 'transit.json')) {
     // 'no-cache' = check with the server for a newer copy (cheap if unchanged), so an update to the
     // data shows up straight away instead of after GitHub Pages' 10-minute browser cache.
-    const [res, live] = await Promise.all([fetch(url, { cache: 'no-cache' }), liveUrl ? fetchLive(liveUrl) : null]);
+    const [res, live, transit] = await Promise.all([
+      fetch(url, { cache: 'no-cache' }),
+      liveUrl ? fetchLive(liveUrl) : null,
+      // Saint John Transit's routes and timetable (optional: no file = no buses)
+      transitUrl ? fetch(transitUrl, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null,
+    ]);
     if (!res.ok) throw new Error(`Traffic data not found (${res.status})`);
     this.live = live;
     this.build(await res.json());
+    if (transit?.blocks?.length) {
+      try {
+        this.buses = new BusFleet(this, transit);
+        this.vehicles.push(this.buses);
+      } catch (err) {
+        console.warn('Buses unavailable', err);
+      }
+    }
     this.loaded = true;
   }
+
+  /** Bus route lines on (Traffic controls open) or off. */
+  showBusRoutes(on) { this.buses?.showLines(on); }
 
   build(data) {
     this.data = data;
@@ -725,7 +742,7 @@ export class TrafficLayer {
     const p = new THREE.Vector3();
     let best = null;
     let bd = maxPx;
-    const trucks = shipsOnly ? [] : [...(this.trucks?.visibleTrucks() || []), ...(this.terminal?.tractors?.visibleTrucks() || [])];
+    const trucks = shipsOnly ? [] : [...(this.trucks?.visibleTrucks() || []), ...(this.terminal?.tractors?.visibleTrucks() || []), ...(this.buses?.visibleBuses() || [])];
     for (const v of [...this.vehicles, ...trucks]) {
       const ship = v instanceof Ship;
       if (shipsOnly && !ship) continue;

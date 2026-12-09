@@ -3,15 +3,55 @@
   "comment": "Area pulled from OpenStreetMap at build time. south,west,north,east in degrees. Bigger areas load slower on phones.",
   "bbox": { "south": 45.225, "west": -66.135, "north": 45.315, "east": -65.985 },
   "start": { "lat": 45.2733, "lon": -66.0633 },
+  "gulls": {
+    "comment": "Dec 8: Justin: many seagulls roost on the port warehouse roofs close to the Harbour Bridge. These are the four big DP World warehouses on the north pier, beside the bridge's west end (a point on each roof, [lat, lon]); count gulls are spread over them by roof area. Now and then a few take off, circle over the harbour (circles: centre [lat, lon] and radius in metres, all over water) and come back to land.",
+    "count": 220,
+    "roofs": [[45.265999, -66.072912], [45.2671, -66.072408], [45.263322, -66.072253], [45.265091, -66.070742]],
+    "circles": [
+      { "centre": [45.2697, -66.0705], "radius": 90 },
+      { "centre": [45.2668, -66.0645], "radius": 70 },
+      { "centre": [45.2702, -66.0758], "radius": 60 },
+      { "name": "Market Slip and the Uptown waterfront", "centre": [45.2712, -66.0675], "radius": 90, "alt": [55, 70] },
+      { "name": "over Uptown (above its tallest towers, about 90 m)", "centre": [45.2735, -66.0605], "radius": 160, "alt": [105, 125] },
+      { "name": "Courtenay Bay", "centre": [45.2705, -66.0480], "radius": 120, "alt": [30, 45] },
+      { "name": "North End", "centre": [45.2830, -66.0660], "radius": 170, "alt": [55, 75] },
+      { "name": "Long Wharf and the harbour by the North End", "centre": [45.2765, -66.0705], "radius": 110, "alt": [40, 55] }
+    ],
+    "gary": {
+      "comment": "Dec 8: Justin: one of the seagulls should have a tie; his name is Gary and he is in the search list, and now and then a speech bubble that says it forgot its briefcase. The flock gull nearest 'near' (the north-west corner of the warehouse roof closest to the Harbour Bridge's west end), facing the bridge, never flies off. Bubble shows for showFor seconds every 'every' seconds when zoomed in.",
+      "near": [45.26685, -66.07385],
+      "face": [45.2675, -66.0745],
+      "name": "Gary",
+      "says": "I forgot my briefcase!",
+      "every": 12,
+      "showFor": 4.5
+    },
+    "scatter": {
+      "comment": "Dec 8: Justin: other areas should have some gulls too, not a whole flock, just a natural smattering. Ones and twos (now and then a small group) on this many flat roofs round the city, waterShare of them within nearWater metres of the shore, plus 'areas' with their own count. Dec 9 (Justin): gulls fly round the harbour, Uptown and the North End: flock gulls tour 1-3 of the circles (circles: optional alt [low, high] in metres), and roamShare of the scattered ones' flights join them.",
+      "buildings": 110,
+      "roamShare": 0.3,
+      "areas": [
+        { "name": "Uptown (Dec 9, Justin: more gulls on the Uptown side)", "centre": [45.2725, -66.0610], "radius": 750, "buildings": 70, "waterShare": 0.6 }
+      ],
+      "waterShare": 0.75,
+      "nearWater": 300
+    }
+  },
   "levelAreas": [
     {
       "name": "DP World container terminal deck",
-      "comment": "Dec 7: Justin wants the terminal to be one level concrete deck from the quay edge back past the warehouses, front and back. The lidar (2015-2018) predates the rebuilt terminal, so it still has the old slips, a gravel pile and harbour water where the quay is. The first and last points are the ends of the crane quay edge (the line the container ships lie along, 150 m north and 465 m south of the main berth); north of the cranes it follows the shore round the pier, past the far sides of the north warehouses (Justin, Dec 7); the west side of the yard follows the container yard's edge (clearAreas), keeping off AIM's property and its big warehouse. Height: the usual height of the dry yard inside (about 5 m), unless a level (metres) is given.",
+      "comment": "Dec 7: Justin wants the terminal to be one level concrete deck from the quay edge back past the warehouses, front and back. The lidar (2015-2018) predates the rebuilt terminal, so it still has the old slips, a gravel pile and harbour water where the quay is. The first and last points are the ends of the crane quay edge (the line the container ships lie along); Dec 9: the edge runs straight on past the four north cranes to the north tip (Justin: they hung over the edge where it followed the mapped shore, and the quay face must meet the north side square), then it follows the shore round the pier, past the far sides of the north warehouses (Justin, Dec 7); the west side of the yard follows the container yard's edge (clearAreas), keeping off AIM's property and its big warehouse. Height: the usual height of the dry yard inside (about 5 m), unless a level (metres) is given.",
       "surface": "concrete",
-      "polygon": [[45.265151, -66.066359], [45.265824, -66.06711], [45.266281, -66.067372], [45.266651, -66.068152], [45.267011, -66.068662], [45.267375, -66.069435], [45.267743, -66.07022], [45.267926, -66.071252], [45.268089, -66.071764], [45.268227, -66.072732], [45.268226, -66.074118], [45.267931, -66.074713], [45.267301, -66.074909], [45.266857, -66.074718], [45.266389, -66.074296], [45.264601, -66.07417], [45.264241, -66.070959], [45.263746, -66.069583], [45.260714, -66.067939], [45.260066, -66.067697], [45.259364, -66.065811], [45.260354, -66.062459], [45.26071, -66.061684]]
+      "polygon": [[45.265151, -66.066359], [45.268596, -66.069985], [45.267926, -66.071252], [45.268089, -66.071764], [45.268227, -66.072732], [45.268226, -66.074118], [45.267931, -66.074713], [45.267301, -66.074909], [45.266857, -66.074718], [45.266389, -66.074296], [45.264601, -66.07417], [45.264241, -66.070959], [45.263746, -66.069583], [45.260714, -66.067939], [45.260066, -66.067697], [45.259364, -66.065811], [45.260354, -66.062459], [45.26071, -66.061684]]
     }
   ],
   "clearAreas": [
+    {
+      "name": "DP World main yard (old shed outline)",
+      "comment": "Dec 9: Justin's Apple Maps satellite view, lined up with the map by its roads, rail and shoreline, shows container stacks in the main yard behind the four north cranes where this 5,755 m2 outline is; there is no shed there today. Only this outline is dropped (the big warehouses further back stay).",
+      "maxArea": 6000,
+      "polygon": [[45.265501, -66.071214], [45.265501, -66.070067], [45.264421, -66.070067], [45.264421, -66.071214]]
+    },
     {
       "name": "DP World container yard",
       "comment": "Dec 7: Justin's satellite view shows open yard with container stacks here; the GeoNB lidar outlines (2015-2018) traced old container stacks as buildings. Read off his Apple Maps screenshot (about 10 m accuracy). Justin: only the small ones were stacks, the warehouses stay, so only footprints under maxArea square metres are dropped.",

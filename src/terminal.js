@@ -218,7 +218,9 @@ export class Terminal {
     const a2 = this.plans[1]?.a;
     const dir = a2 < 0 ? -1 : 1;
     // parking spots: each pair parks at its berth (park: "second" = the second berth, if there is
-    // one), side by side about 45 m apart, in fleet order going from the main berth towards the second
+    // one), side by side parkSpacing m apart (about 38 m in Justin's satellite view), in fleet order
+    // going from the main berth towards the second
+    const gapPark = cfg.parkSpacing || 45;
     const groups = [0, a2 ?? 0];
     const parkOf = (f) => (f.park === 'second' && a2 != null ? 1 : 0);
     const per = [0, 1].map((g) => fleet.filter((f) => parkOf(f) === g).reduce((k, f) => k + (f.count || 1), 0));
@@ -233,7 +235,7 @@ export class Terminal {
       const g = parkOf(f);
       for (let i = 0; i < (f.count || 1); i++) {
         const k = seen[g]++;
-        const home = groups[g] + dir * (k - (per[g] - 1) / 2) * 45;
+        const home = groups[g] + dir * (k - (per[g] - 1) / 2) * gapPark;
         this.cranes.push({ home, x: 0, mesh, i, top, lift: f.lift || 35, fleet: fi });
       }
       group.add(mesh);

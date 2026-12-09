@@ -12,7 +12,11 @@ import { classifyBuildings } from './building-styles.mjs';
 import { measureRoofs } from './roof-shapes.mjs';
 import { markHouses } from './split-rows.mjs';
 import { sampleRoofColours, ORTHO_ATTRIBUTION } from './roof-colours.mjs';
+import { downloadEvan, bulkFromEvan } from './bulk-sales.mjs';
 import { processTraffic } from './traffic-process.mjs';
+import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
+import { streetGraph, snapShape } from './bus-snap.mjs';
+import { joinBridgeWays } from '../src/road-join.js';
 import { downloadTerrain, fitWater, encodeHeights, sampleDecks, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
 
@@ -135,7 +139,7 @@ try {
 // Road bridge decks measured from the lidar surface model (the app falls back to straight decks)
 if (terrain) {
   try {
-    map.decks = await sampleDecks(config.bbox, bridgeLines(map.roads.filter((r) => (r.f || 0) & 2), 'road'), terrain);
+    map.decks = await sampleDecks(config.bbox, bridgeLines(joinBridgeWays(map.roads).filter((r) => (r.f || 0) & 2), 'road'), terrain);
   } catch (err) {
     console.warn(`Bridge deck heights unavailable, decks will run straight: ${err.message}`);
   }
@@ -191,6 +195,29 @@ if (parcelsMap) {
   const ptext = JSON.stringify(parcelsMap);
   await writeFile(join(root, 'public/data/parcels.json'), ptext);
   console.log(`Wrote parcels.json: ${(ptext.length / 1e6).toFixed(1)} MB, ${parcelsMap.parcels.length} parcels, ${parcelsMap.units.length} condo units`);
+  const parcels = parcelsMap;
+
+  // Bulk transactions layer: same-day same-price sales from the GeoNB assessment bulk download
+  // (35 MB zip, cached for a month in .evan-cache). If it fails, the layer says it has no data.
+  try {
+    const zipCache = join(root, '.evan-cache/geonb_evan_tsv.zip');
+    let zip = null;
+    try {
+      const s = await stat(zipCache);
+      if (!process.argv.includes('--refresh') && (Date.now() - s.mtimeMs) / 86400000 <= MAX_AGE_DAYS) zip = await readFile(zipCache);
+    } catch { /* not cached yet */ }
+    if (!zip) {
+      console.log('Downloading GeoNB property sales…');
+      zip = await downloadEvan();
+      await mkdir(dirname(zipCache), { recursive: true });
+      await writeFile(zipCache, zip);
+    }
+    const bulk = bulkFromEvan(readZip(zip), parcels);
+    await writeFile(join(root, 'public/data/bulk.json'), JSON.stringify(bulk));
+    console.log('Wrote bulk.json:', JSON.stringify(bulk.stats));
+  } catch (err) {
+    console.warn(`Property sales unavailable, the bulk transactions layer will be empty: ${err.message}`);
+  }
 }
 
 // Railway track and the ferry route for the simulated traffic layer (separate small download,
@@ -236,4 +263,31 @@ try {
     `main train route ${km.toFixed(1)} km (leaves the map at ${['start', 'end'].filter((_, i) => traffic.routes[0]?.[`e${i}`]).join(' and ') || 'neither end'}), ferry ${traffic.ferry ? `${(traffic.ferry.osmLen / 1000).toFixed(1)} km in OSM` : 'not found'}`);
 } catch (err) {
   console.warn(`Traffic data unavailable, the Traffic layer will be hidden: ${err.message}`);
+}
+
+// Saint John Transit routes, stops and timetable (the city's open GTFS feed) for the buses.
+// Downloaded fresh each build (about 300 kB); the last good copy is cached for when the city's
+// link is down. If neither works the app simply has no buses.
+try {
+  const transitCache = join(root, '.transit-cache/gtfs.zip');
+  let zip;
+  try {
+    zip = await downloadGtfs();
+    await mkdir(dirname(transitCache), { recursive: true });
+    await writeFile(transitCache, zip);
+  } catch (err) {
+    zip = await readFile(transitCache).catch(() => null);
+    if (!zip) throw err;
+    console.warn(`GTFS download failed (${err.message}); using the cached copy`);
+  }
+  // the feed's rough shapes are redrawn along the OSM streets (scripts/bus-snap.mjs)
+  const streets = streetGraph(map.roads);
+  const transit = gtfsToTransit(readZip(zip), makeProjection(config.bbox), (pts) => snapShape(streets, pts));
+  const text = JSON.stringify(transit);
+  await writeFile(join(root, 'public/data/transit.json'), text);
+  console.log(`Wrote transit.json: ${(text.length / 1e3).toFixed(0)} kB, ${transit.routes.length} bus routes, ${transit.stops.length} stops, ` +
+    `${transit.blocks.reduce((a, b) => a + b.trips.length, 0)} trips in ${transit.blocks.length} bus runs, feed ${transit.feed.start}..${transit.feed.end}, shapes on OSM streets: ${transit.snapped.map((v) => `${Math.round(v * 100)}%`).join(' ')}` +
+    `${transit.problems.length ? ` (${transit.problems.length} trips skipped: ${transit.problems.slice(0, 5).join('; ')})` : ''}`);
+} catch (err) {
+  console.warn(`Bus timetable unavailable, there will be no buses: ${err.message}`);
 }

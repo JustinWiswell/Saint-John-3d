@@ -4,7 +4,8 @@
 // World axes: x = east, z = south (so north is -z), y = up. Units are metres.
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
-import { ground, onGround, decksFromData } from './ground.js';
+import { ground, onGround, decksFromData, onOtherLine } from './ground.js';
+import { joinBridgeWays } from './road-join.js';
 import { addKitBuilding, kitMaterial, orientedBox } from './building-kit.js';
 import { addHouseDetails } from './building-details.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
@@ -449,7 +450,7 @@ export class World {
     onProgress(0.15, 'Roads');
     await tick();
     this.bridgeRoads = [];
-    for (const road of data.roads || []) this.addRoad(road);
+    for (const road of joinBridgeWays(data.roads || [])) this.addRoad(road);
     if (ground.ready) this.addBridgeBarriers();
 
     const blds = data.buildings || [];
@@ -550,7 +551,9 @@ export class World {
     // their bends so the deck and its barriers curve smoothly
     const dense = bridge ? densify(smoothLine(all), 10) : densify(all, ground.ready ? DRAPE : 100);
     const hw = road.w / 2;
-    const bw = bridge ? this.bridgeWidths(dense, hw) : null;
+    // a bridge joined from pieces of different widths (see joinBridgeWays) widens gradually
+    const base = bridge ? taperWidths(all, road.ws, dense, hw) : null;
+    const bw = bridge ? this.bridgeWidths(dense, base) : null;
     if (bridge) this.bridgeRoads.push({ pts: dense, hw, wide: bw.wide, median: bw.median, ys: deckYs(dense) });
     // split long roads so each piece lands in the chunk it is in
     let piece = [dense[0]];
@@ -560,14 +563,14 @@ export class World {
       len += Math.hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]);
       piece.push(dense[i]);
       if (len > 150 && i < dense.length - 1) {
-        this.addRoadPiece(road, piece, piece[0] === dense[0], false, bw && bw.wide.slice(start, start + piece.length));
+        this.addRoadPiece(road, piece, piece[0] === dense[0], false, bw && bw.wide.slice(start, start + piece.length), base && base.slice(start, start + piece.length));
         // the next piece overlaps this one by a step, so the join needs no cap
         piece = [dense[i - 1], dense[i]];
         start = i - 1;
         len = 0;
       }
     }
-    this.addRoadPiece(road, piece, piece[0] === dense[0], true, bw && bw.wide.slice(start, start + piece.length));
+    this.addRoadPiece(road, piece, piece[0] === dense[0], true, bw && bw.wide.slice(start, start + piece.length), base && base.slice(start, start + piece.length));
   }
 
   /**
@@ -576,7 +579,8 @@ export class World {
    * middle. wide[i] = [left, right] half-widths; median[i][side] = half the distance to the twin on
    * that side, 0 if none (each twin draws its own half of the barrier between them).
    */
-  bridgeWidths(pts, hw) {
+  bridgeWidths(pts, hwIn) {
+    const hwAt = Array.isArray(hwIn) ? (i) => hwIn[i] : () => hwIn;
     const median = pts.map(() => [0, 0]);
     const twinId = pts.map(() => [null, null]);
     const wide = pts.map((p, i) => {
@@ -585,6 +589,7 @@ export class World {
       const dx = q[0] - o[0]; const dz = q[1] - o[1];
       const l = Math.hypot(dx, dz) || 1;
       const twin = ground.twinDeck(p[0], p[1], 'road', dx / l, dz / l);
+      const hw = hwAt(i);
       const w = [hw, hw]; // [left (+normal), right]
       if (twin) {
         const side = (twin.x - p[0]) * (-dz / l) + (twin.z - p[1]) * (dx / l) > 0 ? 0 : 1;
@@ -602,7 +607,7 @@ export class World {
         if (!median[i][k]) { i++; continue; }
         let j = i;
         while (j < pts.length && median[j][k]) j++;
-        if (cum[j - 1] - cum[i] < 40 && j - i < pts.length) for (let m = i; m < j; m++) { median[m][k] = 0; wide[m][k] = hw; }
+        if (cum[j - 1] - cum[i] < 40 && j - i < pts.length) for (let m = i; m < j; m++) { median[m][k] = 0; wide[m][k] = hwAt(m); }
         i = j;
       }
     }
@@ -631,7 +636,7 @@ export class World {
       const N = miters(pts);
       it.L = pts.map((p, i) => [p[0] + N[i][0] * wide[i][0] * N[i][2], p[1] + N[i][1] * wide[i][0] * N[i][2]]);
       it.R = pts.map((p, i) => [p[0] - N[i][0] * wide[i][1] * N[i][2], p[1] - N[i][1] * wide[i][1] * N[i][2]]);
-      it.free = [ends.get(key(pts[0])) < 2, ends.get(key(pts[pts.length - 1])) < 2];
+      it.free = [pts[0], pts[pts.length - 1]].map((p) => ends.get(key(p)) < 2 && !onOtherLine(items, it, p));
       const n = pts.length;
       for (const [k, j] of [[0, 1], [n - 1, n - 2]]) {
         if (it.free[k === 0 ? 0 : 1]) continue;
@@ -771,7 +776,7 @@ export class World {
     if (face) wall(0, EDGE, (t, x, z) => Math.min(Y(t) - 0.1, Math.max(Y(t) - 1.8, ground.heightAt(x, z))), (t) => Y(t));
   }
 
-  addRoadPiece(road, pts, first = true, last = true, wideIn = null) {
+  addRoadPiece(road, pts, first = true, last = true, wideIn = null, baseIn = null) {
     const f = road.f || 0;
     const drivable = !(f & 8);
     // a bridge deck runs straight between its ends (see ground.addDecks), drawn solid
@@ -787,10 +792,11 @@ export class World {
     const wide = ys ? wideIn ?? this.bridgeWidths(pts, hw).wide : null;
     ribbon(b, pts, hw, put, wide);
     // round-ish caps so joins and intersections look filled
-    if (first) disc(b, pts, 0, hw, put);
-    if (last) disc(b, pts, pts.length - 1, hw, put);
+    const hwAt = (i) => (baseIn ? baseIn[i] : hw);
+    if (first) disc(b, pts, 0, hwAt(0), put);
+    if (last) disc(b, pts, pts.length - 1, hwAt(pts.length - 1), put);
     for (let i = 1; i < pts.length - 1; i++) {
-      if (turnAngle(pts[i - 1], pts[i], pts[i + 1]) > 0.5) disc(b, pts, i, hw, put);
+      if (turnAngle(pts[i - 1], pts[i], pts[i + 1]) > 0.5) disc(b, pts, i, hwAt(i), put);
     }
     if (drivable && CENTER_LINE.has(road.k) && !(f & 1) && road.w >= 6) {
       const solid = MAJOR.has(road.k);
@@ -950,6 +956,23 @@ export class World {
     for (let i = 0; i < best.pts.length; i += 2) ring.push([best.pts[i], best.pts[i + 1]]);
     // a pitched roof's outline goes round the eaves (the tops of the walls)
     return { ring, top: best.eave ?? best.top };
+  }
+
+  /**
+   * The building whose footprint contains (x, z) (the tallest, if parts overlap), or null.
+   * Returns { ring: [[x, z], ...], pts (flat x, z), top }.
+   */
+  buildingUnder(x, z) {
+    const list = this.bldGrid.get(`${Math.floor(x / this.gridSize)},${Math.floor(z / this.gridSize)}`);
+    let best = null;
+    for (const b of list || []) {
+      if (b.lift > 2.5 || !pointInPoly(x, z, b.pts)) continue;
+      if (!best || b.top > best.top) best = b;
+    }
+    if (!best) return null;
+    const ring = [];
+    for (let i = 0; i < best.pts.length; i += 2) ring.push([best.pts[i], best.pts[i + 1]]);
+    return { ring, pts: best.pts, top: best.top };
   }
 
   /** True if a circle at (x, z) with the given radius overlaps a building footprint. */
@@ -1158,6 +1181,32 @@ function miters(pts) {
   });
 }
 
+/**
+ * Half-widths at each point of dense (the drawn line) for a road whose mapped points (orig) carry
+ * their own widths ws (metres; null = all hw): each change of width is spread over TAPER metres,
+ * like the taper where a real road gains a lane, instead of a step.
+ */
+const TAPER = 40;
+function taperWidths(orig, ws, dense, hw) {
+  if (!ws) return dense.map(() => hw);
+  const along = (pts) => { const c = [0]; for (let i = 1; i < pts.length; i++) c.push(c[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); return c; };
+  const co = along(orig);
+  const cd = along(dense);
+  const scale = co[co.length - 1] / (cd[cd.length - 1] || 1); // rounding the bends shortens the line a little
+  // width of the mapped way at a distance along the line (each segment takes its end point's width)
+  const at = (d) => {
+    let i = 1;
+    while (i < co.length - 1 && co[i] < d) i++;
+    return ws[i] / 2;
+  };
+  return cd.map((c) => {
+    const d = c * scale;
+    let sum = 0;
+    for (let k = 0; k <= 8; k++) sum += at(d - TAPER / 2 + (TAPER * k) / 8);
+    return sum / 9;
+  });
+}
+
 /** Ribbon along pts, hw each side; wide[i] = [left, right] half-widths per point overrides it. */
 function ribbon(b, pts, hw, put, wide = null) {
   const n = pts.length;
@@ -1229,7 +1278,7 @@ function dashes(b, pts, hw, on, off, put) {
   }
 }
 
-function pointInPoly(x, z, pts) {
+export function pointInPoly(x, z, pts) {
   let inside = false;
   const n = pts.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i++) {
@@ -1240,7 +1289,7 @@ function pointInPoly(x, z, pts) {
   return inside;
 }
 
-function distToPoly(x, z, pts) {
+export function distToPoly(x, z, pts) {
   let best = Infinity;
   const n = pts.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i++) {
