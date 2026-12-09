@@ -124,6 +124,9 @@ function grow(a) {
   return b;
 }
 
+// the basic look's plain colours (the first version's)
+const BASIC_WALLS = [0xd8cfc0, 0xc9b9a3, 0xb08a74, 0x9c6b57, 0xcfd2d4, 0xe6e1d6, 0xa8a49c, 0xbfae95, 0x8f8f8f, 0xd9c7a8];
+const BASIC_ROOFS = [0x6b6b6b, 0x5a5550, 0x7a7068, 0x4f5358, 0x8a8580];
 const rgb8 = (hex, k = 1) => {
   // vertex colours are stored as linear values
   const c = new THREE.Color(hex);
@@ -454,6 +457,8 @@ export class World {
     if (ground.ready) this.addBridgeBarriers();
 
     const blds = data.buildings || [];
+    this.blds = blds;
+    this.look = 'detailed';
     this.buildings = [];
     // older map files have no kit style per building: guess it from size, height and area
     const o = data.origin;
@@ -479,7 +484,7 @@ export class World {
         if (layer !== 'buildings') mesh.renderOrder = LAYERS[layer].order;
         mesh.matrixAutoUpdate = false;
         mesh.updateMatrixWorld(true);
-        if (layer === 'buildings') this.buildingMeshes.push(mesh);
+        if (layer === 'buildings') { this.buildingMeshes.push(mesh); mesh.userData.look = 'detailed'; }
         this.scene.add(mesh);
         c.meshes.push(mesh);
       }
@@ -955,7 +960,7 @@ export class World {
     const ring = [];
     for (let i = 0; i < best.pts.length; i += 2) ring.push([best.pts[i], best.pts[i + 1]]);
     // a pitched roof's outline goes round the eaves (the tops of the walls)
-    return { ring, top: best.eave ?? best.top };
+    return { ring, top: this.look === 'basic' ? best.top : best.eave ?? best.top };
   }
 
   /**
@@ -994,6 +999,7 @@ export class World {
    * (zoomed out too far to see them).
    */
   updateDetails(x, z, show) {
+    show = show && this.look !== 'basic';
     const want = [];
     for (const c of this.chunks.values()) {
       if (!c.details) continue;
@@ -1020,13 +1026,77 @@ export class World {
     }
   }
 
+  /**
+   * 'detailed' (the building kit: wall textures, pitched roofs, cornices, doors) or 'basic'
+   * (plain boxes at their lidar heights, like the first version: lighter on the phone). The
+   * basic set is made the first time it's asked for, then both stay and only one is shown.
+   */
+  setLook(look) {
+    if (look === this.look) return;
+    if (look === 'basic' && !this.basicMeshes) this.buildBasic();
+    this.look = look;
+    for (const m of [...this.buildingMeshes, ...(this.basicMeshes || [])]) m.visible = m.userData.look === look;
+    if (look === 'basic') for (const c of this.chunks.values()) if (c.detailMesh) c.detailMesh.visible = false;
+    this.lastVis = null;
+  }
+
+  buildBasic() {
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    const builders = new Map();
+    this.blds.forEach((item, index) => {
+      const pre = this.prepareBuilding(item);
+      if (!pre) return;
+      const c = this.chunk(pre.cx, pre.cz);
+      let b = builders.get(c);
+      if (!b) builders.set(c, (b = new GeoBuilder(true, false)));
+      const { outer, holes, bottom, top } = pre;
+      const hash = (index * 2654435761) >>> 0;
+      const wall = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length]);
+      const wallDark = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length], 0.72);
+      const roof = rgb8(BASIC_ROOFS[(hash >>> 8) % BASIC_ROOFS.length]);
+      for (const ring of [outer, ...holes]) {
+        const n = ring.length;
+        const s0 = b.nv;
+        for (const [x, z] of ring) { b.vert(x, bottom, z, wallDark); b.vert(x, top, z, wall); }
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n;
+          b.tri(s0 + i * 2, s0 + j * 2, s0 + j * 2 + 1);
+          b.tri(s0 + i * 2, s0 + j * 2 + 1, s0 + i * 2 + 1);
+        }
+      }
+      const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
+      const holeV = holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
+      let tris;
+      try { tris = THREE.ShapeUtils.triangulateShape(contour, holeV); } catch { return; }
+      const all = contour.concat(...holeV);
+      const s0 = b.nv;
+      for (const v of all) b.vert(v.x, top, v.y, roof);
+      for (const [i, j, k] of tris) {
+        const A = all[i]; const B = all[j]; const C = all[k];
+        const ny = (B.y - A.y) * (C.x - A.x) - (B.x - A.x) * (C.y - A.y);
+        if (ny > 0) b.tri(s0 + i, s0 + j, s0 + k); else b.tri(s0 + i, s0 + k, s0 + j);
+      }
+    });
+    this.basicMeshes = [];
+    for (const [c, b] of builders) {
+      const mesh = new THREE.Mesh(b.toGeometry(), mat);
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrixWorld(true);
+      mesh.userData.look = 'basic';
+      this.scene.add(mesh);
+      c.meshes.push(mesh);
+      this.basicMeshes.push(mesh);
+      this.buildingMeshes.push(mesh);
+    }
+  }
+
   /** Show only chunks near the given point. */
   updateVisibility(x, z, maxDist) {
     const lim = maxDist + CHUNK * 0.75;
     for (const c of this.chunks.values()) {
       if (c.global) continue;
       const vis = Math.hypot(c.cx - x, c.cz - z) < lim;
-      for (const m of c.meshes) m.visible = vis;
+      for (const m of c.meshes) m.visible = vis && (!m.userData.look || m.userData.look === this.look);
     }
     // the ground: full detail nearby, half detail further away
     const fine = Math.max(1800, maxDist * 0.35);

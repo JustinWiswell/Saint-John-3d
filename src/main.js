@@ -165,6 +165,7 @@ async function load() {
   });
   if (data.origin) labels = new NeighbourhoodLabels(canvas, data.origin);
   try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
+  setLook(localStorage.getItem('look') === 'basic' ? 'basic' : 'detailed');
   if (data.generated) $('data-date').textContent = `Data from ${data.generated.slice(0, 10)}.`;
   if (data.name) document.title = `${data.name} Digital Twin`;
 
@@ -188,6 +189,14 @@ load().catch((err) => {
 
 // ---------- map mode buttons ----------
 $('btn-drive').addEventListener('click', () => setMode('place'));
+
+// Basic / Detailed buildings (remembered on this phone)
+function setLook(look) {
+  world.setLook(look);
+  for (const b of document.querySelectorAll('#look button')) b.classList.toggle('on', b.dataset.look === look);
+  try { localStorage.setItem('look', look); } catch { /* private mode */ }
+}
+for (const b of document.querySelectorAll('#look button')) b.addEventListener('click', () => setLook(b.dataset.look));
 $('btn-place-cancel').addEventListener('click', () => setMode('map'));
 $('btn-place-centre').addEventListener('click', () => {
   // ray from the middle of the screen to the ground

@@ -168,3 +168,8 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #prop-body .bulk li { padding: 2px 0; }
 #prop-body .bulk a { color: #1a5fd0; font-weight: 600; text-decoration: none; }
 #prop-body .bulk small { color: #889; }
+
+/* Basic / Detailed buildings: a two-way switch in the top row */
+#look.seg { position: fixed; top: calc(env(safe-area-inset-top) + 128px); left: 12px; display: inline-flex; background: rgba(255,255,255,.92); border-radius: 999px; padding: 3px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+#look.seg button { border: 0; background: none; box-shadow: none; border-radius: 999px; padding: 7px 10px; font: inherit; font-size: 13px; font-weight: 600; color: #445; width: auto; height: auto; }
+#look.seg button.on { background: #1c2430; color: #fff; }
