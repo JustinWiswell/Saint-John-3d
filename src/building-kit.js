@@ -388,7 +388,27 @@ export function wallRuns(ring) {
     cur.idx.push(i);
     cur.len += dir[i] ? dir[i][2] : 0;
   }
-  return runs;
+  // gentle bends add up: split a stretch wherever it strays more than 30 cm from straight
+  return runs.flatMap((r) => straighten(r));
+}
+
+function straighten(run, tol = 0.3) {
+  const pts = [run.edges[0][0], ...run.edges.map((e) => e[1])];
+  const a = pts[0]; const b = pts[pts.length - 1];
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  let worst = 0; let at = -1;
+  for (let i = 1; i < pts.length - 1; i++) {
+    const d = L > 1e-9
+      ? Math.abs((pts[i][0] - a[0]) * (b[1] - a[1]) - (pts[i][1] - a[1]) * (b[0] - a[0])) / L
+      : Math.hypot(pts[i][0] - a[0], pts[i][1] - a[1]);
+    if (d > worst) { worst = d; at = i; }
+  }
+  if (worst <= tol || at < 0) return [run];
+  const part = (from, to) => {
+    const edges = run.edges.slice(from, to); const idx = run.idx.slice(from, to);
+    return { edges, idx, len: edges.reduce((t, [p, q]) => t + Math.hypot(q[0] - p[0], q[1] - p[1]), 0) };
+  };
+  return [...straighten(part(0, at), tol), ...straighten(part(at, run.edges.length), tol)];
 }
 
 function triangulate(outer, holes = []) {
@@ -471,15 +491,21 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
         const ua = u0 + s0 * du; const ub = u0 + (s0 + len) * du;
         s0 += len;
         if (len < 0.05) continue;
-        // a party wall wholly behind a neighbour as tall: never seen, not drawn
-        if (ring === outer && edgeTops && edgeTops[run.idx[k]] >= top - 0.01) continue;
+        // a party wall wholly behind a neighbour as tall: never seen, not drawn; one standing
+        // above a lower neighbour is a blank side wall (no windows cut off by the next roof)
+        let wa = ua; let wb = ub;
+        if (ring === outer && edgeTops && edgeTops[run.idx[k]] != null) {
+          if (edgeTops[run.idx[k]] >= top - 0.01) continue;
+          wa = PLAIN_U[0] + (PLAIN_U[1] - PLAIN_U[0]) * ((s0 - len) / run.len);
+          wb = PLAIN_U[0] + (PLAIN_U[1] - PLAIN_U[0]) * (s0 / run.len);
+        }
         const yp = roofY(p); const yq = roofY(q);
         const yTop = Math.min(eave, yp, yq);
         let s = b.nv;
-        b.vert(p[0], bottom, p[1], wallDark, ua, v(bottom), st.wall);
-        b.vert(q[0], bottom, q[1], wallDark, ub, v(bottom), st.wall);
-        b.vert(q[0], yTop, q[1], wall, ub, v(yTop), st.wall);
-        b.vert(p[0], yTop, p[1], wall, ua, v(yTop), st.wall);
+        b.vert(p[0], bottom, p[1], wallDark, wa, v(bottom), st.wall);
+        b.vert(q[0], bottom, q[1], wallDark, wb, v(bottom), st.wall);
+        b.vert(q[0], yTop, q[1], wall, wb, v(yTop), st.wall);
+        b.vert(p[0], yTop, p[1], wall, wa, v(yTop), st.wall);
         b.tri(s, s + 1, s + 2);
         b.tri(s, s + 2, s + 3);
         if (yp > yTop + 0.01 || yq > yTop + 0.01) {
@@ -530,6 +556,7 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
 function addCornice(b, outline, { top, cornice, st, th, edgeTops }) {
   const [out, h] = cornice;
   const trim = toRGB(pick(st.trim, th >>> 4));
+  const trimDark = toRGB(pick(st.trim, th >>> 4), 0.55);
   const sgn = signedArea(outline) > 0 ? 1 : -1;
   // a neighbour a storey or more lower leaves the wall top open: the cornice runs on there.
   // Decided per straight stretch of wall (by most of its length), so lidar wobbles where only
@@ -580,10 +607,14 @@ function addCornice(b, outline, { top, cornice, st, th, edgeTops }) {
     if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05) continue;
     const len = Math.hypot(Q[0] - P[0], Q[1] - P[1]);
     const u = len / 0.6;
-    let s = b.nv; // front: slopes out from the wall up to the band's lip (a cove: no underside needed)
-    b.vert(p[0], y0, p[1], trim, 0, 0, T.plain); b.vert(q[0], y0, q[1], trim, u, 0, T.plain);
+    let s = b.nv; // front
+    b.vert(P[0], y0, P[1], trim, 0, 0, T.plain); b.vert(Q[0], y0, Q[1], trim, u, 0, T.plain);
     b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
     b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
+    s = b.nv; // underside (in shadow)
+    b.vert(p[0], y0, p[1], trimDark, 0, 0, T.plain); b.vert(q[0], y0, q[1], trimDark, u, 0, T.plain);
+    b.vert(Q[0], y0, Q[1], trimDark, u, 1, T.plain); b.vert(P[0], y0, P[1], trimDark, 0, 1, T.plain);
+    b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2);
     s = b.nv; // top, from just inside the roof's edge out to the front
     b.vert(I[0], y1, I[1], trim, 0, 0, T.plain); b.vert(J[0], y1, J[1], trim, u, 0, T.plain);
     b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
@@ -591,7 +622,7 @@ function addCornice(b, outline, { top, cornice, st, th, edgeTops }) {
     // closed ends where the band stops at a neighbour
     for (const [w, x, W, k] of [[I, p, P, (i + n - 1) % n], [J, q, Q, j]]) {
       if (keep[k]) continue;
-      quad([x[0], y0, x[1]], [W[0], y1, W[1]], [w[0], y1, w[1]], [w[0], y0, w[1]], trim, true);
+      quad([x[0], y0, x[1]], [W[0], y0, W[1]], [W[0], y1, W[1]], [w[0], y1, w[1]], trim, true);
     }
   }
 }

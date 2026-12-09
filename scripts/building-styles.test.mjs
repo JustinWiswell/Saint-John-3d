@@ -120,9 +120,14 @@ test('hip roof from the lidar: four faces up to the measured ridge, all facing u
 });
 
 test('wall stretches: slight lidar wobbles stay one wall, real corners split', () => {
-  const runs = wallRuns([[0, 0], [10, 0], [10, 5], [5, 5.5], [0, 5]]);
+  const runs = wallRuns([[0, 0], [10, 0], [10, 5], [5, 5.2], [0, 5]]);
   assert.deepEqual(runs.map((r) => r.edges.length), [1, 1, 2, 1]);
-  assert.ok(Math.abs(runs[2].len - 10.05) < 0.01);
+  assert.ok(Math.abs(runs[2].len - 10.008) < 0.01);
+  // a long gentle curve (each bend under 15 degrees) still splits where it strays from straight
+  const arc = [];
+  for (let a = 0; a <= 90; a += 10) arc.push([20 * Math.cos((a * Math.PI) / 180), 20 * Math.sin((a * Math.PI) / 180)]);
+  const curved = wallRuns([...arc, [0, 0]]);
+  assert.ok(curved.length > 4);
 });
 
 test('row houses: shared walls are found, and the cornice stops square there', () => {
