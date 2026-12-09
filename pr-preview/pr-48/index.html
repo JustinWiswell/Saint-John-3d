@@ -7,8 +7,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Saint John Digital Twin</title>
-    <script type="module" crossorigin src="./assets/index-CR6g4Vmm.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-ClObInB1.css">
+    <script type="module" crossorigin src="./assets/index-D2PtXFsT.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BFYSO4zr.css">
   </head>
   <body>
     <canvas id="view"></canvas>
@@ -27,13 +27,15 @@
         <button id="btn-info" class="round" aria-label="About">i</button>
       </div>
       <div class="toprow">
-        <button id="btn-traffic" class="secondary toggle" aria-label="Follow trains and ships">🚆 Traffic</button>
-        <div id="traffic-bar" class="hidden">
-          <button id="btn-find-train" aria-label="Follow a train or ship">🔍</button>
-          <button id="btn-cruise" class="hidden" aria-label="Jump to the next real cruise ship call">🛳</button>
-        </div>
+        <button id="btn-search" class="secondary" aria-label="Search for an address, street, ship, train or bus">🔍 Search</button>
+        <button id="btn-layers" class="secondary" aria-label="Map layers" aria-haspopup="true">🗂 Layers</button>
+        <button id="btn-cruise" class="secondary hidden" aria-label="Jump to the next real cruise ship call">🛳</button>
         <span class="spacer"></span>
         <button id="btn-drive" class="secondary" aria-label="Drive a car">🚗 Drive</button>
+      </div>
+      <div id="look" class="seg" role="group" aria-label="Building look">
+        <button data-look="basic" aria-label="Basic buildings: plain blocks, lighter">Basic</button>
+        <button data-look="detailed" aria-label="Detailed buildings: walls, windows, roofs">Detailed</button>
       </div>
       <div id="time-bar" class="hidden">
         <div id="hop-row" class="hidden">
@@ -84,6 +86,19 @@
       <div id="prop-body"></div>
     </div>
 
+    <div id="search" class="hidden" role="dialog" aria-label="Search">
+      <div class="search-head">
+        <input id="search-input" type="search" placeholder="Address, street, ship or bus" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
+        <button id="search-close" class="round" aria-label="Close search">✕</button>
+      </div>
+      <ul id="search-results"></ul>
+    </div>
+
+    <div id="layers" class="hidden" role="dialog" aria-label="Map layers">
+      <div class="layers-head"><b>Map layers</b><button id="layers-close" class="round" aria-label="Close layers">✕</button></div>
+      <ul id="layers-list"></ul>
+    </div>
+
     <div id="toast" class="hidden"></div>
 
     <div id="info" class="hidden" role="dialog" aria-modal="true" aria-labelledby="info-title">
@@ -98,14 +113,17 @@
           <h3>🏠 Property tax</h3>
           <ul>
             <li>Tap any <b>building or lot</b> to see its assessed value, yearly tax and last sale.</li>
+            <li><span class="pill">🗂 Layers</span> switches extra map layers on and off. <b>Vacant land</b> shades in orange every lot whose property description says it's vacant (vacant lot, vacant land, vac lot, undeveloped, remnant and the like). Lots described as parks, playgrounds or green space are left out.</li>
+            <li><span class="pill">🔍 Search</span> finds an <b>address</b> or a <b>street</b> as you type, and takes you there.</li>
             <li>From the card, open the spot in <b>Apple Maps</b> or <b>Google Maps</b>.</li>
             <li>Drag to move, pinch to zoom, two fingers to twist and tilt.</li>
           </ul>
 
-          <h3>🚢 Ships, cranes, trains and trucks</h3>
+          <h3>🚢 Ships, cranes, trains, trucks and buses</h3>
           <ul>
-            <li>Tap a <b>ship, crane, train or truck</b> to follow it. It sparkles, and its card says what it is and where it's going. <span class="pill">✕</span> stops following.</li>
-            <li><span class="pill">🚆 Traffic</span> opens <span class="pill">🔍</span> (jump to the next train or ship) and <span class="pill">🛳</span> (next cruise ship call).</li>
+            <li>Tap a <b>ship, crane, train, truck or bus</b> to follow it. It sparkles, and its card says what it is and where it's going. <span class="pill">✕</span> stops following. A tap right on a vehicle picks the vehicle; anywhere else picks the lot.</li>
+            <li><span class="pill">🔍 Search</span> also finds them by name (a ship's name, "train", "Route 3"), and lists what's moving now before you type. <span class="pill">🛳</span> jumps to the next cruise ship call.</li>
+            <li>Saint John Transit buses run their real routes to the published timetable. Tap a bus and its route is drawn in the route colour; its card shows the next stop and when it's due.</li>
           </ul>
 
           <h3>⏱ Time</h3>
@@ -124,7 +142,7 @@
 
           <h3>✅ Real vs estimated</h3>
           <ul>
-            <li><b>Real:</b> property values and tax, building shapes, ship names and their arrival and sailing times.</li>
+            <li><b>Real:</b> property values and tax, building shapes, ship names and their arrival and sailing times, bus routes and timetables (Saint John Transit open data). Buses are where the timetable says they are: there's no live bus tracking.</li>
             <li><b>Estimated:</b> trains (railways don't publish positions, so they run on the real tracks), container trucks (about 150 to 350 a weekday from 2025 cargo, timed to the ship calls, on the real streets to Route 1 and beyond), container counts and crane moves (each box a crane lifts goes onto a yellow terminal tractor, which takes it to a reach stacker at the stacks), the Digby ferry (from its timetable) and heights of newer buildings.</li>
             <li><b>Measured:</b> whether a roof is flat or pitched, and which way its ridge runs, from the lidar surface model; roof colours from the Province's aerial photos.</li>
             <li><b>Styled:</b> walls and colours (Uptown brick, clapboard rowhouses and cottages, siding, metal sheds, office windows, plus front doors, steps, porches and bay windows on the street side) are a look picked from the neighbourhood, size and the lot's use, not the real front. Neighbourhood names are placed by hand.</li>
@@ -144,7 +162,7 @@
       </div>
     </div>
 
-    <div id="attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">GeoNB, OGL-NB</a> · <a href="https://open.canada.ca/en/open-government-licence-canada" target="_blank" rel="noopener">NRCan lidar</a></div>
+    <div id="attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">GeoNB, OGL-NB</a> · <a href="https://open.canada.ca/en/open-government-licence-canada" target="_blank" rel="noopener">NRCan lidar</a> · <a href="https://www.arcgis.com/home/item.html?id=d6f4783521364429a2e51a64c60ae234" target="_blank" rel="noopener">Saint John Transit (OGL)</a></div>
 
   </body>
 </html>
