@@ -463,16 +463,13 @@ class Bus {
     const trip = st.wait ? st.next : st.trip;
     const pat = data.patterns[trip[0]];
     const at = st.wait ? { i: 0, f: 0 } : stopProgress(pat.d, st.dist);
-    const r = data.routes[pat.r];
     return {
-      key: `${st.id}|${st.k}|${st.wait ? 'w' : ''}|${at.i}`,
-      color: r?.c || '#1b4a8d',
+      key: `${st.id}|${st.k}|${st.wait ? 'w' : ''}`,
+      note: `Stop ${Math.min(at.i + (st.wait ? 1 : 2), pat.st.length)} of ${pat.st.length}`,
       stops: pat.st.map((s, i) => ({ name: data.stops[s][0], time: this.clock(stopTime(trip, i)) })),
       at: at.i + at.f,
       source: { text: `${data.agency || 'Saint John Transit'} open data`, href: data.url || 'https://saintjohn.ca/en/transit' },
       waiting: st.wait,
-      from: data.stops[pat.st[0]][0],
-      route: r?.n || '',
     };
   }
 
@@ -566,10 +563,33 @@ class BusStop {
     const rows = [];
     if (list.length) {
       rows.push(['Next bus', `${this.label(list[0])} · ${this.when(list[0].wait)}`]);
-      rows.push(['Where it is', `${this.whereIs(list[0])} (timetable, no live tracking)`]);
-      if (list.length > 1) rows.push(['After that', list.slice(1).map((a) => `${this.label(a, false)} · ${this.when(a.wait)}`).join('\n')]);
+      rows.push(['Where it is', this.whereIs(list[0])]);
+      if (list.length > 1) rows.push(['After that', list.slice(1).map((a) => `${this.label(a, false)} ${this.when(a.wait).replace(/ \(in (\d+) min\)/, ' ($1 min)')}`).join(', ')]);
     }
-    rows.push(['Source', [{ text: `${data.agency || 'Saint John Transit'} open data`, href: data.url || 'https://saintjohn.ca/en/transit' }]]);
     return rows;
+  }
+
+  /** The next bus's whole route on the card, filled in green as far as it has got. */
+  stopLine() {
+    const data = this.data;
+    const a = arrivalsAt(data, this.fleet.layer.now(), this.s, 1)[0];
+    if (!a) return null;
+    const pat = data.patterns[a.trip[0]];
+    const now = this.fleet.layer.now();
+    const fmt = (sec) => new Date(now + (sec - a.sec) * 1000).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
+    const st = this.fleet.state.get(`${a.ymd}:${a.bi}`);
+    let at = null; let waiting = false;
+    if (st && !st.wait && st.trip === a.trip) { const p = stopProgress(pat.d, st.dist); at = p.i + p.f; }
+    else if (st && st.wait && st.next === a.trip) { at = 0; waiting = true; }
+    return {
+      key: `stop${this.s}|${a.ymd}:${a.bi}:${a.trip[1]}:${a.k}|${at == null ? 'n' : 'y'}`,
+      full: true,
+      title: `Its route, ${pat.st.length} stops`,
+      stops: pat.st.map((s, i) => ({ name: data.stops[s][0], time: fmt(stopTime(a.trip, i)) })),
+      at,
+      waiting,
+      here: a.k,
+      source: { text: `${data.agency || 'Saint John Transit'} open data`, href: data.url || 'https://saintjohn.ca/en/transit' },
+    };
   }
 }

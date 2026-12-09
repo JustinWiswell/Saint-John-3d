@@ -282,6 +282,7 @@ function setFollowing(on, vehicle = null) {
   controls.zoomToCursor = !on; // zoom towards the middle while following, not towards a finger
   show('veh-card', on);
   if (on) updateCard(true);
+  else frameFollowed();
   if (on) showHint(false);
 }
 function follow(v, quiet = false) {
@@ -337,6 +338,25 @@ function updateCard(force = false) {
     cardText = key;
   }
   busPanel.show(followed.stopLine ? followed.stopLine() : null);
+  frameFollowed();
+}
+/**
+ * While following, shift the picture down so what's followed sits in the middle of the open map
+ * between the card and the time controls, not under the card (the view still turns around it).
+ */
+function frameFollowed() {
+  const w = window.innerWidth; const h = window.innerHeight;
+  let dy = 0;
+  if (followed && mode === 'map') {
+    const card = $('veh-card').getBoundingClientRect();
+    const tb = $('time-bar').getBoundingClientRect();
+    const bottom = tb.height ? tb.top : h - 180;
+    dy = Math.round(Math.max(0, (card.bottom + bottom) / 2 - h / 2));
+  }
+  const v = camera.view;
+  if (!dy) { if (v?.enabled) camera.clearViewOffset(); return; }
+  if (v?.enabled && v.offsetY === -dy && v.fullWidth === w && v.fullHeight === h) return;
+  camera.setViewOffset(w, h, 0, -dy, w, h);
 }
 function clampToMap(p) {
   const r = traffic.rect;
