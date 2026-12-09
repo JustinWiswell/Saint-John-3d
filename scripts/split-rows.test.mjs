@@ -32,3 +32,17 @@ test('towers and courtyard buildings are left alone', () => {
   const r = splitRows([tower, court], lots);
   assert.equal(r.split, 0);
 });
+
+test('a narrow strip between a lot line and the wall joins its neighbour (no lone walls)', async () => {
+  const { splitOutline, minWidth } = await import('./split-rows.mjs');
+  const r = (x0, y0, x1, y1) => [x0, y0, x1, y0, x1, y1, x0, y1].map((v) => v * 10);
+  // a 20 m row on lots split at x = 1.5 (a strip), 10 and beyond
+  const lots = [{ p: r(-5, -5, 1.5, 15) }, { p: r(1.5, -5, 10, 15) }, { p: r(10, -5, 25, 15) }];
+  const pieces = splitOutline(r(0, 0, 20, 10), lots);
+  assert.equal(pieces.length, 2);
+  for (const p of pieces) {
+    const ring = []; for (let i = 0; i < p.length; i += 2) ring.push([p[i] / 10, p[i + 1] / 10]);
+    ring.push(ring[0]);
+    assert.ok(minWidth([ring]) >= 3);
+  }
+});

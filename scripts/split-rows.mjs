@@ -6,6 +6,7 @@ import polygonClipping from 'polygon-clipping';
 
 const CELL = 200;
 const MIN_PIECE = 15; // m²: smaller bits are slivers where lot lines and outlines disagree
+const MIN_WIDTH = 3; // m: narrower pieces are strips where a lot line runs just beside a wall
 
 const toPoly = (flat) => {
   const ring = [];
@@ -16,6 +17,22 @@ const toPoly = (flat) => {
 const ringArea = (r) => { let a = 0; for (let i = 0; i < r.length - 1; i++) a += r[i][0] * r[i + 1][1] - r[i + 1][0] * r[i][1]; return a / 2; };
 const polyArea = (poly) => poly.reduce((s, r, i) => s + (i === 0 ? 1 : -1) * Math.abs(ringArea(r)), 0);
 const centre = (poly) => { const r = poly[0]; let x = 0; let y = 0; for (let i = 0; i < r.length - 1; i++) { x += r[i][0]; y += r[i][1]; } return [x / (r.length - 1), y / (r.length - 1)]; };
+const perimeter = (poly) => poly[0].reduce((s, p, i, r) => (i ? s + Math.hypot(p[0] - r[i - 1][0], p[1] - r[i - 1][1]) : 0), 0);
+/** Narrowest width of the outline (rotating a ruler to each edge direction). */
+export function minWidth(poly) {
+  const r = poly[0];
+  let best = Infinity;
+  for (let i = 0; i < r.length - 1; i++) {
+    const dx = r[i + 1][0] - r[i][0]; const dy = r[i + 1][1] - r[i][1];
+    const l = Math.hypot(dx, dy);
+    if (l < 0.3) continue;
+    let lo = Infinity; let hi = -Infinity;
+    for (const [x, y] of r) { const c = (-(x - r[i][0]) * dy + (y - r[i][1]) * dx) / l; lo = Math.min(lo, c); hi = Math.max(hi, c); }
+    best = Math.min(best, hi - lo);
+  }
+  return best;
+}
+const sliver = (poly) => polyArea(poly) < MIN_PIECE || minWidth(poly) < MIN_WIDTH;
 const toFlat = (ring) => ring.slice(0, -1).flatMap(([x, y]) => [Math.round(x * 10), Math.round(y * 10)]);
 
 function lotGrid(parcels) {
@@ -55,20 +72,27 @@ export function splitOutline(flat, lots) {
   // whatever the lots didn't cover (lot lines and lidar outlines rarely agree exactly)
   let rest;
   try { rest = polygonClipping.difference(bpoly, ...pieces); } catch { return null; }
-  for (const bit of rest) {
-    const a = polyArea(bit);
-    if (a < 0.5) continue;
-    if (a >= MIN_PIECE) { pieces.push(bit); continue; }
-    // a sliver joins the nearest piece
-    const [cx, cy] = centre(bit);
-    let best = 0; let bestD = Infinity;
-    pieces.forEach((p, i) => { const [x, y] = centre(p); const d = Math.hypot(x - cx, y - cy); if (d < bestD) { bestD = d; best = i; } });
-    try {
-      const u = polygonClipping.union(pieces[best], bit);
-      u.sort((a1, b1) => polyArea(b1) - polyArea(a1));
-      pieces[best] = u[0];
-    } catch { /* drop the sliver */ }
+  for (const bit of rest) if (polyArea(bit) >= 0.5) pieces.push(bit);
+  // slivers (small, or narrow strips that would stand up like a lone wall) join the piece they
+  // share the most boundary with
+  for (;;) {
+    const i = pieces.findIndex(sliver);
+    if (i < 0 || pieces.length < 2) break;
+    const bit = pieces[i];
+    let best = -1; let bestShared = 0.05; let bestU = null;
+    pieces.forEach((p, j) => {
+      if (j === i) return;
+      let u;
+      try { u = polygonClipping.union(p, bit); } catch { return; }
+      if (u.length !== 1) return;
+      const shared = (perimeter(p) + perimeter(bit) - perimeter(u[0])) / 2;
+      if (shared > bestShared) { bestShared = shared; best = j; bestU = u[0]; }
+    });
+    if (best < 0) { pieces.splice(i, 1); continue; } // touches nothing: drop it
+    pieces[best] = bestU;
+    pieces.splice(i, 1);
   }
+  if (pieces.length < 2) return null;
   // pieces with holes (a courtyard) keep only the outer ring's area; rare for houses
   return pieces.filter((p) => p[0].length >= 4).map((p) => toFlat(p[0]));
 }

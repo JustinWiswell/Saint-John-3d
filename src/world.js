@@ -5,7 +5,7 @@
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
 import { ground, onGround, decksFromData } from './ground.js';
-import { addKitBuilding, kitMaterial, sharedWallLinks, evenRowTops, hasCornice, addRowCornice } from './building-kit.js';
+import { addKitBuilding, kitMaterial, sharedWallLinks, evenRowTops, hasCornice, addRowCornice, orientedBox } from './building-kit.js';
 import polygonClipping from 'polygon-clipping';
 import { addHouseDetails } from './building-details.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
@@ -837,6 +837,9 @@ export class World {
     const outer = toXZ(item.p);
     if (outer.length < 3) return null;
     if (areaXZ(outer) > 0) outer.reverse(); // walls face outward
+    // lidar strips under 1.5 m wide (fences, signs, edges of a neighbour) would stand up as lone walls
+    const box = orientedBox(outer);
+    if (box && box.half * 2 < 1.5) return null;
     const holes = (item.h || []).map(toXZ).filter((h) => h.length >= 3).map((h) => (areaXZ(h) < 0 ? h.reverse() : h));
     let cx = 0;
     let cz = 0;

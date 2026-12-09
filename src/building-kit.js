@@ -353,6 +353,7 @@ function clipHalf(ring, side) {
 
 // a strip of every wall texture with no window in it (left of the window, right of any corner board)
 const PLAIN_U = [0.05, 0.17];
+const LIP = 0.25; // m the cornice's top laps in over the roof
 const CORNER_COS = Math.cos((15 * Math.PI) / 180);
 
 /**
@@ -558,6 +559,7 @@ function addCornice(b, outer, { top, cornice, st, th, edgeTops }) {
     if (blocked >= 0.5 * run.len) for (const i of run.idx) keep[i] = false;
   }
   const off = [];
+  const inn = [];
   for (let i = 0; i < n; i++) {
     const ip = (i + n - 1) % n;
     const a = outer[ip]; const p = outer[i]; const c = outer[(i + 1) % n];
@@ -571,8 +573,11 @@ function addCornice(b, outer, { top, cornice, st, th, edgeTops }) {
       if (m > 2.5) { mx *= 2.5 / m; mz *= 2.5 / m; }
     } else [mx, mz] = keep[i] ? n2 : n1; // square end against the neighbour
     off.push([p[0] + mx * out, p[1] + mz * out]);
+    inn.push([p[0] - mx * LIP, p[1] - mz * LIP]);
   }
-  const y0 = top - h; const y1 = top + 0.06;
+  // the band's top laps in over the roof's edge and stands a little proud of it, so from above
+  // the cap and the roof never meet in one line (that showed as a seam)
+  const y0 = top - h; const y1 = top + 0.12;
   const quad = (A, B, C, D, rgb, both) => {
     const s = b.nv;
     for (const P of [A, B, C, D]) b.vert(P[0], P[1], P[2], rgb, 0, 0, T.plain);
@@ -583,6 +588,7 @@ function addCornice(b, outer, { top, cornice, st, th, edgeTops }) {
     if (!keep[i]) continue;
     const j = (i + 1) % n;
     const p = outer[i]; const q = outer[j]; const P = off[i]; const Q = off[j];
+    const I = inn[i]; const J = inn[j];
     if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05) continue;
     const len = Math.hypot(Q[0] - P[0], Q[1] - P[1]);
     const u = len / 0.6;
@@ -594,12 +600,16 @@ function addCornice(b, outer, { top, cornice, st, th, edgeTops }) {
     b.vert(p[0], y0, p[1], trimDark, 0, 0, T.plain); b.vert(q[0], y0, q[1], trimDark, u, 0, T.plain);
     b.vert(Q[0], y0, Q[1], trimDark, u, 1, T.plain); b.vert(P[0], y0, P[1], trimDark, 0, 1, T.plain);
     b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2);
-    s = b.nv; // top
-    b.vert(p[0], y1, p[1], trim, 0, 0, T.plain); b.vert(q[0], y1, q[1], trim, u, 0, T.plain);
+    s = b.nv; // top, from just inside the roof's edge out to the front
+    b.vert(I[0], y1, I[1], trim, 0, 0, T.plain); b.vert(J[0], y1, J[1], trim, u, 0, T.plain);
     b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
     b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
+    s = b.nv; // its inner lip, facing the roof
+    b.vert(J[0], top - 0.05, J[1], trim, 0, 0, T.plain); b.vert(I[0], top - 0.05, I[1], trim, u, 0, T.plain);
+    b.vert(I[0], y1, I[1], trim, u, 1, T.plain); b.vert(J[0], y1, J[1], trim, 0, 1, T.plain);
+    b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
     // closed ends where the band stops at a neighbour
-    for (const [w, W, k] of [[p, P, (i + n - 1) % n], [q, Q, j]]) {
+    for (const [w, W, k] of [[I, P, (i + n - 1) % n], [J, Q, j]]) {
       if (keep[k]) continue;
       quad([w[0], y0, w[1]], [W[0], y0, W[1]], [W[0], y1, W[1]], [w[0], y1, w[1]], trim, true);
     }
