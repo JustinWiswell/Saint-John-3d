@@ -743,13 +743,13 @@ export class TrafficLayer {
     const p = new THREE.Vector3();
     let best = null;
     let bd = maxPx;
-    const trucks = shipsOnly ? [] : [...(this.trucks?.visibleTrucks() || []), ...(this.terminal?.tractors?.visibleTrucks() || []), ...(this.buses?.visibleBuses() || [])];
+    const trucks = shipsOnly ? [] : [...(this.trucks?.visibleTrucks() || []), ...(this.terminal?.tractors?.visibleTrucks() || []), ...(this.buses?.visibleBuses() || []), ...(this.buses?.visibleStops() || [])];
     for (const v of [...this.vehicles, ...trucks]) {
       const ship = v instanceof Ship;
       if (shipsOnly && !ship) continue;
       // Ships win close calls: they sit under the cranes and over big harbour lots, and are
       // what people usually mean to tap there. Cranes and the terminal give way a little.
-      const bias = ship ? -14 : v === this.terminal || v.isCrane ? 10 : 0;
+      const bias = ship ? -14 : v === this.terminal || v.isCrane ? 10 : v.isStop ? 6 : 0; // a bus beats the stop it's at
       for (const q of v.points()) {
         p.set(q.x, q.y ?? 4, q.z).project(camera);
         if (p.z > 1) continue; // behind the camera

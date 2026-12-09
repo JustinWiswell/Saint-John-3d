@@ -293,7 +293,9 @@ function follow(v, quiet = false) {
   const p = v.position();
   const c = clampToMap(p);
   const off = camera.position.clone().sub(controls.target).setLength(Math.min(700, camera.position.distanceTo(controls.target)));
-  controls.target.set(c.x, 0, c.z);
+  // aim at the ground under it (Uptown sits ~25 m up: aiming at sea level put a followed bus up
+  // under the card at the top of the screen)
+  controls.target.set(c.x, v.isShip || p.offMap ? 0 : Math.max(0, ground.heightAt(c.x, c.z)), c.z);
   camera.position.copy(controls.target).add(off);
   controls.update();
   lastFollow.set(c.x, 0, c.z); // where it was last frame

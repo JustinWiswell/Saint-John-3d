@@ -158,3 +158,19 @@ test('route timetable for a day: trips on the route from its first stop', async 
   assert.deepEqual(routeDepartures(data, 20261212, 0, 5), [36000]); // Saturday
   assert.deepEqual(routeDepartures(data, 20281212, 0, 5), []); // past the feed
 });
+
+test('next buses at a stop, including tomorrow morning late at night', async () => {
+  const { arrivalsAt } = await import('../src/bus-plan.js');
+  const data = {
+    tz: 'UTC',
+    feed: { start: '20260101', end: '20271231' },
+    services: [{ days: [1, 1, 1, 1, 1, 1, 1] }],
+    patterns: [{ r: 0, st: [5, 6, 7] }],
+    blocks: [{ sv: 0, trips: [[0, 8 * 3600, 300, 600], [0, 9 * 3600, 300, 600]] }],
+  };
+  const at = (h) => Date.UTC(2026, 11, 9, 0, 0) + h * 3600e3;
+  const a = arrivalsAt(data, at(8), 6, 2);
+  assert.deepEqual(a.map((x) => [x.trip[1], x.k, x.wait]), [[28800, 1, 300], [32400, 1, 3900]]);
+  const late = arrivalsAt(data, at(23), 7, 1);
+  assert.equal(late[0].wait, 9 * 3600 + 600); // tomorrow 8:10, from 11 PM
+});

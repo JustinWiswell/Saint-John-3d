@@ -10,7 +10,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { box } from './traffic-geom.js';
 import { Path } from './traffic-sim.js';
 import { ground } from './ground.js';
-import { activeBlocks, anchors, distanceAt, nextStopIndex, routeDepartures, stopProgress, stopTime } from './bus-plan.js';
+import { activeBlocks, anchors, arrivalsAt, distanceAt, nextStopIndex, stopProgress, stopTime } from './bus-plan.js';
 
 const MAX = 120; // buses drawn at once (a weekday has about 25 out)
 const LENGTH = 12.2;
@@ -116,6 +116,9 @@ export class BusFleet {
     this.lineMats = new Set();
     this.stopNodes = null; // { key, mesh, next } stops painted on the ground
     this.stopAt = new Map(); // stop -> where it's painted on its route line
+    this.stopHandles = new Map();
+    this.selectedStop = null;
+    this.stopRoutes = null;
     this.followedId = null;
   }
 
@@ -187,9 +190,7 @@ export class BusFleet {
   showLines(all) { this.linesShown = all; this.refreshLines(); }
   selectRoute(r) { this.selectedRoute = r; this.refreshLines(); }
   refreshLines() {
-    const want = new Set();
-    if (this.linesShown) this.data.routes.forEach((_, i) => want.add(i));
-    if (this.selectedRoute >= 0) want.add(this.selectedRoute);
+    const want = new Set(this.shownRoutes());
     for (const r of want) {
       const hw = r === this.selectedRoute ? LINE_PX_SELECTED : LINE_PX;
       let ln = this.lines.get(r);
@@ -201,16 +202,62 @@ export class BusFleet {
     this.showStops();
   }
 
+  /** Routes whose lines and stops are drawn: all (Transit layer), the followed bus's, a tapped stop's. */
+  shownRoutes() {
+    if (this.linesShown) return this.data.routes.map((_, i) => i);
+    const rs = new Set(this.stopRoutes || []);
+    if (this.selectedRoute >= 0) rs.add(this.selectedRoute);
+    return [...rs].sort((a, b) => a - b);
+  }
+
+  /** Routes that call at a stop. */
+  routesAt(s) {
+    const rs = new Set();
+    for (const p of this.data.patterns) if (p.st.includes(s)) rs.add(p.r);
+    return [...rs].sort((a, b) => a - b);
+  }
+
+  /** Where a stop is painted: on its route line where the trips pass it. */
+  stopPoint(s) {
+    const e = this.stopAt.get(s);
+    if (e) return e;
+    for (const p of this.data.patterns) {
+      const k = p.st.indexOf(s);
+      if (k >= 0) { const pt = { x: 0, z: 0 }; this.paths[p.sh].at(p.d[k], pt); return pt; }
+    }
+    const [, sx, sy] = this.data.stops[s];
+    return { x: sx / 10, z: -sy / 10 };
+  }
+
+  /** A tapped stop shows its routes' lines and stops while it is selected. */
+  selectStop(s) {
+    this.selectedStop = s;
+    this.stopRoutes = s == null ? null : this.routesAt(s);
+    this.refreshLines();
+  }
+
+  /** Handles for the stops painted on the map now, to tap. */
+  visibleStops() {
+    const out = [];
+    for (const s of this.stopAt.keys()) {
+      let h = this.stopHandles.get(s);
+      if (!h) { h = new BusStop(this, s); this.stopHandles.set(s, h); }
+      out.push(h);
+    }
+    return out;
+  }
+
   /** Stops painted on the ground: every route's (Transit layer on), or the followed bus's route's. */
   showStops() {
-    const key = this.linesShown ? 'all' : String(this.selectedRoute);
+    const routes = this.shownRoutes();
+    const key = routes.join(',');
     if (this.stopNodes?.key === key) return;
     if (this.stopNodes) {
       for (const o of [this.stopNodes.mesh, this.stopNodes.next]) { if (!o) continue; this.layer.group.remove(o); o.geometry.dispose(); o.material.dispose(); }
       this.stopNodes = null;
     }
-    if (key === '-1') return;
-    const routes = this.linesShown ? this.data.routes.map((_, i) => i) : [this.selectedRoute];
+    this.stopAt = new Map();
+    if (!routes.length) return;
     const want = new Set(routes);
     // each stop is painted on the route line where the trips pass it (the feed's stop positions
     // are at the kerb, a few metres off the street's centre line), in the colours of its routes
@@ -245,17 +292,19 @@ export class BusFleet {
     const sn = this.stopNodes;
     if (!sn) return;
     const st = this.followedId && this.state.get(this.followedId);
-    const pat = st && (st.wait ? this.data.patterns[st.next[0]] : st.pat);
-    const s = st ? (st.wait ? pat.st[0] : pat.st[Math.min(pat.st.length - 1, stopProgress(pat.d, st.dist).i + 1)]) : null;
+    let pat = st && (st.wait ? this.data.patterns[st.next[0]] : st.pat);
+    let s = st ? (st.wait ? pat.st[0] : pat.st[Math.min(pat.st.length - 1, stopProgress(pat.d, st.dist).i + 1)]) : null;
+    if (this.selectedStop != null) { s = this.selectedStop; pat = this.data.patterns.find((p) => p.st.includes(s)); }
     if (s == null) { if (sn.next) sn.next.visible = false; return; }
     if (sn.nextStop !== s) {
       if (sn.next) { this.layer.group.remove(sn.next); sn.next.geometry.dispose(); sn.next.material.dispose(); }
-      const e = this.stopAt.get(s);
-      if (!e) { if (sn.next) sn.next.visible = false; return; }
+      const e = this.stopPoint(s);
       const x = e.x; const z = e.z;
       const y = this.surface(x, z) + LIFT;
       // a disc at the origin, moved to the stop, so it can pulse by scaling
-      sn.next = stopDiscs([[0, 0, [this.data.routes[pat.r]?.c || '#1b4a8d']]], () => 0, NEXT_R);
+      const cs = this.selectedStop != null ? [...new Set(this.routesAt(s).map((r) => (this.data.routes[r]?.c || '#1b4a8d').toLowerCase()))] : [this.data.routes[pat.r]?.c || '#1b4a8d'];
+      sn.next = stopDiscs([[0, 0, cs]], () => 0, NEXT_R);
+      sn.next.material.transparent = true; // drawn after the buildings: never hidden behind one
       sn.next.renderOrder = STOP_ORDER + 0.01;
       sn.next.matrixAutoUpdate = true;
       sn.next.position.set(x, y, z);
@@ -415,35 +464,112 @@ class Bus {
     const pat = data.patterns[trip[0]];
     const at = st.wait ? { i: 0, f: 0 } : stopProgress(pat.d, st.dist);
     const r = data.routes[pat.r];
-    const deps = routeDepartures(data, st.ymd, pat.r, pat.st[0]);
     return {
-      key: `${st.id}|${st.k}|${st.wait ? 'w' : ''}`,
+      key: `${st.id}|${st.k}|${st.wait ? 'w' : ''}|${at.i}`,
       color: r?.c || '#1b4a8d',
       stops: pat.st.map((s, i) => ({ name: data.stops[s][0], time: this.clock(stopTime(trip, i)) })),
       at: at.i + at.f,
+      source: { text: `${data.agency || 'Saint John Transit'} open data`, href: data.url || 'https://saintjohn.ca/en/transit' },
       waiting: st.wait,
       from: data.stops[pat.st[0]][0],
       route: r?.n || '',
-      departures: deps.map((sec) => ({ time: this.clock(sec), sec, mine: sec === trip[1] })),
-      now: st.sec,
     };
+  }
+
+  /** Card rows, all from the timetable. Kept short (the heading is in the status line, the
+   * source under the stops) so the card doesn't cover the bus it's following. */
+  details() {
+    const st = this.st;
+    if (!st) return [];
+    const r = this.fleet.data.routes[st.pat.r];
+    return r?.name ? [['Route', r.name]] : [];
+  }
+}
+
+
+const STOP_RING = Array.from({ length: 20 }, (_, i) => [Math.cos((i / 20) * Math.PI * 2) * 8, Math.sin((i / 20) * Math.PI * 2) * 8]);
+const SM = new THREE.Matrix4();
+
+/** A bus stop, tapped on the map: its card says which buses come next and where each one is. */
+class BusStop {
+  constructor(fleet, s) {
+    this.fleet = fleet;
+    this.s = s;
+    this.isStop = true;
+  }
+  get data() { return this.fleet.data; }
+  get name() { return this.data.stops[this.s][0]; }
+  get visible() { return true; }
+  get pt() { return this.fleet.stopPoint(this.s); }
+  points() {
+    const p = this.pt;
+    return [{ x: p.x, y: this.fleet.surface(p.x, p.z) + LIFT, z: p.z }];
+  }
+  position() { const p = this.pt; return { x: p.x, z: p.z, offMap: false }; }
+  setHighlight(on) {
+    if (on) this.fleet.selectStop(this.s);
+    else if (this.fleet.selectedStop === this.s) this.fleet.selectStop(null);
+  }
+  footprint() {
+    const p = this.pt;
+    SM.makeTranslation(p.x, this.fleet.surface(p.x, p.z) + LIFT, p.z);
+    return { rings: [{ y: 0, ring: STOP_RING }], matrix: SM };
+  }
+  routeNames() { return this.fleet.routesAt(this.s).map((r) => this.data.routes[r]?.n).filter(Boolean); }
+
+  status() {
+    const ns = this.routeNames();
+    return ns.length ? `Bus stop · Route${ns.length > 1 ? 's' : ''} ${ns.join(', ')}` : 'Bus stop';
+  }
+
+  /** "6:20 a.m. (in 12 min)" for a bus wait seconds from now; "tomorrow" past midnight. */
+  when(wait) {
+    const now = this.fleet.layer.now();
+    const t = new Date(now + wait * 1000);
+    let txt = t.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
+    if (t.toDateString() !== new Date(now).toDateString()) txt = `tomorrow ${txt}`;
+    if (wait < 45) return `${txt} (due now)`;
+    if (wait < 3600) return `${txt} (in ${Math.round(wait / 60)} min)`;
+    return txt;
+  }
+
+  /** Where the bus for an arrival is now, by the timetable. */
+  whereIs(a) {
+    const data = this.data;
+    const pat = data.patterns[a.trip[0]];
+    const st = this.fleet.state.get(`${a.ymd}:${a.bi}`);
+    const nm = (i) => data.stops[pat.st[i]][0];
+    if (st && !st.wait && st.trip === a.trip) {
+      const { i, f } = stopProgress(pat.d, st.dist);
+      const moving = f >= 0.02;
+      if (!moving && i === a.k) return 'At this stop now';
+      const away = a.k - i;
+      const where = moving ? `between ${nm(i)} and ${nm(i + 1)}` : `at ${nm(i)}`;
+      return away === 1 && moving ? `On its way here, ${where}` : `${away} stops away, ${where}`;
+    }
+    const first = nm(0);
+    if (st && st.wait && st.next === a.trip) return a.k === 0 ? 'Waiting here to leave' : `Waiting at ${first}, leaves ${this.fleet.handle(st.id).clock(a.trip[1])}`;
+    if (st) return `Finishing a trip to ${st.pat.h || data.stops[st.pat.st[st.pat.st.length - 1]][0]} first`;
+    return a.k === 0 ? 'Not out yet: starts from this stop' : `Not out yet: starts from ${first}`;
+  }
+
+  label(a, to = true) {
+    const pat = this.data.patterns[a.trip[0]];
+    const r = this.data.routes[pat.r];
+    return `${r?.n ? `Route ${r.n}` : 'Bus'}${to && pat.h ? ` to ${pat.h}` : ''}`;
   }
 
   /** Card rows, all from the timetable. Rows the feed has nothing for are left off. */
   details() {
-    const st = this.st;
-    if (!st) return [];
-    const data = this.fleet.data;
-    const r = data.routes[st.pat.r];
+    const data = this.data;
+    const list = arrivalsAt(data, this.fleet.layer.now(), this.s, 3);
     const rows = [];
-    if (r?.name) rows.push(['Route', r.name]);
-    const pat = st.wait ? data.patterns[st.next[0]] : st.pat;
-    if (pat.h) rows.push(['Heading to', pat.h]);
-    const nx = this.nextStop();
-    if (nx) rows.push([nx.leaving ? 'Leaves from' : nx.last ? 'Last stop' : 'Next stop', `${nx.name} · ${this.clock(nx.sec)}`]);
-    rows.push(['Position', 'Timetable (no live tracking)']);
+    if (list.length) {
+      rows.push(['Next bus', `${this.label(list[0])} · ${this.when(list[0].wait)}`]);
+      rows.push(['Where it is', `${this.whereIs(list[0])} (timetable, no live tracking)`]);
+      if (list.length > 1) rows.push(['After that', list.slice(1).map((a) => `${this.label(a, false)} · ${this.when(a.wait)}`).join('\n')]);
+    }
     rows.push(['Source', [{ text: `${data.agency || 'Saint John Transit'} open data`, href: data.url || 'https://saintjohn.ca/en/transit' }]]);
     return rows;
   }
 }
-
