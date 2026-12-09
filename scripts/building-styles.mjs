@@ -1,7 +1,7 @@
 // Picks a building-kit style for every building (see src/building-style.js): from the property
 // lot it stands on (assessment description), its size and height, and whether it is in one of
 // the old-city areas. Adds `k` (one letter) to each building item.
-import { useOf, coreAreas, coreAt, styleFor, ringStats } from '../src/building-style.js';
+import { useOf, coreAreas, coreAt, styleFor, ringStats, unifyRows } from '../src/building-style.js';
 
 const CELL = 200; // metres, lot lookup grid
 
@@ -61,7 +61,9 @@ export function classifyBuildings(buildings, parcels, project) {
     const lot = lotAt(grid, x, y);
     const k = styleFor({ area, height: b.z || 8, use: lot ? useOf(lot.d) : null, core: coreAt(x, y, areas), roof: b.r });
     b.k = k;
-    counts[k] = (counts[k] || 0) + 1;
   }
+  // a row split into houses keeps one style along its flat roofs
+  unifyRows(buildings);
+  for (const b of buildings) counts[b.k] = (counts[b.k] || 0) + 1;
   return counts;
 }

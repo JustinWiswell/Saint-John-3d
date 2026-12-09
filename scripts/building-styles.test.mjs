@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyBuildings } from './building-styles.mjs';
-import { useOf, styleFor } from '../src/building-style.js';
-import { addKitBuilding, orientedBox } from '../src/building-kit.js';
+import { useOf, styleFor, unifyRows } from '../src/building-style.js';
+import { addKitBuilding, orientedBox, wallRuns, sharedWalls, STYLES } from '../src/building-kit.js';
 import { makeProjection } from './osm-process.mjs';
 
 const proj = makeProjection({ south: 45.225, west: -66.135, north: 45.315, east: -65.985 }).project;
@@ -56,7 +56,7 @@ test('oriented box finds the long side of a turned rectangle', () => {
 function collect() {
   const v = [];
   const t = [];
-  return { v, t, get nv() { return v.length; }, vert(x, y, z, c, a, b, tile) { v.push({ x, y, z, tile }); return v.length - 1; }, tri(a, b, c) { t.push([a, b, c]); } };
+  return { v, t, get nv() { return v.length; }, vert(x, y, z, c, u, w, tile) { v.push({ x, y, z, u, tile }); return v.length - 1; }, tri(a, b, c) { t.push([a, b, c]); } };
 }
 
 test('a house gets a gable roof: ridge at the top, eaves below, all roof faces point up', () => {
@@ -117,4 +117,64 @@ test('hip roof from the lidar: four faces up to the measured ridge, all facing u
     assert.ok((B.z - A.z) * (C.x - A.x) - (B.x - A.x) * (C.z - A.z) > 0, 'faces up');
   }
   assert.ok(Math.abs(Math.max(...b.v.map((p) => p.y)) - 12) < 1e-6);
+});
+
+test('wall stretches: slight lidar wobbles stay one wall, real corners split', () => {
+  const runs = wallRuns([[0, 0], [10, 0], [10, 5], [5, 5.5], [0, 5]]);
+  assert.deepEqual(runs.map((r) => r.edges.length), [1, 1, 2, 1]);
+  assert.ok(Math.abs(runs[2].len - 10.05) < 0.01);
+});
+
+test('row houses: shared walls are found, and the cornice stops square there', () => {
+  // two houses side by side (walls facing out, clockwise in x-z), sharing the wall at x = 6
+  const A = [[0, 0], [0, 10], [6, 10], [6, 0]];
+  const B = [[6, 0], [6, 10], [12, 10], [12, 0]];
+  const shared = sharedWalls([{ outer: A, top: 10 }, { outer: B, top: 11 }, null]);
+  assert.equal(shared[0][2], 11); // A's edge (6,10)-(6,0) is B's wall
+  assert.equal(shared[1][0], 10);
+  assert.equal(shared[0].filter((t) => t != null).length, 1);
+  assert.equal(shared[2], null);
+  const b = collect();
+  addKitBuilding(b, A, [], { bottom: 0, top: 10, base: 0, style: 'w', hash: 3, edgeTops: shared[0] });
+  const xs = b.v.map((p) => p.x);
+  assert.ok(Math.min(...xs) < -0.3, 'cornice on the open side');
+  assert.ok(Math.max(...xs) <= 6 + 1e-9, 'nothing sticks over the neighbour');
+});
+
+test('commercial buildings get a parapet edge', () => {
+  const b = collect();
+  addKitBuilding(b, [[0, 0], [0, 30], [40, 30], [40, 0]], [], { bottom: 0, top: 20, base: 0, style: 'c', hash: 5 });
+  const xs = b.v.map((p) => p.x);
+  assert.ok(Math.min(...xs) < -0.2 && Math.max(...xs) > 40.2);
+});
+
+test('windows: whole ones per wall, none across a corner or under the roof edge', () => {
+  const b = collect();
+  // a 9.9 m wall and a 2 m wall (too short for a window) under a gable
+  const ring = [[0, 0], [0, 9.9], [2, 9.9], [2, 0]];
+  const { eave } = addKitBuilding(b, ring, [], { bottom: 0, top: 9, base: 0, style: 'h', hash: 2 });
+  const walls = b.t.filter(([i]) => b.v[i].tile !== 6 && b.v[i].tile !== STYLES.h.roof);
+  for (const [i, j, k] of walls) {
+    const tri = [b.v[i], b.v[j], b.v[k]];
+    const us = tri.map((p) => p.u);
+    const above = tri.some((p) => p.y > eave + 0.01);
+    const span = Math.max(...us) - Math.min(...us);
+    // every wall quad spans whole tiles, sits inside one tile, or uses the plain strip
+    const whole = Math.abs(span - Math.round(span)) < 1e-6 && Math.abs(Math.min(...us) - Math.round(Math.min(...us))) < 1e-6;
+    const plain = Math.min(...us) >= 0.05 - 1e-9 && Math.max(...us) <= 0.17 + 1e-9;
+    const centred = Math.min(...us) >= 0 && Math.max(...us) <= 1;
+    if (above) assert.ok(plain, 'gable above the eaves has no window');
+    else assert.ok(whole || plain || centred);
+  }
+});
+
+test('a row split into houses keeps one flat-roof style', () => {
+  const rows = [
+    { p: rect(0, 0, 6, 10), g: 1, k: 'w', r: 'f' },
+    { p: rect(6, 0, 6, 10), g: 1, k: 'w', r: 'f' },
+    { p: rect(12, 0, 5, 10), g: 1, k: 'c', r: 'f' },
+    { p: rect(18, 0, 6, 10), g: 1, k: 'o', r: 'g' },
+  ];
+  assert.equal(unifyRows(rows), 1);
+  assert.deepEqual(rows.map((b) => b.k), ['w', 'w', 'w', 'o']);
 });

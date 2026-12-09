@@ -5,7 +5,7 @@
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
 import { ground, onGround, decksFromData } from './ground.js';
-import { addKitBuilding, kitMaterial } from './building-kit.js';
+import { addKitBuilding, kitMaterial, sharedWalls } from './building-kit.js';
 import { addHouseDetails } from './building-details.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
@@ -457,8 +457,11 @@ export class World {
     // older map files have no kit style per building: guess it from size, height and area
     const o = data.origin;
     this.coreAreas = o ? coreAreas((lat, lon) => [(lon - o.lon) * o.mLon, (lat - o.lat) * o.mLat]) : [];
+    // outlines and heights first, so each building knows which walls it shares with a neighbour
+    const prepared = blds.map((item) => this.prepareBuilding(item));
+    const shared = sharedWalls(prepared);
     for (let i = 0; i < blds.length; i++) {
-      this.addBuilding(blds[i], i);
+      if (prepared[i]) this.addBuilding(blds[i], i, prepared[i], shared[i]);
       if (i % 4000 === 3999) {
         onProgress(0.3 + 0.6 * (i / blds.length), `Buildings ${i + 1} of ${blds.length}`);
         await tick();
@@ -823,9 +826,10 @@ export class World {
     }
   }
 
-  addBuilding(item, index) {
-    let outer = toXZ(item.p);
-    if (outer.length < 3) return;
+  /** Outline (walls facing out), holes, ground and heights of a map.json building, or null. */
+  prepareBuilding(item) {
+    const outer = toXZ(item.p);
+    if (outer.length < 3) return null;
     if (areaXZ(outer) > 0) outer.reverse(); // walls face outward
     const holes = (item.h || []).map(toXZ).filter((h) => h.length >= 3).map((h) => (areaXZ(h) < 0 ? h.reverse() : h));
     let cx = 0;
@@ -844,8 +848,11 @@ export class World {
     cz /= outer.length;
     base = Math.min(base, ground.heightAt(cx, cz));
     const lift = item.m || 0;
-    const bottom = base + lift;
-    const top = base + Math.max(lift + 2, item.z || 8);
+    return { outer, holes, cx, cz, minX, maxX, minZ, maxZ, base, lift, bottom: base + lift, top: base + Math.max(lift + 2, item.z || 8) };
+  }
+
+  addBuilding(item, index, pre, edgeTops) {
+    const { outer, holes, cx, cz, minX, maxX, minZ, maxZ, base, lift, bottom, top } = pre;
     const b = this.builder(cx, cz, 'buildings');
     const hash = (index * 2654435761) >>> 0;
     let style = item.k;
@@ -853,7 +860,9 @@ export class World {
       const area = Math.abs(areaXZ(outer));
       style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas), roof: item.r });
     }
-    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c });
+    // houses split from one row share its trim colour, so the cornice reads as one
+    const trimHash = item.g != null ? ((item.g + 1) * 2654435761) >>> 0 : hash;
+    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, edgeTops, trimHash });
     const eave = kit.eave;
     // doors, steps, porches and bay windows: kept as a recipe, built when the camera comes near
     if ((style === 'h' || style === 'o' || style === 'w' || style === 'b') && !holes.length && Math.abs(areaXZ(outer)) < 600 && lift < 1) {

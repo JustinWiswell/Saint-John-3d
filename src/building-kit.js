@@ -43,7 +43,8 @@ export const STYLES = {
     roofs: [0x4f4a46, 0x5c5f63, 0x6b4a3d, 0x3f4448, 0x6a6a66],
   },
   i: {
-    wall: T.metal, roof: T.ribs, bay: 3.0, floor: 4.5,
+    wall: T.metal, roof: T.ribs, bay: 3.0, floor: 4.5, cornice: [0.1, 0.35],
+    trim: [0x8f969a, 0xa8adb0, 0x7c8388],
     walls: [0xb4babd, 0x95a0a8, 0xc6c3ba, 0x84928a, 0xa8aeb3, 0xc0b39a],
     roofs: [0xa3a8ab, 0x8f9599, 0xb0b2ae],
   },
@@ -57,7 +58,8 @@ export const STYLES = {
     roofs: [0x4f4a46, 0x5c5f63, 0x3f4448, 0x5a4a42],
   },
   c: {
-    wall: T.office, roof: T.flat, bay: 4.5, floor: 3.5,
+    wall: T.office, roof: T.flat, bay: 4.5, floor: 3.5, cornice: [0.3, 0.8],
+    trim: [0x5f5e5b, 0x77756f, 0x4f5256, 0xe8e4dc],
     walls: [0xd2d4d4, 0xd8cfc0, 0xa8a49c, 0x9ea8b0, 0xc2b398, 0xbdb6aa],
     roofs: [0x6b6b6b, 0x76716a, 0x5e6266],
   },
@@ -349,6 +351,44 @@ function clipHalf(ring, side) {
   return out;
 }
 
+// a strip of every wall texture with no window in it (left of the window, right of any corner board)
+const PLAIN_U = [0.05, 0.17];
+const CORNER_COS = Math.cos((15 * Math.PI) / 180);
+
+/**
+ * A ring's walls in straight stretches: consecutive edges that bend by less than 15 degrees
+ * (lidar outlines wobble) are one stretch; anything sharper is a corner. [{ edges, len }]
+ */
+export function wallRuns(ring) {
+  const n = ring.length;
+  const dir = [];
+  for (let i = 0; i < n; i++) {
+    const p = ring[i]; const q = ring[(i + 1) % n];
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    dir.push(l > 1e-9 ? [(q[0] - p[0]) / l, (q[1] - p[1]) / l, l] : null);
+  }
+  // corner before edge i: compare with the last edge before it that has a direction
+  const corner = new Array(n).fill(false);
+  for (let i = 0; i < n; i++) {
+    if (!dir[i]) continue;
+    let j = (i + n - 1) % n;
+    while (j !== i && !dir[j]) j = (j + n - 1) % n;
+    if (j === i) continue;
+    corner[i] = dir[i][0] * dir[j][0] + dir[i][1] * dir[j][1] < CORNER_COS;
+  }
+  let start = corner.indexOf(true);
+  if (start < 0) start = 0;
+  const runs = [];
+  let cur = null;
+  for (let k = 0; k < n; k++) {
+    const i = (start + k) % n;
+    if (!cur || corner[i]) runs.push((cur = { edges: [], len: 0 }));
+    cur.edges.push([ring[i], ring[(i + 1) % n]]);
+    cur.len += dir[i] ? dir[i][2] : 0;
+  }
+  return runs;
+}
+
 function triangulate(outer, holes = []) {
   const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
   const holeV = holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
@@ -365,7 +405,7 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour }) {
+export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour, edgeTops, trimHash }) {
   let st = STYLES[style] || STYLES.c;
   if (st.variants) {
     // pick a wall covering (brick veneer only on one-storey houses)
@@ -395,9 +435,13 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
   const eave = ridge ? ridge.eave : top;
   const roofY = ridge ? ridge.y : () => top;
 
-  // whole storeys between the lowest ground and the eaves
-  const storeys = Math.max(1, Math.round((eave - base) / st.floor));
-  const floorH = Math.max(2.4, (eave - base) / storeys);
+  // whole storeys between the lowest ground and the top of the plain wall (under a cornice
+  // or parapet the wall carries no windows, so no window is ever cut by the roof's edge)
+  const cornice = st.cornice && !ridge && top - bottom > 4 ? st.cornice : null;
+  const wallTop = cornice ? eave - cornice[1] : eave;
+  const storeys = Math.max(1, Math.round((wallTop - base) / st.floor));
+  const floorH = Math.max(2.4, (wallTop - base) / storeys);
+  const v = (y) => (wallTop - y) / floorH;
 
   // walls (gable ends: put a corner where the ridge line crosses the wall)
   for (const ring0 of [outer, ...holes]) {
@@ -417,23 +461,43 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
         for (const t of cuts) ring.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
       }
     }
-    const n = ring.length;
-    for (let i = 0; i < n; i++) {
-      const p = ring[i]; const q = ring[(i + 1) % n];
-      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      if (len < 0.05) continue;
-      // whole windows across a wall; a short wall shows the plain part beside the window
-      const bays = len / st.bay;
-      const u1 = bays >= 0.7 ? Math.max(1, Math.round(bays)) : bays;
-      const yp = roofY(p); const yq = roofY(q);
-      const v = (y) => (eave - y) / floorH;
-      const s = b.nv;
-      b.vert(p[0], bottom, p[1], wallDark, 0, v(bottom), st.wall);
-      b.vert(q[0], bottom, q[1], wallDark, u1, v(bottom), st.wall);
-      b.vert(q[0], yq, q[1], wall, u1, v(yq), st.wall);
-      b.vert(p[0], yp, p[1], wall, 0, v(yp), st.wall);
-      b.tri(s, s + 1, s + 2);
-      b.tri(s, s + 2, s + 3);
+    for (const run of wallRuns(ring)) {
+      // whole windows along each straight stretch of wall, never across a corner; a stretch too
+      // short for a whole window shows one squeezed in the middle, or plain wall
+      const k = run.len / st.bay;
+      let u0 = 0; let du;
+      if (k >= 1) du = Math.round(k) / run.len;
+      else if (k >= 0.55) { u0 = 0.5 - k / 2; du = 1 / st.bay; }
+      else { u0 = PLAIN_U[0]; du = Math.min(k, PLAIN_U[1] - PLAIN_U[0]) / run.len; }
+      let s0 = 0;
+      for (const [p, q] of run.edges) {
+        const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+        const ua = u0 + s0 * du; const ub = u0 + (s0 + len) * du;
+        s0 += len;
+        if (len < 0.05) continue;
+        const yp = roofY(p); const yq = roofY(q);
+        const yTop = Math.min(eave, yp, yq);
+        let s = b.nv;
+        b.vert(p[0], bottom, p[1], wallDark, ua, v(bottom), st.wall);
+        b.vert(q[0], bottom, q[1], wallDark, ub, v(bottom), st.wall);
+        b.vert(q[0], yTop, q[1], wall, ub, v(yTop), st.wall);
+        b.vert(p[0], yTop, p[1], wall, ua, v(yTop), st.wall);
+        b.tri(s, s + 1, s + 2);
+        b.tri(s, s + 2, s + 3);
+        if (yp > yTop + 0.01 || yq > yTop + 0.01) {
+          // gable: the wall above the eaves, in a plain strip of the texture (no window there
+          // to be cut by the slope)
+          const ga = PLAIN_U[0] + (PLAIN_U[1] - PLAIN_U[0]) * ((s0 - len) / run.len);
+          const gb = PLAIN_U[0] + (PLAIN_U[1] - PLAIN_U[0]) * (s0 / run.len);
+          s = b.nv;
+          b.vert(p[0], yTop, p[1], wall, ga, v(yTop), st.wall);
+          b.vert(q[0], yTop, q[1], wall, gb, v(yTop), st.wall);
+          b.vert(q[0], yq, q[1], wall, gb, v(yq), st.wall);
+          b.vert(p[0], yp, p[1], wall, ga, v(yp), st.wall);
+          b.tri(s, s + 1, s + 2);
+          b.tri(s, s + 2, s + 3);
+        }
+      }
     }
   }
 
@@ -466,26 +530,41 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
     addRoofTris(b, s, all, tris);
   }
 
-  // cornice: a band standing out from the top of the wall, with an underside and a top
-  if (st.cornice && !ridge && top - bottom > 4) {
-    const [out, h] = st.cornice;
-    const trim = toRGB(pick(st.trim, hash >>> 4));
-    const trimDark = toRGB(pick(st.trim, hash >>> 4), 0.55);
+  // cornice (or a commercial parapet's coping): a band standing out from the top of the wall,
+  // with an underside and a top. Not along a wall shared with a neighbour (a party wall between
+  // row houses), where two cornices would fight over the roofs; the band stops square there.
+  if (cornice) {
+    const [out, h] = cornice;
+    const th = trimHash ?? hash;
+    const trim = toRGB(pick(st.trim, th >>> 4));
+    const trimDark = toRGB(pick(st.trim, th >>> 4), 0.55);
     const sgn = signedArea(outer) > 0 ? 1 : -1;
     const n = outer.length;
+    const keep = outer.map((p, i) => !(edgeTops && edgeTops[i] != null));
     const off = [];
     for (let i = 0; i < n; i++) {
-      const a = outer[(i + n - 1) % n]; const p = outer[i]; const c = outer[(i + 1) % n];
+      const ip = (i + n - 1) % n;
+      const a = outer[ip]; const p = outer[i]; const c = outer[(i + 1) % n];
       const n1 = normal(a, p, sgn); const n2 = normal(p, c, sgn);
-      let mx = n1[0] + n2[0]; let mz = n1[1] + n2[1];
-      const d = 1 + n1[0] * n2[0] + n1[1] * n2[1];
-      if (d < 0.2) { mx = n1[0]; mz = n1[1]; } else { mx /= d; mz /= d; }
-      const m = Math.hypot(mx, mz);
-      if (m > 2.5) { mx *= 2.5 / m; mz *= 2.5 / m; }
+      let mx; let mz;
+      if (keep[ip] && keep[i]) {
+        mx = n1[0] + n2[0]; mz = n1[1] + n2[1];
+        const d = 1 + n1[0] * n2[0] + n1[1] * n2[1];
+        if (d < 0.2) { mx = n1[0]; mz = n1[1]; } else { mx /= d; mz /= d; }
+        const m = Math.hypot(mx, mz);
+        if (m > 2.5) { mx *= 2.5 / m; mz *= 2.5 / m; }
+      } else [mx, mz] = keep[i] ? n2 : n1; // square end against the neighbour
       off.push([p[0] + mx * out, p[1] + mz * out]);
     }
     const y0 = top - h; const y1 = top + 0.06;
+    const quad = (A, B, C, D, rgb, both) => {
+      const s = b.nv;
+      for (const P of [A, B, C, D]) b.vert(P[0], P[1], P[2], rgb, 0, 0, T.plain);
+      b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
+      if (both) { b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2); }
+    };
     for (let i = 0; i < n; i++) {
+      if (!keep[i]) continue;
       const j = (i + 1) % n;
       const p = outer[i]; const q = outer[j]; const P = off[i]; const Q = off[j];
       if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05) continue;
@@ -503,6 +582,11 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
       b.vert(p[0], y1, p[1], trim, 0, 0, T.plain); b.vert(q[0], y1, q[1], trim, u, 0, T.plain);
       b.vert(Q[0], y1, Q[1], trim, u, 1, T.plain); b.vert(P[0], y1, P[1], trim, 0, 1, T.plain);
       b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
+      // closed ends where the band stops at a neighbour
+      for (const [w, W, k] of [[p, P, (i + n - 1) % n], [q, Q, j]]) {
+        if (keep[k]) continue;
+        quad([w[0], y0, w[1]], [W[0], y0, W[1]], [W[0], y1, W[1]], [w[0], y1, w[1]], trim, true);
+      }
     }
   }
   return { eave, floorH, wall, wallHex };
@@ -577,4 +661,66 @@ function addRoofTris(b, s, all, tris) {
     if (ny > 0) b.tri(s + i, s + j, s + k);
     else b.tri(s + i, s + k, s + j);
   }
+}
+
+/**
+ * Walls two buildings share (row houses split along lot lines, or lidar outlines that touch):
+ * for each building, per outer edge, the top of the tallest neighbour whose wall runs along it
+ * (back to back, within 35 cm, over at least three quarters of the edge), or undefined.
+ * buildings: [{ outer: [[x, z], …], top } | null, …]
+ */
+export function sharedWalls(buildings) {
+  const CELL = 5;
+  const grid = new Map();
+  const cellsOf = (e, fn) => {
+    const steps = Math.max(1, Math.ceil(e.len / 2.5));
+    let last = null;
+    for (let k = 0; k <= steps; k++) {
+      const t = k / steps;
+      const key = Math.floor((e.ax + (e.bx - e.ax) * t) / CELL) * 65536 + Math.floor((e.az + (e.bz - e.az) * t) / CELL);
+      if (key !== last) fn(key);
+      last = key;
+    }
+  };
+  const edges = buildings.map((bl, bi) => {
+    if (!bl) return null;
+    const ring = bl.outer;
+    return ring.map((p, i) => {
+      const q = ring[(i + 1) % ring.length];
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      return { bi, ax: p[0], az: p[1], bx: q[0], bz: q[1], len, ux: (q[0] - p[0]) / (len || 1), uz: (q[1] - p[1]) / (len || 1) };
+    });
+  });
+  for (const list of edges) {
+    if (!list) continue;
+    for (const e of list) if (e.len >= 0.5) cellsOf(e, (key) => { let l = grid.get(key); if (!l) grid.set(key, (l = [])); l.push(e); });
+  }
+  return edges.map((list, bi) => {
+    if (!list) return null;
+    let out = null;
+    list.forEach((e, i) => {
+      if (e.len < 0.5) return;
+      const seen = new Set();
+      let best;
+      cellsOf(e, (key) => {
+        for (const o of grid.get(key) || []) {
+          if (o.bi === bi || seen.has(o)) continue;
+          seen.add(o);
+          if (e.ux * o.ux + e.uz * o.uz > -0.97) continue; // walls back to back run opposite ways
+          // the other wall's ends: across this wall's line, and along it
+          const d1 = (o.ax - e.ax) * -e.uz + (o.az - e.az) * e.ux;
+          const d2 = (o.bx - e.ax) * -e.uz + (o.bz - e.az) * e.ux;
+          if (Math.abs(d1) > 0.35 || Math.abs(d2) > 0.35) continue;
+          const t1 = (o.ax - e.ax) * e.ux + (o.az - e.az) * e.uz;
+          const t2 = (o.bx - e.ax) * e.ux + (o.bz - e.az) * e.uz;
+          const overlap = Math.min(e.len, Math.max(t1, t2)) - Math.max(0, Math.min(t1, t2));
+          if (overlap < 0.75 * e.len) continue;
+          const top = buildings[o.bi].top;
+          if (best == null || top > best) best = top;
+        }
+      });
+      if (best != null) (out ||= [])[i] = best;
+    });
+    return out;
+  });
 }
