@@ -178,3 +178,18 @@ test('a row split into houses keeps one flat-roof style', () => {
   assert.equal(unifyRows(rows), 1);
   assert.deepEqual(rows.map((b) => b.k), ['w', 'w', 'w', 'o']);
 });
+
+test('a taller building keeps its cornice over a much lower neighbour, along the whole wall', () => {
+  const A = [[0, 0], [0, 10], [6, 10], [6, 0]];
+  // B's shared wall wobbles: three pieces, only the middle one lies on A's wall
+  const B = [[6, 0], [6, 4], [6.02, 6], [6, 10], [12, 10], [12, 0]];
+  const low = sharedWalls([{ outer: A, top: 7 }, { outer: B, top: 14 }]);
+  const b = collect();
+  addKitBuilding(b, B, [], { bottom: 0, top: 14, base: 0, style: 'w', hash: 3, edgeTops: low[1] });
+  assert.ok(Math.min(...b.v.map((p) => p.x)) < 6 - 0.3, 'cornice over the lower roof');
+  // same height: the whole wobbly wall goes without, no dashes
+  const same = sharedWalls([{ outer: [[0, 0], [0, 10], [6, 10], [6, 0]], top: 14 }, { outer: B, top: 14 }]);
+  const c = collect();
+  addKitBuilding(c, B, [], { bottom: 0, top: 14, base: 0, style: 'w', hash: 3, edgeTops: same[1] });
+  assert.ok(Math.min(...c.v.map((p) => p.x)) >= 6 - 1e-9);
+});

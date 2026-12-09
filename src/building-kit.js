@@ -382,8 +382,9 @@ export function wallRuns(ring) {
   let cur = null;
   for (let k = 0; k < n; k++) {
     const i = (start + k) % n;
-    if (!cur || corner[i]) runs.push((cur = { edges: [], len: 0 }));
+    if (!cur || corner[i]) runs.push((cur = { edges: [], idx: [], len: 0 }));
     cur.edges.push([ring[i], ring[(i + 1) % n]]);
+    cur.idx.push(i);
     cur.len += dir[i] ? dir[i][2] : 0;
   }
   return runs;
@@ -531,8 +532,9 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
   }
 
   // cornice (or a commercial parapet's coping): a band standing out from the top of the wall,
-  // with an underside and a top. Not along a wall shared with a neighbour (a party wall between
-  // row houses), where two cornices would fight over the roofs; the band stops square there.
+  // with an underside and a top. Not along a wall shared with a neighbour about as tall (a party
+  // wall between row houses), where two cornices would fight over the roofs; the band stops
+  // square there.
   if (cornice) {
     const [out, h] = cornice;
     const th = trimHash ?? hash;
@@ -540,7 +542,16 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
     const trimDark = toRGB(pick(st.trim, th >>> 4), 0.55);
     const sgn = signedArea(outer) > 0 ? 1 : -1;
     const n = outer.length;
-    const keep = outer.map((p, i) => !(edgeTops && edgeTops[i] != null));
+    // a neighbour lower than the band's foot leaves the wall top open: the cornice runs on there.
+    // Decided per straight stretch of wall (by most of its length), so lidar wobbles where only
+    // some short pieces touch the neighbour can't break the band into dashes.
+    const blocks = (i) => edgeTops && edgeTops[i] != null && edgeTops[i] > top - h - 0.3;
+    const keep = new Array(outer.length).fill(true);
+    for (const run of wallRuns(outer)) {
+      let blocked = 0;
+      run.idx.forEach((i, k) => { if (blocks(i)) blocked += Math.hypot(run.edges[k][1][0] - run.edges[k][0][0], run.edges[k][1][1] - run.edges[k][0][1]); });
+      if (blocked >= 0.5 * run.len) for (const i of run.idx) keep[i] = false;
+    }
     const off = [];
     for (let i = 0; i < n; i++) {
       const ip = (i + n - 1) % n;
