@@ -113,6 +113,13 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #info .sources { font-size: 13px; color: #cfd8e3; }
 #info .credit { margin: 12px 0 0; font-size: 12px; color: #9aa7b6; }
 
+/* neighbourhood names floating over the map */
+#labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.nb-label { position: absolute; left: 0; top: 0; opacity: 0; white-space: nowrap; font-weight: 700; font-size: 15px; letter-spacing: .06em; text-transform: uppercase; color: rgba(255,255,255,.96); text-shadow: 0 0 2px rgba(20,28,40,.7), 0 1px 6px rgba(20,28,40,.55); transition: opacity .35s ease; will-change: transform, opacity; }
+.nb-label.rank1 { font-size: 17px; }
+.nb-label.rank3 { font-size: 13px; }
+.nb-label.park { text-transform: none; letter-spacing: .02em; font-style: italic; font-weight: 600; color: #effbe6; }
+
 /* 🔍 Search: a panel across the top (clear of the phone keyboard), results scroll on their own */
 #search { user-select: text; -webkit-user-select: text; position: fixed; top: calc(env(safe-area-inset-top) + 8px); left: 8px; right: 8px; max-width: 520px; margin: 0 auto; z-index: 18; background: #fff; border-radius: 16px; box-shadow: 0 8px 30px rgba(0,0,0,.28); display: flex; flex-direction: column; max-height: calc(100% - env(safe-area-inset-top) - 16px); overflow: hidden; }
 #search .search-head { display: flex; gap: 8px; align-items: center; padding: 8px 8px 8px 10px; border-bottom: 1px solid #e3e8ef; flex: none; }
@@ -161,3 +168,8 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #prop-body .bulk li { padding: 2px 0; }
 #prop-body .bulk a { color: #1a5fd0; font-weight: 600; text-decoration: none; }
 #prop-body .bulk small { color: #889; }
+
+/* Basic / Detailed buildings: a two-way switch in the top row */
+#look.seg { position: fixed; top: calc(env(safe-area-inset-top) + 128px); left: 12px; display: inline-flex; background: rgba(255,255,255,.92); border-radius: 999px; padding: 3px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+#look.seg button { border: 0; background: none; box-shadow: none; border-radius: 999px; padding: 7px 10px; font: inherit; font-size: 13px; font-weight: 600; color: #445; width: auto; height: auto; }
+#look.seg button.on { background: #1c2430; color: #fff; }
