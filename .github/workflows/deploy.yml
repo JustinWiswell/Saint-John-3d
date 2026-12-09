@@ -66,6 +66,12 @@ jobs:
             traffic-${{ hashFiles('map.config.json', 'scripts/traffic-query.overpassql') }}-
             traffic-
 
+      # GeoNB property assessment bulk download (sales history), refreshed monthly.
+      - uses: actions/cache@v4
+        with:
+          path: .evan-cache
+          key: evan-${{ steps.stamp.outputs.month }}
+
       # Last good copy of the Saint John Transit timetable (GTFS), used only if the download fails.
       - uses: actions/cache@v4
         with:

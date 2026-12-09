@@ -12,6 +12,7 @@ import { localSeconds } from './traffic-sim.js';
 import { Gulls } from './gulls.js';
 import { Search } from './search.js';
 import { LayersMenu, VacantLayer } from './layers.js';
+import { BulkLayer } from './bulk.js';
 import { isVacant } from './vacant.js';
 import mapConfig from '../map.config.json';
 
@@ -419,6 +420,7 @@ const money2 = (v) => (v == null ? '—' : v.toLocaleString('en-CA', { style: 'c
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const niceDate = (t) => new Date(`${t}T12:00:00`).toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' });
 const titleCase = (t) => String(t || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
+const bulk = new BulkLayer(scene, parcels, world); // 🗂 Bulk transactions layer + the deals on the property card
 
 async function startProperty() {
   const hint = $('prop-hint');
@@ -431,6 +433,7 @@ async function startProperty() {
     showHint(false);
     return;
   }
+  await bulk.load(`${import.meta.env.BASE_URL}data/bulk.json`);
   propertyOn = true;
   parcels.setVisible(true);
   layers.start();
@@ -441,6 +444,7 @@ $('prop-close').addEventListener('click', closeCard);
 function closeCard() {
   show('prop-card', false);
   parcels.clearHighlight();
+  bulk.showDeal(null);
 }
 
 function showProperty(x, z, building = null, closer = Infinity) {
@@ -462,6 +466,7 @@ function showProperty(x, z, building = null, closer = Infinity) {
   if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}${isVacant(p.d) ? ' <span class="tag-vacant">Vacant land</span>' : ''}</div>`;
   html += mapButtons(p, x, z);
   html += `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+  html += bulkDealsHtml(p, hit.units);
   if (hit.units.length) {
     const u = hit.units.slice().sort((a, b) => String(a.a).localeCompare(String(b.a), 'en', { numeric: true }));
     const totV = u.reduce((t, x) => t + (x.v || 0), 0);
@@ -474,6 +479,9 @@ function showProperty(x, z, building = null, closer = Infinity) {
   const date = parcels.data.generated ? ` Data downloaded ${parcels.data.generated.slice(0, 10)}.` : '';
   html += `<div class="src">Source: Service New Brunswick property assessment, Open Government Licence – New Brunswick.${date}</div>`;
   $('prop-body').innerHTML = html;
+  for (const a of $('prop-body').querySelectorAll('a.bulk-go')) a.addEventListener('click', (e) => { e.preventDefault(); goToPan(a.dataset.pan); });
+  // outline the rest of this lot's newest bulk deal
+  bulk.showDeal(bulkDealsOf(p, hit.units)[0]?.i ?? null);
   show('prop-card', true);
   $('prop-card').scrollTop = 0;
 
@@ -489,6 +497,55 @@ function showProperty(x, z, building = null, closer = Infinity) {
   if (building) for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, building.top, bz));
   if (following) setFollowing(false);
   frameSelection(pts, closer);
+}
+
+// ---------- bulk transactions on the property card ----------
+const BULK_LIST = 25; // other properties listed per deal before "and N more"
+
+/** Bulk deals of a lot's account, and of the condo units in it, newest first. */
+function bulkDealsOf(p, units = []) {
+  if (!bulk.data) return [];
+  const seen = new Map();
+  for (const pan of [p.n, ...units.map((u) => u.n)]) for (const d of bulk.dealsFor(pan)) if (!seen.has(d.i)) seen.set(d.i, d);
+  return [...seen.values()].sort((a, b) => (a.t < b.t ? 1 : a.t > b.t ? -1 : 0));
+}
+
+function bulkDealsHtml(p, units) {
+  const deals = bulkDealsOf(p, units);
+  if (!deals.length) return '';
+  const addrOf = new Map();
+  const descOf = new Map();
+  for (const x of [...parcels.data.parcels, ...parcels.data.units]) if (!addrOf.has(x.n)) { addrOf.set(x.n, x.a); descOf.set(x.n, x.d); }
+  let html = '<div class="bulk">';
+  for (const d of deals) {
+    const mine = new Set([p.n, ...units.map((u) => u.n)]);
+    const others = d.n.filter((n) => !mine.has(n));
+    const here = d.n.length - others.length;
+    html += `<div class="deal"><b><span class="dot" style="background:${d.colour}"></span>Bulk sale · ${d.n.length} properties</b>`;
+    html += `<div class="sub">${money(d.v)} on ${niceDate(d.t)}, the same price recorded for each property${here > 1 ? ` (${here} of them here)` : ''}</div>`;
+    if (others.length) {
+      html += '<ul>';
+      for (const n of others.slice(0, BULK_LIST)) {
+        const a = addrOf.get(n) ?? bulk.data.off?.[n];
+        const name = esc(titleCase(a) || 'No street address');
+        const desc = descOf.get(n) ? ` <small>${esc(titleCase(descOf.get(n)))}</small>` : '';
+        html += addrOf.has(n)
+          ? `<li><a href="#" class="bulk-go" data-pan="${esc(n)}">${name}</a>${desc}</li>`
+          : `<li>${name} <small>(off the map)</small></li>`;
+      }
+      if (others.length > BULK_LIST) html += `<li>…and ${others.length - BULK_LIST} more</li>`;
+      html += '</ul>';
+    }
+    html += '</div>';
+  }
+  return html + '</div>';
+}
+
+/** Fly to another property in a bulk deal and open its card. */
+function goToPan(pan) {
+  const at = bulk.placeOf(pan);
+  if (!at) return;
+  showProperty(at[0], at[1], buildingOnLot(at[0], at[1]), ADDRESS_VIEW);
 }
 
 /**
@@ -536,6 +593,7 @@ $('btn-search').addEventListener('click', () => { layers.close(); if (search.ope
 // ---------- 🗂 Layers: extra things drawn on the map, switched on and off ----------
 const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), list: $('layers-list') });
 layers.add(new VacantLayer(scene, parcels));
+layers.add(bulk);
 $('btn-layers').addEventListener('click', () => { search.close(); showHint(false); });
 $('layers-close').addEventListener('click', () => layers.close());
 // tapping or dragging the map closes the search panel (the keyboard goes away with it)
