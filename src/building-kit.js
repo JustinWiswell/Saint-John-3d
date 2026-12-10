@@ -7,6 +7,7 @@
 // Texture alpha says what takes the building's own colour: 1 = painted (wall, roof), 0 = fixed
 // (window glass, white trim, stone lintels), so one piece serves every colour of house.
 import * as THREE from 'three';
+import { splitHouses } from './house-split.js';
 
 // texture layers
 export const T = { brick: 0, wood: 1, siding: 2, metal: 3, office: 4, flat: 5, shingle: 6, ribs: 7, plain: 8, door: 9, shake: 10, vinyl: 11, veneer: 12 };
@@ -426,7 +427,7 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour, houses }) {
+export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour, houses, houseRoofs, lift = 0 }) {
   let st = STYLES[style] || STYLES.c;
   if (st.variants) {
     // pick a wall covering (brick veneer only on one-storey houses)
@@ -455,36 +456,64 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
   const measured = shape === 'g' || shape === 'x' || shape === 'p';
   let ridge = null;
   if (!holes.length && (measured || (st.pitched && shape == null))) ridge = pitchedRoof(outer, shape || 'g', { top, bottom, st, measured, riseM: rise });
-  const eave = ridge ? ridge.eave : top;
-  const roofY = ridge ? ridge.y : () => top;
+
+  // a row of houses whose own roofs the lidar read (houseRoofs[house] = [shape, rise dm, height
+  // dm]): the outline is cut along the party walls and each house gets its own roof
+  let cornice = null;
+  let pieces = null;
+  let parts = null;
+  if (houses && houseRoofs && !holes.length) pieces = splitHouses(outer, houses);
+  if (pieces) {
+    parts = new Map();
+    for (const pc of pieces) {
+      const hr = houseRoofs[pc.house];
+      if (!hr) { parts = null; break; }
+      const hTop = base + Math.max(lift + 2, hr[2] / 10);
+      const r = hr[0] !== 'f' ? pitchedRoof(pc.ring, hr[0], { top: hTop, bottom, st, measured: true, riseM: hr[1] / 10 }) : null;
+      parts.set(pc.house, part(r, hTop, pc));
+    }
+    if (parts && ![...parts.values()].some((pt) => pt.ridge)) parts = null;
+  }
+  const edgeHouse = parts ? pieces.hs : houses;
 
   // whole storeys between the lowest ground and the top of the plain wall (under a cornice
   // or parapet the wall carries no windows, so no window is ever cut by the roof's edge)
-  const cornice = st.cornice && !ridge && top - bottom > 4 ? st.cornice : null;
-  const wallTop = cornice ? eave - cornice[1] : eave;
-  const storeys = Math.max(1, Math.round((wallTop - base) / st.floor));
-  const floorH = Math.max(2.4, (wallTop - base) / storeys);
-  const v = (y) => (wallTop - y) / floorH;
+  if (st.cornice && !ridge && !parts && top - bottom > 4) cornice = st.cornice;
+  function part(r, pTop, pc = null) {
+    const eave = r ? r.eave : pTop;
+    const wallTop = cornice ? eave - cornice[1] : eave;
+    const storeys = Math.max(1, Math.round((wallTop - base) / st.floor));
+    const floorH = Math.max(2.4, (wallTop - base) / storeys);
+    return { ridge: r, top: pTop, eave, floorH, pc, creases: r ? r.creases : [], y: r ? r.y : () => pTop, v: (y) => (wallTop - y) / floorH };
+  }
+  const whole = part(ridge, top);
+  const eave = parts ? Math.min(...[...parts.values()].map((pt) => pt.eave)) : whole.eave;
+  const floorH = parts ? [...parts.values()][0].floorH : whole.floorH;
+  const partOf = (i) => (parts ? parts.get(edgeHouse[i]) : whole);
 
   // walls (gable ends: put a corner where the ridge line crosses the wall)
   for (const ring0 of [outer, ...holes]) {
     let ring = ring0;
-    if (ridge && ring0 === outer) {
+    let eh = ring0 === outer ? edgeHouse : null;
+    let ep = null;
+    if ((ridge || parts) && ring0 === outer) {
       // a corner wherever a ridge or hip line crosses the wall, so the wall top follows the roof
-      ring = [];
+      ring = []; eh = edgeHouse ? [] : null; ep = [];
       for (let i = 0; i < ring0.length; i++) {
         const p = ring0[i]; const q = ring0[(i + 1) % ring0.length];
+        const pt = partOf(i);
         ring.push(p);
         const cuts = [];
-        for (const f of ridge.creases) {
+        for (const f of pt.creases) {
           const sp = f(p); const sq = f(q);
           if ((sp > 1e-6 && sq < -1e-6) || (sp < -1e-6 && sq > 1e-6)) cuts.push(sp / (sp - sq));
         }
         cuts.sort((x, y) => x - y);
         for (const t of cuts) ring.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+        for (let k = 0; k <= cuts.length; k++) { if (eh) eh.push(edgeHouse[i]); ep.push(pt); }
       }
     }
-    for (const run of wallRuns(ring, ring === outer ? houses : null)) {
+    for (const run of wallRuns(ring, eh)) {
       // whole windows along each straight stretch of wall, never across a corner; a stretch too
       // short for a whole window shows one squeezed in the middle, or plain wall
       const k = run.len / st.bay;
@@ -501,9 +530,11 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
         if (len < 0.05) continue;
         const wa = ua; const wb = ub;
         // each house along a row in its own paint
-        const [wall, wallDark] = ring === outer && houses ? houseColours[houses[run.idx[k]]] : [wall0, wallDark0];
-        const yp = roofY(p); const yq = roofY(q);
-        const yTop = Math.min(eave, yp, yq);
+        const [wall, wallDark] = eh ? houseColours[eh[run.idx[k]]] : [wall0, wallDark0];
+        const pt = ep ? ep[run.idx[k]] : whole;
+        const v = pt.v;
+        const yp = pt.y(p); const yq = pt.y(q);
+        const yTop = Math.min(pt.eave, yp, yq);
         let s = b.nv;
         b.vert(p[0], bottom, p[1], wallDark, wa, v(bottom), st.wall);
         b.vert(q[0], bottom, q[1], wallDark, wb, v(bottom), st.wall);
@@ -528,26 +559,83 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
     }
   }
 
-  // roof
-  if (ridge) {
-    // one flat piece per roof face: the outline cut by the face's limits
-    for (const face of ridge.faces) {
-      let part = outer;
-      for (const f of face.limits) { part = clipHalf(part, f); if (part.length < 3) break; }
-      if (part.length < 3) continue;
-      const { all, tris } = triangulate(part);
-      const s = b.nv;
-      for (const pt of all) {
-        const p = [pt.x, pt.y];
-        const [u, v] = face.uv(p);
-        b.vert(pt.x, roofY(p), pt.y, roof, u, v, style === 'i' ? T.ribs : T.shingle);
+  const roofTile = style === 'i' ? T.ribs : T.shingle;
+  if (parts) {
+    // each house: its own roof, and where it stands above the house next door, the party wall
+    // between them shows (a gable end or a step in the roofline)
+    for (const pt of parts.values()) {
+      const { ring, wall: nb } = pt.pc;
+      if (pt.ridge) addPitchedRoof(b, ring, pt.ridge, roof, roofTile);
+      else addFlatRoof(b, ring, [], { top: pt.top, roof, st, style });
+      const [wall] = houseColours[pt.pc.house] || [wall0];
+      for (let k = 0; k < ring.length; k++) {
+        if (nb[k] == null) continue;
+        const other = parts.get(nb[k]);
+        if (other) addPartyWall(b, ring[k], ring[(k + 1) % ring.length], pt, other, wall, st.wall);
       }
-      addRoofTris(b, s, all, tris);
     }
-  } else if (cornice) addRoofBlock(b, outer, holes, { top, cornice, st, th: hash, roof, style });
+  } else if (ridge) addPitchedRoof(b, outer, ridge, roof, roofTile);
+  else if (cornice) addRoofBlock(b, outer, holes, { top, cornice, st, th: hash, roof, style });
   else addFlatRoof(b, outer, holes, { top, roof, st, style });
 
   return { eave, floorH, wall, wallHex };
+}
+
+/** One flat piece per roof face: the outline cut by the face's limits. */
+function addPitchedRoof(b, outer, ridge, roof, tile) {
+  for (const face of ridge.faces) {
+    let part = outer;
+    for (const f of face.limits) { part = clipHalf(part, f); if (part.length < 3) break; }
+    if (part.length < 3) continue;
+    const { all, tris } = triangulate(part);
+    const s = b.nv;
+    for (const pt of all) {
+      const p = [pt.x, pt.y];
+      const [u, v] = face.uv(p);
+      b.vert(pt.x, ridge.y(p), pt.y, roof, u, v, tile);
+    }
+    addRoofTris(b, s, all, tris);
+  }
+}
+
+/**
+ * The party wall p→q (in the house's own winding, so it faces the neighbour) wherever house
+ * `own`'s roof stands above the neighbour's: from the neighbour's roof up to its own, plain.
+ */
+export function addPartyWall(b, p, q, own, other, rgb, tile) {
+  const at = (t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+  const ts = [0, 1];
+  for (const f of [...own.creases, ...other.creases]) {
+    const sp = f(p); const sq = f(q);
+    if ((sp > 1e-6 && sq < -1e-6) || (sp < -1e-6 && sq > 1e-6)) ts.push(sp / (sp - sq));
+  }
+  ts.sort((x, y) => x - y);
+  const d = (t) => { const m = at(t); return own.y(m) - other.y(m); };
+  // between creases both roofs are straight along the wall: split where they cross
+  const all = [];
+  for (let i = 0; i < ts.length - 1; i++) {
+    all.push(ts[i]);
+    const da = d(ts[i]); const db = d(ts[i + 1]);
+    if ((da > 1e-4 && db < -1e-4) || (da < -1e-4 && db > 1e-4)) all.push(ts[i] + (ts[i + 1] - ts[i]) * (da / (da - db)));
+  }
+  all.push(1);
+  const L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+  for (let i = 0; i < all.length - 1; i++) {
+    const t0 = all[i]; const t1 = all[i + 1];
+    if ((t1 - t0) * L < 0.02) continue;
+    if (d(t0) < 0.02 && d(t1) < 0.02) continue;
+    const a = at(t0); const c = at(t1);
+    const ya0 = other.y(a); const ya1 = Math.max(ya0, own.y(a));
+    const yc0 = other.y(c); const yc1 = Math.max(yc0, own.y(c));
+    const ua = PLAIN_U[0] + (PLAIN_U[1] - PLAIN_U[0]) * t0; const uc = PLAIN_U[0] + (PLAIN_U[1] - PLAIN_U[0]) * t1;
+    const s = b.nv;
+    b.vert(a[0], ya0, a[1], rgb, ua, 0, tile);
+    b.vert(c[0], yc0, c[1], rgb, uc, 0, tile);
+    b.vert(c[0], yc1, c[1], rgb, uc, 0.5, tile);
+    b.vert(a[0], ya1, a[1], rgb, ua, 0.5, tile);
+    b.tri(s, s + 1, s + 2);
+    b.tri(s, s + 2, s + 3);
+  }
 }
 
 // a flat roof with a cornice (or a commercial parapet) is one block: the roof slab sits on the

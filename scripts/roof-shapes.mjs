@@ -4,6 +4,7 @@
 // Uptown block its flat ones, whatever the neighbourhood rule of thumb would guess.
 import { makeProjection } from './osm-process.mjs';
 import { unproject } from './terrain.mjs';
+import { splitHouses } from '../src/house-split.js';
 
 const EPSG3979 = '+proj=lcc +lat_0=49 +lon_0=-95 +lat_1=49 +lat_2=77 +x_0=0 +y_0=0 +ellps=GRS80 +units=m +no_defs';
 const HRDEM = 'https://canelevation-dem.s3.ca-central-1.amazonaws.com/hrdem-mosaic-2m';
@@ -93,6 +94,42 @@ export function roofShape(cells, ring) {
     return { shape: best.shape, rise: Math.round(Math.min(12, best.k1 * best.half) * 10) / 10 };
   }
   return { shape: 'f', rise: 0 };
+}
+
+/**
+ * A row of attached houses (outline with `hs`): each house's own roof, read from its share of
+ * the lidar cells. Sets b.hr = [[shape, rise dm, height dm] or null per house number] when at
+ * least one house has a pitched roof; otherwise the row keeps its one roof.
+ */
+export function houseRoofs(it, cells) {
+  const { b } = it;
+  delete b.hr;
+  const pieces = splitHouses(it.ring, b.hs);
+  if (!pieces) return;
+  // the same corners in the lidar's plane
+  const key = (p) => `${p[0]},${p[1]}`;
+  const toE = new Map(it.ring.map((p, i) => [key(p), it.e[i]]));
+  const found = [];
+  for (const pc of pieces) {
+    const e = pc.ring.map((p) => toE.get(key(p)));
+    const mine = cells.filter((c) => inside(c.x, c.y, e));
+    if (mine.length < 4) { found.push({ house: pc.house, top: null, roof: null }); continue; }
+    const zs = mine.map((c) => c.z).sort((p, q) => p - q);
+    found.push({ house: pc.house, top: zs[Math.floor(zs.length * 0.9)], roof: roofShape(mine, e) });
+  }
+  if (!found.some((f) => f.roof && f.roof.shape !== 'f')) return;
+  const tops = found.filter((f) => f.top != null).map((f) => f.top);
+  const max = Math.max(...tops);
+  const hr = [];
+  for (const f of found) {
+    const z = f.top == null ? b.z : Math.max(3, (b.m || 0) + 2.5, b.z - (max - f.top));
+    // a house too small to read takes the row's roof
+    const shape = f.roof ? f.roof.shape : b.r || 'f';
+    const rise = f.roof ? f.roof.rise * 10 : b.q || 0;
+    hr[f.house] = [shape, Math.round(rise), Math.round(z * 10)];
+  }
+  for (let i = 0; i < hr.length; i++) if (!hr[i]) hr[i] = null;
+  b.hr = hr;
 }
 
 /**
@@ -191,6 +228,7 @@ export async function measureRoofs(buildings, bbox, { log = console.log } = {}) 
         if (roof.rise) it.b.q = Math.round(roof.rise * 10); // decimetres
         counts[roof.shape]++;
       } else counts.none++;
+      if (it.b.hs) houseRoofs(it, cells);
       if (it.b.g != null && cells.length >= 3) {
         const zs = cells.map((c) => c.z).sort((p, q) => p - q);
         it.b._top = zs[Math.floor(zs.length * 0.9)];
