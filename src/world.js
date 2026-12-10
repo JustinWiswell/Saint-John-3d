@@ -252,6 +252,22 @@ export class World {
     const B = 24;
     const mat = this.material('terrain');
     this.terrainBlocks = [];
+    // Mud colour: the seabed, and the shore beside it up to above high water (about +5 m), so the
+    // band the tide covers and uncovers is one colour instead of green triangles dipping in.
+    const mud = new Uint8Array(nx * nz);
+    if (ground.seabed) {
+      for (let j = 0; j < nz; j++) {
+        for (let i = 0; i < nx; i++) {
+          const o = j * nx + i;
+          if (ground.seabed[o]) { mud[o] = 1; continue; }
+          if (ground.h[o] > 5.5) continue;
+          for (let b = -1; b <= 1 && !mud[o]; b++) for (let a = -1; a <= 1; a++) {
+            const ii = i + a; const jj = j + b;
+            if (ii >= 0 && jj >= 0 && ii < nx && jj < nz && ground.seabed[jj * nx + ii]) { mud[o] = 1; break; }
+          }
+        }
+      }
+    }
     for (let bj = 0; bj < nz - 1; bj += B) {
       for (let bi = 0; bi < nx - 1; bi += B) {
         const i1 = Math.min(nx - 1, bi + B);
@@ -264,7 +280,7 @@ export class World {
           for (let i = bi; i <= i1; i++) {
             pos.push(x0 + i * cell, ground.at(i, j), z0 + j * cell);
             const s = Math.round(Math.min(255, (255 * ground.shadeVertex(i, j)) / 1.25));
-            if (ground.seabed?.[j * nx + i]) col.push(Math.round(s * MUD[0]), Math.round(s * MUD[1]), Math.round(s * MUD[2]));
+            if (mud[j * nx + i]) col.push(Math.round(s * MUD[0]), Math.round(s * MUD[1]), Math.round(s * MUD[2]));
             else col.push(s, s, s);
           }
         }
@@ -295,7 +311,9 @@ export class World {
               const b = rows[r] * w + cols[c + 1];
               const d = rows[r + 1] * w + cols[c];
               const e = rows[r + 1] * w + cols[c + 1];
-              idx.push(a, b, e, a, e, d);
+              // shore cells split the other way (ground.flip), for the full detail mesh
+              if (step === 1 && ground.flip?.[(bj + rows[r]) * nx + bi + cols[c]]) idx.push(a, b, d, b, e, d);
+              else idx.push(a, b, e, a, e, d);
             }
           }
           // the skirt all round (on the points this detail level uses)
