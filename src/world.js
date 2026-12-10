@@ -938,7 +938,7 @@ export class World {
       const area = Math.abs(areaXZ(outer));
       style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas), roof: item.r });
     }
-    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses });
+    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift });
     const eave = kit.eave;
     // doors, steps, porches and bay windows: kept as a recipe, built when the camera comes near
     if ((style === 'h' || style === 'o' || style === 'w' || style === 'b') && !holes.length && Math.abs(areaXZ(outer)) < 600 && lift < 1) {
