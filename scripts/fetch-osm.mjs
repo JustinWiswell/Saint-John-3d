@@ -8,6 +8,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { processOverpass, makeProjection } from './osm-process.mjs';
 import { downloadParcels, parcelsToMap } from './parcels.mjs';
+import { classifyBuildings } from './building-styles.mjs';
+import { measureRoofs } from './roof-shapes.mjs';
+import { markHouses } from './split-rows.mjs';
+import { dropOnVacantLots } from './vacant-buildings.mjs';
+import { sampleRoofColours, ORTHO_ATTRIBUTION } from './roof-colours.mjs';
 import { downloadEvan, bulkFromEvan } from './bulk-sales.mjs';
 import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
@@ -140,6 +145,51 @@ if (terrain) {
     console.warn(`Bridge deck heights unavailable, decks will run straight: ${err.message}`);
   }
 }
+// Property parcels with assessment and tax data (separate file, loaded only when asked for).
+// Read before map.json is written: the lot descriptions pick each building's kit style.
+const parcelsCache = join(root, '.osm-cache/parcels.json');
+let parcelsMap = null;
+try {
+  let rows = await cachedRaw(parcelsCache);
+  if (!rows) {
+    console.log('Downloading property parcels…');
+    rows = await downloadParcels(config.bbox);
+    await writeFile(parcelsCache, JSON.stringify(rows));
+  }
+  parcelsMap = parcelsToMap(rows, config);
+} catch (err) {
+  console.warn(`Property parcels unavailable, the property layer will be hidden: ${err.message}`);
+}
+// Buildings the lidar (2015-18) saw on land the tax roll now calls vacant have been torn down
+if (parcelsMap) {
+  const { buildings, dropped } = dropOnVacantLots(map.buildings, parcelsMap.parcels, parcelsMap.units);
+  map.buildings = buildings;
+  console.log(`Removed ${dropped.length} buildings standing on vacant lots (demolished since the lidar)`);
+}
+// One piece per lot where a lidar outline covers a row of attached houses
+if (parcelsMap) {
+  const r = markHouses(map.buildings, parcelsMap.parcels);
+  console.log(`Rows marked by lot lines: ${r.marked} outlines hold ${r.houses} houses`);
+}
+// Real roof shapes (flat or pitched, which way the ridge runs) from the lidar surface model
+try {
+  const roofs = await measureRoofs(map.buildings, config.bbox);
+  console.log(`Roof shapes from lidar: ${roofs.f} flat, ${roofs.g + roofs.x + roofs.p} pitched (${roofs.p} hip), ${roofs.none} unreadable`);
+} catch (err) {
+  console.warn(`Roof shapes unavailable, guessing them from size and area: ${err.message}`);
+}
+// Real roof colours from the Province's aerial photos
+try {
+  const rc = await sampleRoofColours(map.buildings, config.bbox, { roads: map.roads });
+  console.log(`Roof colours from aerial photos: ${rc.coloured} roofs, ${rc.failed} of ${rc.blocks} blocks failed`);
+  if (rc.coloured) map.attribution = `${map.attribution}; ${ORTHO_ATTRIBUTION}`;
+} catch (err) {
+  console.warn(`Roof colours unavailable, using the kit's colours: ${err.message}`);
+}
+// Building kit style per building (Uptown brick, old-city rowhouse, house, industrial, other)
+const styleCounts = classifyBuildings(map.buildings, parcelsMap?.parcels || [], makeProjection(config.bbox).project);
+console.log(`Building styles: ${Object.entries(styleCounts).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+
 const text = JSON.stringify(map);
 await writeFile(outFile, text);
 console.log(
@@ -148,19 +198,11 @@ console.log(
     `${map.water.length} water areas, ${map.green.length} green areas`,
 );
 
-// Property parcels with assessment and tax data (separate file, loaded only when asked for).
-const parcelsCache = join(root, '.osm-cache/parcels.json');
-try {
-  let rows = await cachedRaw(parcelsCache);
-  if (!rows) {
-    console.log('Downloading property parcels…');
-    rows = await downloadParcels(config.bbox);
-    await writeFile(parcelsCache, JSON.stringify(rows));
-  }
-  const parcels = parcelsToMap(rows, config);
-  const ptext = JSON.stringify(parcels);
+if (parcelsMap) {
+  const ptext = JSON.stringify(parcelsMap);
   await writeFile(join(root, 'public/data/parcels.json'), ptext);
-  console.log(`Wrote parcels.json: ${(ptext.length / 1e6).toFixed(1)} MB, ${parcels.parcels.length} parcels, ${parcels.units.length} condo units`);
+  console.log(`Wrote parcels.json: ${(ptext.length / 1e6).toFixed(1)} MB, ${parcelsMap.parcels.length} parcels, ${parcelsMap.units.length} condo units`);
+  const parcels = parcelsMap;
 
   // Bulk transactions layer: same-day same-price sales from the GeoNB assessment bulk download
   // (35 MB zip, cached for a month in .evan-cache). If it fails, the layer says it has no data.
@@ -183,8 +225,6 @@ try {
   } catch (err) {
     console.warn(`Property sales unavailable, the bulk transactions layer will be empty: ${err.message}`);
   }
-} catch (err) {
-  console.warn(`Property parcels unavailable, the property layer will be hidden: ${err.message}`);
 }
 
 // Railway track and the ferry route for the simulated traffic layer (separate small download,

@@ -6,6 +6,9 @@
 import * as THREE from 'three';
 import { ground, onGround, decksFromData, onOtherLine } from './ground.js';
 import { joinBridgeWays } from './road-join.js';
+import { addKitBuilding, kitMaterial, orientedBox } from './building-kit.js';
+import { addHouseDetails } from './building-details.js';
+import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
 
 const CHUNK = 500; // metres per side of a mesh chunk
@@ -44,26 +47,28 @@ const RAISE = { bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link']);
 const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
 
-const WALL_COLORS = [0xd8cfc0, 0xc9b9a3, 0xb08a74, 0x9c6b57, 0xcfd2d4, 0xe6e1d6, 0xa8a49c, 0xbfae95, 0x8f8f8f, 0xd9c7a8];
-const ROOF_COLORS = [0x6b6b6b, 0x5a5550, 0x7a7068, 0x4f5358, 0x8a8580];
-
 /** Growable typed-array geometry accumulator (indexed). */
 class GeoBuilder {
-  constructor(withColor) {
+  constructor(withColor, kit = false) {
     this.pos = new Float32Array(3 * 1024);
     this.col = withColor ? new Uint8Array(3 * 1024) : null;
+    // building kit: texture coordinates and which kit texture each corner uses
+    this.uv = kit ? new Float32Array(2 * 1024) : null;
+    this.tile = kit ? new Uint8Array(1024) : null;
     this.idx = new Uint32Array(3 * 1024);
     this.nv = 0;
     this.ni = 0;
   }
-  vert(x, y, z, c) {
+  vert(x, y, z, c, u = 0, v = 0, t = 0) {
     if ((this.nv + 1) * 3 > this.pos.length) {
       this.pos = grow(this.pos);
       if (this.col) this.col = grow(this.col);
+      if (this.uv) { this.uv = grow(this.uv); this.tile = grow(this.tile); }
     }
     const o = this.nv * 3;
     this.pos[o] = x; this.pos[o + 1] = y; this.pos[o + 2] = z;
     if (this.col) { this.col[o] = c[0]; this.col[o + 1] = c[1]; this.col[o + 2] = c[2]; }
+    if (this.uv) { this.uv[this.nv * 2] = u; this.uv[this.nv * 2 + 1] = v; this.tile[this.nv] = t; }
     return this.nv++;
   }
   tri(a, b, c) {
@@ -104,6 +109,10 @@ class GeoBuilder {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.pos.slice(0, this.nv * 3), 3));
     if (this.col) g.setAttribute('color', new THREE.BufferAttribute(this.col.slice(0, this.nv * 3), 3, true));
+    if (this.uv) {
+      g.setAttribute('kitUv', new THREE.BufferAttribute(this.uv.slice(0, this.nv * 2), 2));
+      g.setAttribute('kitTile', new THREE.BufferAttribute(this.tile.slice(0, this.nv), 1));
+    }
     g.setIndex(new THREE.BufferAttribute(this.nv > 65535 ? this.idx.slice(0, this.ni) : Uint16Array.from(this.idx.subarray(0, this.ni)), 1));
     g.computeBoundingSphere();
     return g;
@@ -115,6 +124,9 @@ function grow(a) {
   return b;
 }
 
+// the basic look's plain colours (the first version's)
+const BASIC_WALLS = [0xd8cfc0, 0xc9b9a3, 0xb08a74, 0x9c6b57, 0xcfd2d4, 0xe6e1d6, 0xa8a49c, 0xbfae95, 0x8f8f8f, 0xd9c7a8];
+const BASIC_ROOFS = [0x6b6b6b, 0x5a5550, 0x7a7068, 0x4f5358, 0x8a8580];
 const rgb8 = (hex, k = 1) => {
   // vertex colours are stored as linear values
   const c = new THREE.Color(hex);
@@ -406,7 +418,7 @@ export class World {
 
   builder(x, z, layer, global = false) {
     const c = this.chunk(x, z, global);
-    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground');
+    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings');
     return c.builders[layer];
   }
 
@@ -445,9 +457,15 @@ export class World {
     if (ground.ready) this.addBridgeBarriers();
 
     const blds = data.buildings || [];
+    this.blds = blds;
+    this.look = 'detailed';
     this.buildings = [];
+    // older map files have no kit style per building: guess it from size, height and area
+    const o = data.origin;
+    this.coreAreas = o ? coreAreas((lat, lon) => [(lon - o.lon) * o.mLon, (lat - o.lat) * o.mLat]) : [];
     for (let i = 0; i < blds.length; i++) {
-      this.addBuilding(blds[i], i);
+      const pre = this.prepareBuilding(blds[i]);
+      if (pre) this.addBuilding(blds[i], i, pre);
       if (i % 4000 === 3999) {
         onProgress(0.3 + 0.6 * (i / blds.length), `Buildings ${i + 1} of ${blds.length}`);
         await tick();
@@ -456,7 +474,7 @@ export class World {
 
     onProgress(0.92, 'Uploading to graphics');
     await tick();
-    const bMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    const bMat = kitMaterial(this.renderer);
 
     for (const c of this.chunks.values()) {
       for (const [layer, b] of Object.entries(c.builders)) {
@@ -466,7 +484,7 @@ export class World {
         if (layer !== 'buildings') mesh.renderOrder = LAYERS[layer].order;
         mesh.matrixAutoUpdate = false;
         mesh.updateMatrixWorld(true);
-        if (layer === 'buildings') this.buildingMeshes.push(mesh);
+        if (layer === 'buildings') { this.buildingMeshes.push(mesh); mesh.userData.look = 'detailed'; }
         this.scene.add(mesh);
         c.meshes.push(mesh);
       }
@@ -817,10 +835,20 @@ export class World {
     }
   }
 
-  addBuilding(item, index) {
-    let outer = toXZ(item.p);
-    if (outer.length < 3) return;
-    if (areaXZ(outer) > 0) outer.reverse(); // walls face outward
+  /** Outline (walls facing out), holes, ground and heights of a map.json building, or null. */
+  prepareBuilding(item) {
+    const outer = toXZ(item.p);
+    if (outer.length < 3) return null;
+    // houses along a row: which lot each wall edge belongs to (painted per house)
+    let houses = item.hs && item.hs.length === outer.length ? item.hs : null;
+    if (areaXZ(outer) > 0) {
+      outer.reverse(); // walls face outward
+      // reversed, edge i runs between what were corners n-1-i and n-2-i
+      if (houses) { const n = houses.length; const h = houses; houses = h.map((_, i) => h[(2 * n - 2 - i) % n]); }
+    }
+    // lidar strips under 1.5 m wide (fences, signs, edges of a neighbour) would stand up as lone walls
+    const box = orientedBox(outer);
+    if (box && box.half * 2 < 1.5) return null;
     const holes = (item.h || []).map(toXZ).filter((h) => h.length >= 3).map((h) => (areaXZ(h) < 0 ? h.reverse() : h));
     let cx = 0;
     let cz = 0;
@@ -838,47 +866,30 @@ export class World {
     cz /= outer.length;
     base = Math.min(base, ground.heightAt(cx, cz));
     const lift = item.m || 0;
-    const bottom = base + lift;
-    const top = base + Math.max(lift + 2, item.z || 8);
+    return { outer, holes, houses, cx, cz, minX, maxX, minZ, maxZ, base, lift, bottom: base + lift, top: base + Math.max(lift + 2, item.z || 8) };
+  }
+
+  addBuilding(item, index, pre) {
+    const { outer, holes, cx, cz, minX, maxX, minZ, maxZ, base, lift, bottom, top } = pre;
     const b = this.builder(cx, cz, 'buildings');
     const hash = (index * 2654435761) >>> 0;
-    const wall = rgb8(WALL_COLORS[hash % WALL_COLORS.length]);
-    const wallDark = rgb8(WALL_COLORS[hash % WALL_COLORS.length], 0.72);
-    const roof = rgb8(ROOF_COLORS[(hash >>> 8) % ROOF_COLORS.length]);
-
-    for (const ring of [outer, ...holes]) {
-      const n = ring.length;
-      const base = b.nv;
-      for (const [x, z] of ring) { b.vert(x, bottom, z, wallDark); b.vert(x, top, z, wall); }
-      for (let i = 0; i < n; i++) {
-        const j = (i + 1) % n;
-        const b0 = base + i * 2;
-        const t0 = b0 + 1;
-        const b1 = base + j * 2;
-        const t1 = b1 + 1;
-        b.tri(b0, b1, t1);
-        b.tri(b0, t1, t0);
-      }
+    let style = item.k;
+    if (!style) {
+      const area = Math.abs(areaXZ(outer));
+      style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas), roof: item.r });
     }
-    // roof
-    const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
-    const holeV = holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
-    let tris = [];
-    try { tris = THREE.ShapeUtils.triangulateShape(contour, holeV); } catch { /* skip roof */ }
-    const all = contour.concat(...holeV);
-    const rb = b.nv;
-    for (const p of all) b.vert(p.x, top, p.y, roof);
-    for (const [i, j, k] of tris) {
-      const A = all[i]; const B = all[j]; const C = all[k];
-      const ny = (B.y - A.y) * (C.x - A.x) - (B.x - A.x) * (C.y - A.y);
-      if (ny > 0) b.tri(rb + i, rb + j, rb + k);
-      else b.tri(rb + i, rb + k, rb + j);
+    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses });
+    const eave = kit.eave;
+    // doors, steps, porches and bay windows: kept as a recipe, built when the camera comes near
+    if ((style === 'h' || style === 'o' || style === 'w' || style === 'b') && !holes.length && Math.abs(areaXZ(outer)) < 600 && lift < 1) {
+      const c = this.chunk(cx, cz);
+      (c.details ||= []).push({ outer, style, hash, eave, top, bottom, floorH: kit.floorH, wallHex: kit.wallHex });
     }
 
     // collision index (outer ring only)
     const flat = new Float32Array(outer.length * 2);
     outer.forEach(([x, z], i) => { flat[i * 2] = x; flat[i * 2 + 1] = z; });
-    const bld = { pts: flat, minX, maxX, minZ, maxZ, bottom, top, lift };
+    const bld = { pts: flat, minX, maxX, minZ, maxZ, bottom, top, eave, lift };
     const g = this.gridSize;
     for (let x = Math.floor(minX / g); x <= Math.floor(maxX / g); x++) {
       for (let z = Math.floor(minZ / g); z <= Math.floor(maxZ / g); z++) {
@@ -948,7 +959,8 @@ export class World {
     if (!best) return null;
     const ring = [];
     for (let i = 0; i < best.pts.length; i += 2) ring.push([best.pts[i], best.pts[i + 1]]);
-    return { ring, top: best.top };
+    // a pitched roof's outline goes round the eaves (the tops of the walls)
+    return { ring, top: this.look === 'basic' ? best.top : best.eave ?? best.top };
   }
 
   /**
@@ -981,13 +993,110 @@ export class World {
     return false;
   }
 
+  /**
+   * Street-side details (doors, steps, porches, bay windows) for the blocks within reach of
+   * (x, z): built when the camera comes near, thrown away when it leaves. show=false hides them
+   * (zoomed out too far to see them).
+   */
+  updateDetails(x, z, show) {
+    show = show && this.look !== 'basic';
+    const want = [];
+    for (const c of this.chunks.values()) {
+      if (!c.details) continue;
+      const d = Math.hypot(c.cx - x, c.cz - z);
+      if (c.detailMesh && d > 1300) {
+        this.scene.remove(c.detailMesh);
+        c.detailMesh.geometry.dispose();
+        c.detailMesh = null;
+      } else if (!c.detailMesh && show && d < 900) want.push([d, c]);
+      if (c.detailMesh) c.detailMesh.visible = show;
+    }
+    // nearest blocks first, two at a time so a frame never stalls
+    want.sort((a, b) => a[0] - b[0]);
+    for (const [, c] of want.slice(0, 2)) {
+      const b = new GeoBuilder(true, true);
+      const near = (px, pz, m) => this.nearestRoad(px, pz, m, 25);
+      for (const h of c.details) addHouseDetails(b, h, (px, pz) => ground.heightAt(px, pz), near);
+      if (b.empty) { c.details = null; continue; }
+      const mesh = new THREE.Mesh(b.toGeometry(), kitMaterial(this.renderer, { doubleSided: true }));
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrixWorld(true);
+      this.scene.add(mesh);
+      c.detailMesh = mesh;
+    }
+  }
+
+  /**
+   * 'detailed' (the building kit: wall textures, pitched roofs, cornices, doors) or 'basic'
+   * (plain boxes at their lidar heights, like the first version: lighter on the phone). The
+   * basic set is made the first time it's asked for, then both stay and only one is shown.
+   */
+  setLook(look) {
+    if (look === this.look) return;
+    if (look === 'basic' && !this.basicMeshes) this.buildBasic();
+    this.look = look;
+    for (const m of [...this.buildingMeshes, ...(this.basicMeshes || [])]) m.visible = m.userData.look === look;
+    if (look === 'basic') for (const c of this.chunks.values()) if (c.detailMesh) c.detailMesh.visible = false;
+    this.lastVis = null;
+  }
+
+  buildBasic() {
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    const builders = new Map();
+    this.blds.forEach((item, index) => {
+      const pre = this.prepareBuilding(item);
+      if (!pre) return;
+      const c = this.chunk(pre.cx, pre.cz);
+      let b = builders.get(c);
+      if (!b) builders.set(c, (b = new GeoBuilder(true, false)));
+      const { outer, holes, bottom, top } = pre;
+      const hash = (index * 2654435761) >>> 0;
+      const wall = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length]);
+      const wallDark = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length], 0.72);
+      const roof = rgb8(BASIC_ROOFS[(hash >>> 8) % BASIC_ROOFS.length]);
+      for (const ring of [outer, ...holes]) {
+        const n = ring.length;
+        const s0 = b.nv;
+        for (const [x, z] of ring) { b.vert(x, bottom, z, wallDark); b.vert(x, top, z, wall); }
+        for (let i = 0; i < n; i++) {
+          const j = (i + 1) % n;
+          b.tri(s0 + i * 2, s0 + j * 2, s0 + j * 2 + 1);
+          b.tri(s0 + i * 2, s0 + j * 2 + 1, s0 + i * 2 + 1);
+        }
+      }
+      const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
+      const holeV = holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
+      let tris;
+      try { tris = THREE.ShapeUtils.triangulateShape(contour, holeV); } catch { return; }
+      const all = contour.concat(...holeV);
+      const s0 = b.nv;
+      for (const v of all) b.vert(v.x, top, v.y, roof);
+      for (const [i, j, k] of tris) {
+        const A = all[i]; const B = all[j]; const C = all[k];
+        const ny = (B.y - A.y) * (C.x - A.x) - (B.x - A.x) * (C.y - A.y);
+        if (ny > 0) b.tri(s0 + i, s0 + j, s0 + k); else b.tri(s0 + i, s0 + k, s0 + j);
+      }
+    });
+    this.basicMeshes = [];
+    for (const [c, b] of builders) {
+      const mesh = new THREE.Mesh(b.toGeometry(), mat);
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrixWorld(true);
+      mesh.userData.look = 'basic';
+      this.scene.add(mesh);
+      c.meshes.push(mesh);
+      this.basicMeshes.push(mesh);
+      this.buildingMeshes.push(mesh);
+    }
+  }
+
   /** Show only chunks near the given point. */
   updateVisibility(x, z, maxDist) {
     const lim = maxDist + CHUNK * 0.75;
     for (const c of this.chunks.values()) {
       if (c.global) continue;
       const vis = Math.hypot(c.cx - x, c.cz - z) < lim;
-      for (const m of c.meshes) m.visible = vis;
+      for (const m of c.meshes) m.visible = vis && (!m.userData.look || m.userData.look === this.look);
     }
     // the ground: full detail nearby, half detail further away
     const fine = Math.max(1800, maxDist * 0.35);

@@ -9,6 +9,7 @@ import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './
 import { TrafficLayer } from './traffic.js';
 import { createTelegraph } from './telegraph.js';
 import { localSeconds } from './traffic-sim.js';
+import { NeighbourhoodLabels } from './labels.js';
 import { Gulls } from './gulls.js';
 import { Search } from './search.js';
 import { LayersMenu, TransitLayer, VacantLayer } from './layers.js';
@@ -46,6 +47,7 @@ controls.maxDistance = 9000;
 controls.zoomToCursor = true;
 
 const world = new World(scene);
+world.renderer = renderer; // for the building kit's texture sharpness
 const car = new Car(world);
 scene.add(car.object);
 const parcels = new ParcelLayer(scene);
@@ -55,6 +57,7 @@ const gulls = new Gulls(scene);
 let following = false; // camera follows the train
 const lastFollow = new THREE.Vector3();
 
+let labels = null; // neighbourhood names
 let mode = 'loading'; // loading | map | place | drive
 let view = 'driver'; // driver | chase
 
@@ -117,6 +120,7 @@ function setMode(m) {
   if (m !== 'map' && following) setFollowing(false);
   if (m !== 'map') closeCard();
   controls.enabled = m !== 'drive';
+  if (labels) labels.setVisible(m !== 'drive');
   if (m === 'drive') {
     scene.fog.near = 250;
     scene.fog.far = 1400;
@@ -160,7 +164,9 @@ async function load() {
     $('loading-bar').style.width = `${30 + f * 70}%`;
     $('loading-label').textContent = label;
   });
+  if (data.origin) labels = new NeighbourhoodLabels(canvas, data.origin);
   try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
+  setLook(localStorage.getItem('look') === 'basic' ? 'basic' : 'detailed');
   if (data.generated) $('data-date').textContent = `Data from ${data.generated.slice(0, 10)}.`;
   if (data.name) document.title = `${data.name} Digital Twin`;
 
@@ -184,6 +190,14 @@ load().catch((err) => {
 
 // ---------- map mode buttons ----------
 $('btn-drive').addEventListener('click', () => setMode('place'));
+
+// Basic / Detailed buildings (remembered on this phone)
+function setLook(look) {
+  world.setLook(look);
+  for (const b of document.querySelectorAll('#look button')) b.classList.toggle('on', b.dataset.look === look);
+  try { localStorage.setItem('look', look); } catch { /* private mode */ }
+}
+for (const b of document.querySelectorAll('#look button')) b.addEventListener('click', () => setLook(b.dataset.look));
 $('btn-place-cancel').addEventListener('click', () => setMode('map'));
 $('btn-place-centre').addEventListener('click', () => {
   // ray from the middle of the screen to the ground
@@ -1002,6 +1016,7 @@ renderer.setAnimationLoop(() => {
       if (street !== lastStreet) { $('street').textContent = street; lastStreet = street; }
     }
     if (frame % 15 === 0) world.updateVisibility(car.x, car.z, 1500);
+    if (frame % 15 === 7) world.updateDetails(car.x, car.z, true);
   } else if (mode !== 'loading') {
     if (fly) updateFly(dt);
     controls.update();
@@ -1017,6 +1032,8 @@ renderer.setAnimationLoop(() => {
     if (!vehicleSparkle) vehicleSparkle = new VehicleSparkle(scene);
     vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
+    if (frame % 15 === 7) world.updateDetails(controls.target.x, controls.target.z, dist < 1100);
+    if (labels) labels.update(camera, canvas.clientWidth, canvas.clientHeight);
   }
   gulls.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target));
   traffic.update(); // always running (does nothing until loaded)
