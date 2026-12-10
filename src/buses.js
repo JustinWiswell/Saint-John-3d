@@ -182,8 +182,7 @@ export class BusFleet {
   }
 
   surface(x, z, near) {
-    const d = ground.deckAt(x, z, 'road', near);
-    return d ?? ground.heightAt(x, z);
+    return ground.roadY(x, z, near);
   }
 
   /** Route lines and stops: all of them (Transit layer on), and the followed bus's route. */

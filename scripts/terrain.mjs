@@ -55,7 +55,9 @@ export async function downloadTerrain(bbox, cell, { log = console.log } = {}) {
   if (url !== tileUrl(ex1, ey1, 'dtm')) throw new Error('map area straddles two HRDEM tiles (not handled)');
   log(`Reading lidar elevation from ${url}`);
   const tiff = await fromUrl(url);
-  // read at about a quarter of a grid cell (geotiff picks the matching overview level)
+  // read at about a quarter of a grid cell (geotiff picks the matching overview level); the same
+  // heights are kept for fitting the ground to the streets (fitRoads). (Reading at 4 m made the
+  // file server drop the connection from GitHub's runners.)
   const res = Math.max(2, cell / 4);
   const W = Math.ceil((ex1 - ex0) / res);
   const H = Math.ceil((ey1 - ey0) / res);
@@ -84,7 +86,97 @@ export async function downloadTerrain(bbox, cell, { log = console.log } = {}) {
     }
   }
   log(`Elevation grid ${grid.nx} x ${grid.nz} at ${cell} m, ${missing} points without lidar data`);
-  return { ...grid, h };
+  // the lidar height at a point (x, north metres): median of the 3 x 3 readings around it
+  const fine = (x, north) => {
+    const [lat, lon] = unproject(proj, x, north);
+    const [ex, ey] = toLcc.forward([lon, lat]);
+    const pc = Math.floor((ex - ex0) / res);
+    const pr = Math.floor((ey1 - ey) / res);
+    const v = [];
+    for (let b = pr - 1; b <= pr + 1; b++) {
+      if (b < 0 || b >= H) continue;
+      for (let a = pc - 1; a <= pc + 1; a++) {
+        if (a < 0 || a >= W) continue;
+        const z = band[b * W + a];
+        if (z > -1000 && z < 10000) v.push(z);
+      }
+    }
+    if (v.length < 5) return NaN;
+    v.sort((p, q) => p - q);
+    return v[v.length >> 1];
+  };
+  return { ...grid, h, fine };
+}
+
+/**
+ * Fit the ground to the streets. Each grid point stands for 20 m of ground, so on a hillside, at a
+ * cliff edge or at the end of a bridge over a gorge the grid is often metres above or below the
+ * street running past it (at the Reversing Falls bridge the approaches read 3 to 7 m low, so the
+ * bridge dipped into the ground at both ends). Read the real street height from the lidar every
+ * few metres along each street (fine(x, north) -> metres, see downloadTerrain), and move the grid
+ * points beside it to that height: fully within `full` m of the street's edge (3/4 of a cell, so
+ * every corner of every grid triangle the street crosses is on it), fading out to `fade` m. A point near several streets follows the nearest
+ * (a driveway or parking lane counts as a cell further away than it is, so a street wins). Bridges, tunnels and footpaths are
+ * left out (a bridge has its own deck; the lidar is bare earth, so it reads the valley under it).
+ * roads: map.json roads ({ p: [x, north, ...] dm, w, f }). Changes terrain.h in place; returns
+ * the number of grid points moved.
+ */
+export function fitRoads(terrain, roads, fine, { step = 4, full = 0.75 * terrain.cell, fade = 1.25 * terrain.cell } = {}) {
+  const { nx, nz, cell, x0, z0, h } = terrain;
+  const target = new Float32Array(h.length).fill(NaN);
+  const weight = new Float32Array(h.length);
+  const dist = new Float32Array(h.length).fill(Infinity);
+  for (const r of roads) {
+    const f = r.f || 0;
+    if (f & (2 | 4 | 8) || r.p.length < 4) continue;
+    // points every `step` m along the street, with their lidar heights
+    const pts = [];
+    for (let i = 0; i < r.p.length; i += 2) {
+      const q = [r.p[i] / 10, r.p[i + 1] / 10];
+      const p = pts[pts.length - 1];
+      if (p) {
+        const n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / step);
+        for (let k = 1; k < n; k++) pts.push([p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n]);
+      }
+      pts.push(q);
+    }
+    const raw = pts.map(([x, y]) => fine(x, y));
+    // a running median of 5 (20 m) along the street: a culvert, a parked truck's shadow or the
+    // edge of a retaining wall is not the street
+    const ys = raw.map((_, i) => {
+      const w = raw.slice(Math.max(0, i - 2), i + 3).filter((v) => !Number.isNaN(v)).sort((a, b) => a - b);
+      return w.length ? w[w.length >> 1] : NaN;
+    });
+    const hw = r.w / 2;
+    const reach = hw + fade;
+    // a driveway or parking-lot lane gives way to a street within a cell of it
+    const minor = r.k === 'service' || r.k === 'track' ? cell : 0;
+    for (let k = 0; k < pts.length; k++) {
+      const y = ys[k];
+      if (Number.isNaN(y)) continue;
+      const x = pts[k][0]; const z = -pts[k][1];
+      const i0 = Math.max(0, Math.ceil((x - reach - x0) / cell)); const i1 = Math.min(nx - 1, Math.floor((x + reach - x0) / cell));
+      const j0 = Math.max(0, Math.ceil((z - reach - z0) / cell)); const j1 = Math.min(nz - 1, Math.floor((z + reach - z0) / cell));
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const d = Math.hypot(x0 + i * cell - x, z0 + j * cell - z);
+          if (d > reach) continue;
+          const o = j * nx + i;
+          const w = d <= hw + full ? 1 : (reach - d) / (fade - full);
+          // the nearest street wins (between two at different heights, each keeps its side)
+          if (d + minor < dist[o]) { dist[o] = d + minor; target[o] = y; weight[o] = w; }
+        }
+      }
+    }
+  }
+  let moved = 0;
+  for (let o = 0; o < h.length; o++) {
+    if (Number.isNaN(target[o]) || Number.isNaN(h[o])) continue;
+    const d = weight[o] * (target[o] - h[o]);
+    if (Math.abs(d) > 0.05) moved++;
+    h[o] += d;
+  }
+  return moved;
 }
 
 /** Even-odd scanline fill of polygons on the grid. rings: arrays of [x, worldZ]. Calls fn(index). */

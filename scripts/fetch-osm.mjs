@@ -18,7 +18,7 @@ import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
 import { streetGraph, snapShape } from './bus-snap.mjs';
 import { joinBridgeWays } from '../src/road-join.js';
-import { downloadTerrain, fitWater, encodeHeights, sampleDecks, maskRuns, TERRAIN_ATTRIBUTION } from './terrain.mjs';
+import { downloadTerrain, fitRoads, fitWater, encodeHeights, sampleDecks, maskRuns, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadNonna, bedOnGrid, BATHY_ATTRIBUTION } from './bathymetry.mjs';
 import { makeTides, TIDES_ATTRIBUTION } from './tides.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
@@ -137,7 +137,16 @@ const bridgeLines = (items, kind, hw) => items.map((r) => {
 });
 try {
   const cell = config.terrainCell || 20;
-  terrain = await downloadTerrain(config.bbox, cell);
+  // the lidar file is read in many small pieces; a dropped connection is retried
+  for (let attempt = 1; ; attempt++) {
+    try { terrain = await downloadTerrain(config.bbox, cell); break; } catch (err) {
+      if (attempt >= 4) throw err;
+      console.warn(`Elevation download failed (${err.message}${err.cause ? `: ${err.cause.message || err.cause}` : ''}), retrying (${attempt})…`);
+      await new Promise((r) => setTimeout(r, 5000 * attempt));
+    }
+  }
+  const fitted = fitRoads(terrain, map.roads, terrain.fine);
+  console.log(`Ground fitted to the streets' lidar heights: ${fitted} grid points moved`);
   // The harbour floor from the CHS soundings (lidar can't see under water). Cached for a month.
   let bed = null;
   const proj = makeProjection(config.bbox);

@@ -54,6 +54,25 @@ test('sampleGrid splits each cell along the same diagonal as the app', () => {
   assert.ok(Math.abs(sampleGrid(t, 2, 5)) < 1e-6);
 });
 
+test('fitRoads: grid points beside a street take its lidar height, a driveway gives way, bridges are left alone', async () => {
+  const { fitRoads } = await import('./terrain.mjs');
+  // 5 x 5 grid, 20 m cells, all at 10 m; x0 = 0, z0 = -80 (world z = -north, so row j is at north 80 - 20 j)
+  const t = { x0: 0, z0: -80, cell: 20, nx: 5, nz: 5, h: new Float32Array(25).fill(10) };
+  // a street along north = 40 (row 2) whose lidar reads 15 m, a driveway along north = 80 (row 0)
+  // reading 2 m, and a bridge along north = 0 (row 4) over a valley the lidar reads at 30 m
+  const fine = (x, north) => (north > 70 ? 2 : north > 10 ? 15 : 30);
+  const road = (north, k, f = 0) => ({ p: [0, north * 10, 800, north * 10], w: 8, k, f });
+  const moved = fitRoads(t, [road(40, 'residential'), road(80, 'service'), road(0, 'primary', 2)], fine);
+  assert.ok(moved > 0);
+  const row = (j) => Array.from(t.h.slice(j * 5, j * 5 + 5));
+  assert.deepEqual(row(2), [15, 15, 15, 15, 15]); // on the street
+  assert.deepEqual(row(0), [2, 2, 2, 2, 2]); // on the driveway
+  // 20 m from both the street and the driveway: the street wins, nearly fully (fading from 19 m)
+  assert.ok(row(1).every((v) => Math.abs(v - 14.5) < 1e-6));
+  assert.ok(row(3).every((v) => Math.abs(v - 14.5) < 1e-6));
+  assert.deepEqual(row(4), [10, 10, 10, 10, 10]); // the bridge doesn't touch the ground
+});
+
 test('fitWater: tidal sea gets the seabed from soundings, gaps filled between them, none = floor', () => {
   const nx = 20;
   const t = { x0: 0, z0: -19, cell: 1, nx, nz: 20, h: new Float32Array(nx * 20).fill(-2.8) };

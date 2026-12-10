@@ -301,8 +301,7 @@ export class TruckFleet {
   }
 
   surface(x, z, near) {
-    const d = ground.deckAt(x, z, 'road', near);
-    return d ?? ground.heightAt(x, z);
+    return ground.roadY(x, z, near);
   }
 
   /** Front, kingpin, rear axle and tail of a trip where its timetable (less its delay) puts it. */

@@ -4,7 +4,7 @@
 // World axes: x = east, z = south (so north is -z), y = up. Units are metres.
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
-import { ground, onGround, decksFromData, onOtherLine } from './ground.js';
+import { ground, onGround, decksFromData, onOtherLine, shadeSlope } from './ground.js';
 import { joinBridgeWays } from './road-join.js';
 import { addKitBuilding, kitMaterial, orientedBox } from './building-kit.js';
 import { addHouseDetails } from './building-details.js';
@@ -12,6 +12,8 @@ import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
 
 const CHUNK = 500; // metres per side of a mesh chunk
+
+const ASPHALT = 0x45484e;
 
 // The ground is drawn first. The layers lying on it (water, parks, roads...) follow in this
 // order, tested against the ground but not against each other, so they never flicker into the
@@ -28,10 +30,13 @@ const LAYERS = {
   scrub: { order: -7, color: 0x93a970 },
   pitch: { order: -7, color: 0x7fb46a },
   path: { order: -6, color: 0xb9b2a3 },
-  road: { order: -5, color: 0x45484e },
-  major: { order: -4, color: 0x3b3e44 },
+  // one asphalt for every street, main road, ramp and bridge deck, so they meet with no seam
+  road: { order: -5, color: ASPHALT },
+  major: { order: -4, color: ASPHALT },
   marking: { order: -3, color: 0xe8c547 },
-  bridge: { order: -2, color: 0x55585e },
+  bridge: { order: -2, color: ASPHALT },
+  // lines on a bridge deck: drawn after the deck (the deck is solid and would cover them)
+  deckmark: { order: -1.5, color: 0xe8c547 },
   barrier: { order: -1, color: 0xffffff }, // bridge sides and safety barriers (vertex colours)
 };
 // how far each layer sits above the ground (metres)
@@ -439,7 +444,7 @@ export class World {
       // vertex colours hold shade / 1.25 (room for sunlit slopes), so the colour is 1.25x
       if (layer !== 'ground') m.color.multiplyScalar(1.25);
       // the tidal water barely: it is flat, and the mud flats just above it at low tide must show
-      this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'tide' ? 0.0003 : layer === 'bridge' || layer === 'barrier' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
+      this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'tide' ? 0.0003 : layer === 'bridge' || layer === 'barrier' || layer === 'deckmark' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
     }
     return this.materials[layer];
   }
@@ -846,7 +851,9 @@ export class World {
     const lift = LIFT[layer];
     // y at a point: the deck for a bridge, else the ground (each vertex on its own spot)
     const ys = bridge ? deckYs(pts) : null;
-    const put = (bb, x, z, i, up) => (ys ? bb.vert(x, ys[i] + up, z, FULL) : this.gv(bb, x, z, lift + up));
+    // a deck is lit like a road on the ground climbing as steeply (the same shade where they meet)
+    const lit = ys && deckShades(pts, ys);
+    const put = (bb, x, z, i, up) => (ys ? bb.vert(x, ys[i] + up, z, lit[i]) : this.gv(bb, x, z, lift + up));
     const wide = ys ? wideIn ?? this.bridgeWidths(pts, hw).wide : null;
     ribbon(b, pts, hw, put, wide);
     // round-ish caps so joins and intersections look filled
@@ -858,7 +865,7 @@ export class World {
     }
     if (drivable && CENTER_LINE.has(road.k) && !(f & 1) && road.w >= 6) {
       const solid = MAJOR.has(road.k);
-      const m = this.builder(mid[0], mid[1], 'marking');
+      const m = this.builder(mid[0], mid[1], bridge ? 'deckmark' : 'marking');
       const up = LIFT.marking - lift;
       const putM = (bb, x, z, i) => put(bb, x, z, i, up);
       if (solid) ribbon(m, pts, 0.12, putM);
@@ -1221,7 +1228,6 @@ export function joinLines(items) {
 }
 
 const SH = [255, 255, 255];
-const FULL = [204, 204, 204]; // shade 1 (vertex colours are scaled by 1/1.25)
 const EDGE = [72, 72, 76]; // bridge sides, in shadow (barrier layer: white x vertex colour)
 const CONCRETE_SIDE = [150, 150, 146];
 const CONCRETE_TOP = [188, 188, 182];
@@ -1238,6 +1244,19 @@ function deckYs(pts) {
     const y = ground.deckAt(x, z, 'road', prev) ?? ground.deckAt(x, z, 'road') ?? prev ?? ground.heightAt(x, z);
     prev = y;
     return y + 0.05;
+  });
+}
+
+/** Vertex colour per point of a deck line (shade / 1.25, as gv gives the ground's). */
+function deckShades(pts, ys) {
+  const n = pts.length;
+  return pts.map((p, i) => {
+    const a = Math.max(0, i - 1); const b = Math.min(n - 1, i + 1);
+    const dx = pts[b][0] - pts[a][0]; const dz = pts[b][1] - pts[a][1];
+    const l2 = dx * dx + dz * dz || 1e-9;
+    const g = (ys[b] - ys[a]) / l2; // slope along the line, per metre of (dx, dz)
+    const s = Math.round(Math.min(255, (255 * shadeSlope(g * dx, g * dz)) / 1.25));
+    return [s, s, s];
   });
 }
 
