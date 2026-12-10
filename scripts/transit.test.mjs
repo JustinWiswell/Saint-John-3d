@@ -132,3 +132,45 @@ test('a rough shape that cuts a corner is redrawn along the streets', async () =
   assert.ok(r.pts.some(([x, y]) => Math.hypot(x - 400, y) < 0.5), 'goes round the corner');
   for (const [x, y] of r.pts) assert.ok(Math.min(Math.abs(y), Math.abs(x - 400)) < 0.5, `on a street: ${x},${y}`);
 });
+
+test('a bus between two stops, and at the ends', async () => {
+  const { stopProgress } = await import('../src/bus-plan.js');
+  const d = [0, 100, 100, 300];
+  assert.deepEqual(stopProgress(d, -5), { i: 0, f: 0 });
+  assert.deepEqual(stopProgress(d, 50), { i: 0, f: 0.5 });
+  assert.deepEqual(stopProgress(d, 150), { i: 2, f: 0.25 });
+  assert.deepEqual(stopProgress(d, 300), { i: 3, f: 0 });
+});
+
+test('route timetable for a day: trips on the route from its first stop', async () => {
+  const { routeDepartures } = await import('../src/bus-plan.js');
+  const data = {
+    feed: { start: '20260426', end: '20271231' },
+    services: [{ days: [1, 1, 1, 1, 1, 0, 0] }, { days: [0, 0, 0, 0, 0, 1, 0] }],
+    patterns: [{ r: 0, st: [5, 6] }, { r: 0, st: [6, 5] }, { r: 1, st: [5, 6] }],
+    blocks: [
+      { sv: 0, trips: [[0, 28800, 600], [1, 30000, 600], [0, 32400, 600]] },
+      { sv: 0, trips: [[2, 29000, 600], [0, 30600, 600]] },
+      { sv: 1, trips: [[0, 36000, 600]] },
+    ],
+  };
+  assert.deepEqual(routeDepartures(data, 20261209, 0, 5), [28800, 30600, 32400]); // a Wednesday
+  assert.deepEqual(routeDepartures(data, 20261212, 0, 5), [36000]); // Saturday
+  assert.deepEqual(routeDepartures(data, 20281212, 0, 5), []); // past the feed
+});
+
+test('next buses at a stop, including tomorrow morning late at night', async () => {
+  const { arrivalsAt } = await import('../src/bus-plan.js');
+  const data = {
+    tz: 'UTC',
+    feed: { start: '20260101', end: '20271231' },
+    services: [{ days: [1, 1, 1, 1, 1, 1, 1] }],
+    patterns: [{ r: 0, st: [5, 6, 7] }],
+    blocks: [{ sv: 0, trips: [[0, 8 * 3600, 300, 600], [0, 9 * 3600, 300, 600]] }],
+  };
+  const at = (h) => Date.UTC(2026, 11, 9, 0, 0) + h * 3600e3;
+  const a = arrivalsAt(data, at(8), 6, 2);
+  assert.deepEqual(a.map((x) => [x.trip[1], x.k, x.wait]), [[28800, 1, 300], [32400, 1, 3900]]);
+  const late = arrivalsAt(data, at(23), 7, 1);
+  assert.equal(late[0].wait, 9 * 3600 + 600); // tomorrow 8:10, from 11 PM
+});

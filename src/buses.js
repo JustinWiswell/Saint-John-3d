@@ -10,7 +10,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { box } from './traffic-geom.js';
 import { Path } from './traffic-sim.js';
 import { ground } from './ground.js';
-import { activeBlocks, anchors, distanceAt, nextStopIndex, stopTime } from './bus-plan.js';
+import { activeBlocks, anchors, arrivalsAt, distanceAt, nextStopIndex, stopProgress, stopTime } from './bus-plan.js';
 
 const MAX = 120; // buses drawn at once (a weekday has about 25 out)
 const LENGTH = 12.2;
@@ -19,6 +19,57 @@ const ROUTE_ORDER = -1.5; // over roads, markings and bridge decks
 const LINE_PX = 3; // route line width on screen (CSS pixels)
 const LINE_PX_SELECTED = 6;
 const LIFT = 1.2; // route lines sit this far over the street, clear of the road surface
+const STOP_R = 5; // m: a bus stop painted on the street, a disc in its route's colour(s)
+const RIM = 1.1; // m of white rim round each stop disc, so it reads on dark roads and on grass
+const NEXT_R = 8; // m: the followed bus's next stop, bigger (and pulsing)
+const GROW = 0.007; // stop discs keep at least this radius per metre of distance from the camera
+const STOP_ORDER = ROUTE_ORDER + 0.05; // painted over the route line
+
+/**
+ * Bus stops painted on the ground: for each stop a white-rimmed disc split into wedges, one per
+ * route (in the set shown) that calls there, each in its route's colour. Drawn like the route
+ * lines (no depth test, opaque, straight after the streets) so the road can't cut them on phones.
+ */
+function stopDiscs(stops, heightAt, R = STOP_R) {
+  const SEG = 24;
+  const pos = []; const col = []; const ctr = [];
+  const C1 = new THREE.Color(); const WHITE = new THREE.Color(0xffffff);
+  const tri = (x, z, y, a0, a1, r, c) => {
+    pos.push(x, y, z, x + Math.cos(a1) * r, y, z - Math.sin(a1) * r, x + Math.cos(a0) * r, y, z - Math.sin(a0) * r);
+    for (let k = 0; k < 3; k++) { col.push(c.r, c.g, c.b); ctr.push(x, y, z); }
+  };
+  for (const [x, z, cs] of stops) {
+    const y = heightAt(x, z);
+    for (let i = 0; i < SEG; i++) {
+      const a0 = (i / SEG) * Math.PI * 2; const a1 = ((i + 1) / SEG) * Math.PI * 2;
+      tri(x, z, y, a0, a1, R + RIM, WHITE);
+      // wedges: each route gets an equal slice, starting at the top
+      const w = Math.min(cs.length - 1, Math.floor(((i + 0.5) / SEG) * cs.length));
+      tri(x, z, y, a0, a1, R, C1.set(cs[w]));
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('centre', new THREE.Float32BufferAttribute(ctr, 3));
+  const m = new THREE.MeshBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+  // Painted flat on the street at its real size up close; seen from further off, each disc grows
+  // about its own centre so it never shrinks below about 7 px across.
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 centre;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vec3 wc = (modelMatrix * vec4(centre, 1.0)).xyz;
+        float grow = max(1.0, distance(cameraPosition, wc) * ${((GROW * R) / STOP_R).toFixed(5)} / ${(R + RIM).toFixed(2)});
+        transformed = centre + (position - centre) * grow;`);
+  };
+  m.customProgramCacheKey = () => `stopDisc${R}`;
+  const mesh = new THREE.Mesh(g, m);
+  mesh.renderOrder = STOP_ORDER;
+  mesh.frustumCulled = false;
+  mesh.matrixAutoUpdate = false;
+  return mesh;
+}
 
 /** A transit bus, front at +x, centre at 0: white body, dark windows, route-colour band (instanced). */
 function busGeometry() {
@@ -63,6 +114,12 @@ export class BusFleet {
     this.linesShown = false;
     this.selectedRoute = -1;
     this.lineMats = new Set();
+    this.stopNodes = null; // { key, mesh, next } stops painted on the ground
+    this.stopAt = new Map(); // stop -> where it's painted on its route line
+    this.stopHandles = new Map();
+    this.selectedStop = null;
+    this.stopRoutes = null;
+    this.followedId = null;
   }
 
   /** Smoothed timing for a trip (cached; see anchors() in bus-plan.js). */
@@ -74,6 +131,7 @@ export class BusFleet {
 
   update() {
     for (const m of this.lineMats) m.resolution.set(window.innerWidth, window.innerHeight);
+    this.updateStops();
     const list = activeBlocks(this.data, this.layer.now());
     const seen = new Set();
     let n = 0;
@@ -87,7 +145,7 @@ export class BusFleet {
       const path = this.paths[pat.sh];
       const an = this.anchorsOf(trip);
       const dist = wait ? an[an.length - 1][0] : distanceAt(an, s);
-      Object.assign(st, { trip, k, pat, wait: !!wait, next, sec: b.sec, dist, bi: b.bi });
+      Object.assign(st, { trip, k, pat, wait: !!wait, next, sec: b.sec, dist, bi: b.bi, ymd: b.ymd });
       // the bus between two points on its route, a little to the right of the line
       path.at(dist - LENGTH * 0.45, P1);
       path.at(dist + LENGTH * 0.45, P2);
@@ -128,13 +186,11 @@ export class BusFleet {
     return d ?? ground.heightAt(x, z);
   }
 
-  /** Route lines: all of them (with the Traffic controls open), and the followed bus's route. */
+  /** Route lines and stops: all of them (Transit layer on), and the followed bus's route. */
   showLines(all) { this.linesShown = all; this.refreshLines(); }
   selectRoute(r) { this.selectedRoute = r; this.refreshLines(); }
   refreshLines() {
-    const want = new Set();
-    if (this.linesShown) this.data.routes.forEach((_, i) => want.add(i));
-    if (this.selectedRoute >= 0) want.add(this.selectedRoute);
+    const want = new Set(this.shownRoutes());
     for (const r of want) {
       const hw = r === this.selectedRoute ? LINE_PX_SELECTED : LINE_PX;
       let ln = this.lines.get(r);
@@ -143,6 +199,120 @@ export class BusFleet {
       if (ln.mesh) ln.mesh.visible = true;
     }
     for (const [r, ln] of this.lines) if (!want.has(r) && ln.mesh) ln.mesh.visible = false;
+    this.showStops();
+  }
+
+  /** Routes whose lines and stops are drawn: all (Transit layer), the followed bus's, a tapped stop's. */
+  shownRoutes() {
+    if (this.linesShown) return this.data.routes.map((_, i) => i);
+    const rs = new Set(this.stopRoutes || []);
+    if (this.selectedRoute >= 0) rs.add(this.selectedRoute);
+    return [...rs].sort((a, b) => a - b);
+  }
+
+  /** Routes that call at a stop. */
+  routesAt(s) {
+    const rs = new Set();
+    for (const p of this.data.patterns) if (p.st.includes(s)) rs.add(p.r);
+    return [...rs].sort((a, b) => a - b);
+  }
+
+  /** Where a stop is painted: on its route line where the trips pass it. */
+  stopPoint(s) {
+    const e = this.stopAt.get(s);
+    if (e) return e;
+    for (const p of this.data.patterns) {
+      const k = p.st.indexOf(s);
+      if (k >= 0) { const pt = { x: 0, z: 0 }; this.paths[p.sh].at(p.d[k], pt); return pt; }
+    }
+    const [, sx, sy] = this.data.stops[s];
+    return { x: sx / 10, z: -sy / 10 };
+  }
+
+  /** A tapped stop shows its routes' lines and stops while it is selected. */
+  selectStop(s) {
+    this.selectedStop = s;
+    this.stopRoutes = s == null ? null : this.routesAt(s);
+    this.refreshLines();
+  }
+
+  /** Handles for the stops painted on the map now, to tap. */
+  visibleStops() {
+    const out = [];
+    for (const s of this.stopAt.keys()) {
+      let h = this.stopHandles.get(s);
+      if (!h) { h = new BusStop(this, s); this.stopHandles.set(s, h); }
+      out.push(h);
+    }
+    return out;
+  }
+
+  /** Stops painted on the ground: every route's (Transit layer on), or the followed bus's route's. */
+  showStops() {
+    const routes = this.shownRoutes();
+    const key = routes.join(',');
+    if (this.stopNodes?.key === key) return;
+    if (this.stopNodes) {
+      for (const o of [this.stopNodes.mesh, this.stopNodes.next]) { if (!o) continue; this.layer.group.remove(o); o.geometry.dispose(); o.material.dispose(); }
+      this.stopNodes = null;
+    }
+    this.stopAt = new Map();
+    if (!routes.length) return;
+    const want = new Set(routes);
+    // each stop is painted on the route line where the trips pass it (the feed's stop positions
+    // are at the kerb, a few metres off the street's centre line), in the colours of its routes
+    const served = new Map(); // stop -> { x, z, rs }
+    const pt = { x: 0, z: 0 };
+    for (const p of this.data.patterns) {
+      if (!want.has(p.r)) continue;
+      p.st.forEach((s, k) => {
+        let e = served.get(s);
+        if (!e) {
+          this.paths[p.sh].at(p.d[k], pt);
+          e = { x: pt.x, z: pt.z, rs: new Set() };
+          served.set(s, e);
+        }
+        e.rs.add(p.r);
+      });
+    }
+    const list = [];
+    for (const [s, e] of served) {
+      if (!this.layer.onMap(e.x, e.z)) continue;
+      list.push([e.x, e.z, [...new Set([...e.rs].sort((a, b) => a - b).map((r) => (this.data.routes[r]?.c || '#1b4a8d').toLowerCase()))]]); // one wedge per colour
+      this.stopAt.set(s, e);
+    }
+    const h = (x, z) => this.surface(x, z) + LIFT;
+    const mesh = list.length ? stopDiscs(list, h) : null;
+    if (mesh) this.layer.group.add(mesh);
+    this.stopNodes = { key, mesh, next: null, nextStop: null };
+  }
+
+  /** The followed bus's next stop: a bigger disc in its route's colour that pulses. */
+  updateStops() {
+    const sn = this.stopNodes;
+    if (!sn) return;
+    const st = this.followedId && this.state.get(this.followedId);
+    let pat = st && (st.wait ? this.data.patterns[st.next[0]] : st.pat);
+    let s = st ? (st.wait ? pat.st[0] : pat.st[Math.min(pat.st.length - 1, stopProgress(pat.d, st.dist).i + 1)]) : null;
+    if (this.selectedStop != null) { s = this.selectedStop; pat = this.data.patterns.find((p) => p.st.includes(s)); }
+    if (s == null) { if (sn.next) sn.next.visible = false; return; }
+    if (sn.nextStop !== s) {
+      if (sn.next) { this.layer.group.remove(sn.next); sn.next.geometry.dispose(); sn.next.material.dispose(); }
+      const e = this.stopPoint(s);
+      const x = e.x; const z = e.z;
+      const y = this.surface(x, z) + LIFT;
+      // a disc at the origin, moved to the stop, so it can pulse by scaling
+      const cs = this.selectedStop != null ? [...new Set(this.routesAt(s).map((r) => (this.data.routes[r]?.c || '#1b4a8d').toLowerCase()))] : [this.data.routes[pat.r]?.c || '#1b4a8d'];
+      sn.next = stopDiscs([[0, 0, cs]], () => 0, NEXT_R);
+      sn.next.material.transparent = true; // drawn after the buildings: never hidden behind one
+      sn.next.renderOrder = STOP_ORDER + 0.01;
+      sn.next.matrixAutoUpdate = true;
+      sn.next.position.set(x, y, z);
+      this.layer.group.add(sn.next);
+      sn.nextStop = s;
+    }
+    sn.next.visible = true;
+    sn.next.scale.setScalar(1 + 0.15 * Math.sin(performance.now() / 260));
   }
 
   /**
@@ -237,6 +407,8 @@ class Bus {
   }
   setHighlight(on) {
     this.keep = on; // keep the handle while it's followed
+    if (on) this.fleet.followedId = this.id;
+    else if (this.fleet.followedId === this.id) this.fleet.followedId = null;
     this.fleet.selectRoute(on && this.st ? this.st.pat.r : -1);
   }
   footprint() {
@@ -280,21 +452,128 @@ class Bus {
     return head ? `On its way ${head}` : 'On its way';
   }
 
-  /** Card rows, all from the timetable. Rows the feed has nothing for are left off. */
+  /**
+   * The bus's trip as a line of stops for the card: every stop with its timetabled time, where
+   * the bus is between them, and the route's departures that day. All from the timetable.
+   */
+  stopLine() {
+    const st = this.st;
+    if (!st) return null;
+    const data = this.fleet.data;
+    const trip = st.wait ? st.next : st.trip;
+    const pat = data.patterns[trip[0]];
+    const at = st.wait ? { i: 0, f: 0 } : stopProgress(pat.d, st.dist);
+    return {
+      key: `${st.id}|${st.k}|${st.wait ? 'w' : ''}`,
+      note: `Stop ${Math.min(at.i + (st.wait ? 1 : 2), pat.st.length)} of ${pat.st.length}`,
+      stops: pat.st.map((s, i) => ({ name: data.stops[s][0], time: this.clock(stopTime(trip, i)) })),
+      at: at.i + at.f,
+      source: { text: `${data.agency || 'Saint John Transit'} open data`, href: data.url || 'https://saintjohn.ca/en/transit' },
+      waiting: st.wait,
+    };
+  }
+
+  /** Card rows, all from the timetable. Kept short (the heading is in the status line, the
+   * source under the stops) so the card doesn't cover the bus it's following. */
   details() {
     const st = this.st;
     if (!st) return [];
-    const data = this.fleet.data;
-    const r = data.routes[st.pat.r];
-    const rows = [];
-    if (r?.name) rows.push(['Route', r.name]);
-    const pat = st.wait ? data.patterns[st.next[0]] : st.pat;
-    if (pat.h) rows.push(['Heading to', pat.h]);
-    const nx = this.nextStop();
-    if (nx) rows.push([nx.leaving ? 'Leaves from' : nx.last ? 'Last stop' : 'Next stop', `${nx.name} · ${this.clock(nx.sec)}`]);
-    rows.push(['Position', 'From the timetable (no live bus tracking)']);
-    rows.push(['Source', [{ text: `${data.agency || 'Saint John Transit'} open data`, href: data.url || 'https://saintjohn.ca/en/transit' }]]);
-    return rows;
+    const r = this.fleet.data.routes[st.pat.r];
+    return r?.name ? [['Route', r.name]] : [];
   }
 }
 
+
+const STOP_RING = Array.from({ length: 20 }, (_, i) => [Math.cos((i / 20) * Math.PI * 2) * 8, Math.sin((i / 20) * Math.PI * 2) * 8]);
+const SM = new THREE.Matrix4();
+
+/** A bus stop, tapped on the map: its card says which buses come next and where each one is. */
+class BusStop {
+  constructor(fleet, s) {
+    this.fleet = fleet;
+    this.s = s;
+    this.isStop = true;
+  }
+  get data() { return this.fleet.data; }
+  get name() { return this.data.stops[this.s][0]; }
+  get visible() { return true; }
+  get pt() { return this.fleet.stopPoint(this.s); }
+  points() {
+    const p = this.pt;
+    return [{ x: p.x, y: this.fleet.surface(p.x, p.z) + LIFT, z: p.z }];
+  }
+  position() { const p = this.pt; return { x: p.x, z: p.z, offMap: false }; }
+  setHighlight(on) {
+    if (on) this.fleet.selectStop(this.s);
+    else if (this.fleet.selectedStop === this.s) this.fleet.selectStop(null);
+  }
+  footprint() {
+    const p = this.pt;
+    SM.makeTranslation(p.x, this.fleet.surface(p.x, p.z) + LIFT, p.z);
+    return { rings: [{ y: 0, ring: STOP_RING }], matrix: SM };
+  }
+  routeNames() { return this.fleet.routesAt(this.s).map((r) => this.data.routes[r]?.n).filter(Boolean); }
+
+  status() {
+    const ns = this.routeNames();
+    return ns.length ? `Bus stop · Route${ns.length > 1 ? 's' : ''} ${ns.join(', ')}` : 'Bus stop';
+  }
+
+  /** "6:20 a.m. (in 12 min)" for a bus wait seconds from now; "tomorrow" past midnight. */
+  when(wait) {
+    const now = this.fleet.layer.now();
+    const t = new Date(now + wait * 1000);
+    let txt = t.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
+    if (t.toDateString() !== new Date(now).toDateString()) txt = `tomorrow ${txt}`;
+    if (wait < 45) return `${txt} (due now)`;
+    if (wait < 3600) return `${txt} (in ${Math.round(wait / 60)} min)`;
+    return txt;
+  }
+
+  label(a, to = true) {
+    const pat = this.data.patterns[a.trip[0]];
+    const r = this.data.routes[pat.r];
+    return `${r?.n ? `Route ${r.n}` : 'Bus'}${to && pat.h ? ` to ${pat.h}` : ''}`;
+  }
+
+  /** Card rows, all from the timetable. Rows the feed has nothing for are left off. */
+  details() {
+    const data = this.data;
+    const list = arrivalsAt(data, this.fleet.layer.now(), this.s, 1);
+    const rows = [];
+    if (list.length) {
+      const a = list[0];
+      const pat = data.patterns[a.trip[0]];
+      const n = pat.st.length - 1;
+      rows.push(['Next', this.when(a.wait)]);
+      // where the bus is shows on the route line below; its trip ends here
+      const r = data.routes[pat.r];
+      if (a.k < n) rows.push(['Destination', `${r?.n ? `Route ${r.n} to ` : ''}${pat.h || data.stops[pat.st[n]][0]}`]);
+    }
+    return rows;
+  }
+
+  /** The next bus's whole route on the card, filled in green as far as it has got. */
+  stopLine() {
+    const data = this.data;
+    const a = arrivalsAt(data, this.fleet.layer.now(), this.s, 1)[0];
+    if (!a) return null;
+    const pat = data.patterns[a.trip[0]];
+    const now = this.fleet.layer.now();
+    const fmt = (sec) => new Date(now + (sec - a.sec) * 1000).toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
+    const st = this.fleet.state.get(`${a.ymd}:${a.bi}`);
+    let at = null; let waiting = false;
+    if (st && !st.wait && st.trip === a.trip) { const p = stopProgress(pat.d, st.dist); at = p.i + p.f; }
+    else if (st && st.wait && st.next === a.trip) { at = 0; waiting = true; }
+    return {
+      key: `stop${this.s}|${a.ymd}:${a.bi}:${a.trip[1]}:${a.k}|${at == null ? 'n' : 'y'}`,
+      full: true,
+      title: `Its route · ${pat.st.length} stops`,
+      stops: pat.st.map((s, i) => ({ name: data.stops[s][0], time: fmt(stopTime(a.trip, i)) })),
+      at,
+      waiting,
+      here: a.k,
+      source: { text: `${data.agency || 'Saint John Transit'} open data`, href: data.url || 'https://saintjohn.ca/en/transit' },
+    };
+  }
+}
