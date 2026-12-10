@@ -369,6 +369,7 @@ export class TrafficLayer {
       try {
         this.buses = new BusFleet(this, transit);
         this.vehicles.push(this.buses);
+        if (this.busRoutesOn) this.buses.showLines(true);
       } catch (err) {
         console.warn('Buses unavailable', err);
       }
@@ -376,8 +377,8 @@ export class TrafficLayer {
     this.loaded = true;
   }
 
-  /** Bus route lines on (Traffic controls open) or off. */
-  showBusRoutes(on) { this.buses?.showLines(on); }
+  /** Every bus route's line and stops on (🗂 Transit layer) or off; applied once the buses load. */
+  showBusRoutes(on) { this.busRoutesOn = on; this.buses?.showLines(on); }
 
   build(data) {
     this.data = data;
@@ -758,13 +759,13 @@ export class TrafficLayer {
     const p = new THREE.Vector3();
     let best = null;
     let bd = maxPx;
-    const trucks = shipsOnly ? [] : [...(this.trucks?.visibleTrucks() || []), ...(this.terminal?.tractors?.visibleTrucks() || []), ...(this.buses?.visibleBuses() || [])];
+    const trucks = shipsOnly ? [] : [...(this.trucks?.visibleTrucks() || []), ...(this.terminal?.tractors?.visibleTrucks() || []), ...(this.buses?.visibleBuses() || []), ...(this.buses?.visibleStops() || [])];
     for (const v of [...this.vehicles, ...trucks]) {
       const ship = v instanceof Ship;
       if (shipsOnly && !ship) continue;
       // Ships win close calls: they sit under the cranes and over big harbour lots, and are
       // what people usually mean to tap there. Cranes and the terminal give way a little.
-      const bias = ship ? -14 : v === this.terminal || v.isCrane ? 10 : 0;
+      const bias = ship ? -14 : v === this.terminal || v.isCrane ? 10 : v.isStop ? 6 : 0; // a bus beats the stop it's at
       for (const q of v.points()) {
         p.set(q.x, q.y ?? 4, q.z).project(camera);
         if (p.z > 1) continue; // behind the camera

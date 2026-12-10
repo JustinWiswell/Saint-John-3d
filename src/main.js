@@ -13,9 +13,10 @@ import { localSeconds } from './traffic-sim.js';
 import { NeighbourhoodLabels } from './labels.js';
 import { Gulls } from './gulls.js';
 import { Search } from './search.js';
-import { LayersMenu, VacantLayer } from './layers.js';
+import { LayersMenu, TransitLayer, VacantLayer } from './layers.js';
 import { BulkLayer } from './bulk.js';
 import { isVacant } from './vacant.js';
+import { BusStopsPanel } from './bus-card.js';
 import mapConfig from '../map.config.json';
 
 const $ = (id) => document.getElementById(id);
@@ -300,8 +301,12 @@ function setFollowing(on, vehicle = null) {
   if (followed) followed.setHighlight(true);
   vehicleSparkle?.set(followed);
   controls.zoomToCursor = !on; // zoom towards the middle while following, not towards a finger
+  // buses and stops: the card is a sheet that slides up from the bottom (it plays its slide each
+  // time it opens); everything else keeps the small card up top
+  $('veh-card').classList.toggle('sheet', !!(followed && (followed.isBus || followed.isStop)));
   show('veh-card', on);
   if (on) updateCard(true);
+  else frameFollowed();
   if (on) showHint(false);
 }
 function follow(v, quiet = false) {
@@ -313,7 +318,9 @@ function follow(v, quiet = false) {
   const p = v.position();
   const c = clampToMap(p);
   const off = camera.position.clone().sub(controls.target).setLength(Math.min(700, camera.position.distanceTo(controls.target)));
-  controls.target.set(c.x, 0, c.z);
+  // aim at the ground under it (Uptown sits ~25 m up: aiming at sea level put a followed bus up
+  // under the card at the top of the screen)
+  controls.target.set(c.x, v.isShip || p.offMap ? 0 : Math.max(0, ground.heightAt(c.x, c.z)), c.z);
   camera.position.copy(controls.target).add(off);
   controls.update();
   lastFollow.set(c.x, 0, c.z); // where it was last frame
@@ -326,6 +333,7 @@ function centred() {
 }
 $('veh-close').addEventListener('click', () => setFollowing(false));
 let cardText = '';
+const busPanel = new BusStopsPanel($('veh-stops'));
 function updateCard(force = false) {
   if (!followed) return;
   const txt = traffic.statusOf(followed);
@@ -353,6 +361,33 @@ function updateCard(force = false) {
     box.classList.toggle('hidden', !rows.length);
     cardText = key;
   }
+  busPanel.show(followed.stopLine ? followed.stopLine() : null);
+  frameFollowed();
+}
+/**
+ * While following, shift the picture down so what's followed sits in the middle of the open map
+ * between the card and the time controls, not under the card (the view still turns around it).
+ */
+function frameFollowed() {
+  const w = window.innerWidth; const h = window.innerHeight;
+  let dy = 0; // how far down the screen's middle the followed thing should sit (px; up if < 0)
+  if (followed && mode === 'map') {
+    const card = $('veh-card').getBoundingClientRect();
+    if ($('veh-card').classList.contains('sheet')) {
+      // a sheet at the bottom: in the open map between the top buttons and the sheet
+      const top = $('btn-search').getBoundingClientRect().bottom;
+      const sheetTop = $('veh-card').offsetTop; // where it ends up, not where its slide-in is now
+      dy = Math.round(Math.min(0, (top + sheetTop) / 2 - h / 2));
+    } else {
+      const tb = $('time-bar').getBoundingClientRect();
+      const bottom = tb.height ? tb.top : h - 180;
+      dy = Math.round(Math.max(0, (card.bottom + bottom) / 2 - h / 2));
+    }
+  }
+  const v = camera.view;
+  if (!dy) { if (v?.enabled) camera.clearViewOffset(); return; }
+  if (v?.enabled && v.offsetY === -dy && v.fullWidth === w && v.fullHeight === h) return;
+  camera.setViewOffset(w, h, 0, -dy, w, h);
 }
 function clampToMap(p) {
   const r = traffic.rect;
@@ -620,6 +655,7 @@ $('btn-search').addEventListener('click', () => { layers.close(); if (search.ope
 const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), list: $('layers-list') });
 layers.add(new VacantLayer(scene, parcels));
 layers.add(bulk);
+layers.add(new TransitLayer(traffic));
 $('btn-layers').addEventListener('click', () => { search.close(); showHint(false); });
 $('layers-close').addEventListener('click', () => layers.close());
 // tapping or dragging the map closes the search panel (the keyboard goes away with it)
@@ -1034,4 +1070,4 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, tides, THREE };
+window.__app = { world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, tides, THREE, follow };

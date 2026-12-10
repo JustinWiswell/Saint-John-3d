@@ -131,3 +131,69 @@ export function activeBlocks(data, ms) {
   }
   return out;
 }
+
+/**
+ * Where a bus is along its trip's stops: stop distances d (metres along the shape, in stop order)
+ * and the bus's distance -> { i, f }: past stop i, f (0..1) of the way to stop i + 1.
+ */
+export function stopProgress(d, dist) {
+  const n = d.length;
+  if (dist <= d[0]) return { i: 0, f: 0 };
+  if (dist >= d[n - 1]) return { i: n - 1, f: 0 };
+  let i = 0;
+  while (i < n - 2 && d[i + 1] <= dist) i++;
+  const span = d[i + 1] - d[i];
+  return { i, f: span > 0 ? Math.min(1, Math.max(0, (dist - d[i]) / span)) : 0 };
+}
+
+/**
+ * The route's timetable for one service day: every trip on route r that starts from stop
+ * firstStop, as start times (seconds after that day's midnight), earliest first.
+ */
+export function routeDepartures(data, ymd, r, firstStop) {
+  const y = Math.floor(ymd / 10000); const m = Math.floor(ymd / 100) % 100; const dd = ymd % 100;
+  const dow = (new Date(Date.UTC(y, m - 1, dd)).getUTCDay() + 6) % 7;
+  if (!inFeed(data, ymd)) return [];
+  const on = data.services.map((sv) => runsOn(sv, ymd, dow));
+  const out = [];
+  for (const b of data.blocks) {
+    if (!on[b.sv]) continue;
+    for (const tr of b.trips) {
+      const p = data.patterns[tr[0]];
+      if (p.r === r && p.st[0] === firstStop) out.push(tr[1]);
+    }
+  }
+  return [...new Set(out)].sort((a, b) => a - b);
+}
+
+/**
+ * The next buses to call at a stop after a moment: [{ bi, ymd, trip, k, wait }] with wait =
+ * seconds from now until the bus is timetabled there, soonest first. Looks at yesterday's late
+ * runs, today and tomorrow, so late at night it finds the first bus of the morning.
+ */
+export function arrivalsAt(data, ms, stop, n = 3) {
+  const tz = data.tz || 'America/Halifax';
+  const now = zoneParts(ms, tz);
+  const prev = dayBefore(now.ymd, now.dow);
+  const t = new Date(Date.UTC(Math.floor(now.ymd / 10000), Math.floor(now.ymd / 100) % 100 - 1, now.ymd % 100 + 1));
+  const next = { ymd: t.getUTCFullYear() * 10000 + (t.getUTCMonth() + 1) * 100 + t.getUTCDate(), dow: (now.dow + 1) % 7 };
+  const out = [];
+  for (const [day, sec] of [[prev, now.sec + 86400], [now, now.sec], [next, now.sec - 86400]]) {
+    if (!inFeed(data, day.ymd)) continue;
+    const on = data.services.map((sv) => runsOn(sv, day.ymd, day.dow));
+    data.blocks.forEach((b, bi) => {
+      if (!on[b.sv]) return;
+      for (const trip of b.trips) {
+        const st = data.patterns[trip[0]].st;
+        for (let k = 0; k < st.length; k++) {
+          // a loop's last stop is its first: count the bus once, leaving from it
+          if (st[k] !== stop || (k === st.length - 1 && st[0] === stop)) continue;
+          const w = stopTime(trip, k) - sec;
+          if (w >= -30) out.push({ bi, ymd: day.ymd, trip, k, wait: w, sec });
+        }
+      }
+    });
+  }
+  out.sort((a, b) => a.wait - b.wait);
+  return out.slice(0, n);
+}
