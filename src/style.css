@@ -192,9 +192,6 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #veh-card #veh-facts dd { white-space: pre-line; }
 
 /* Basic / Detailed buildings: a two-way switch in the top row */
-#look.seg { position: fixed; top: calc(env(safe-area-inset-top) + 128px); left: 12px; display: inline-flex; background: rgba(255,255,255,.92); border-radius: 999px; padding: 3px; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
-#look.seg button { border: 0; background: none; box-shadow: none; border-radius: 999px; padding: 7px 10px; font: inherit; font-size: 13px; font-weight: 600; color: #445; width: auto; height: auto; }
-#look.seg button.on { background: #1c2430; color: #fff; }
 /* a followed bus or a tapped stop: the card slides up from the bottom like the property card, and
    the bus sits in the open map above it (frameFollowed in main.js) */
 #veh-card.sheet { top: auto; left: 0; right: 0; bottom: 0; width: auto; transform: none; border-radius: 18px 18px 0 0; border-left: 0; border-top: 5px solid #ff1fcf; padding: 12px 10px calc(env(safe-area-inset-bottom) + 12px) 16px; box-shadow: 0 -4px 24px rgba(0,0,0,.22); z-index: 15; max-height: 55vh; overflow-y: auto; animation: veh-sheet-up .28s cubic-bezier(.2,.8,.2,1); }

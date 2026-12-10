@@ -3,6 +3,12 @@
   "comment": "Area pulled from OpenStreetMap at build time. south,west,north,east in degrees. Bigger areas load slower on phones.",
   "bbox": { "south": 45.225, "west": -66.135, "north": 45.315, "east": -65.985 },
   "start": { "lat": 45.2733, "lon": -66.0633 },
+  "tide": {
+    "comment": "Dec 10: Justin wants real tides: the harbour water rises and falls with the Canadian Hydrographic Service's predictions for its Saint John station (00065), following the clock, and the clock stops where the predictions end. mwl: mean water level above chart datum at Saint John (CHS), the level the map's 0 m stands for; soundings and tide heights are both on chart datum, so water depth over the seabed is exact. Water above the Reversing Falls (centre of the water area inside 'upriver', [lat, lon]) does not follow the harbour tide and stays at its mean level.",
+    "station": "00065",
+    "mwl": 4.46,
+    "upriver": [[45.243, -66.2], [45.4, -66.2], [45.4, -66.0855], [45.243, -66.0855]]
+  },
   "gulls": {
     "comment": "Dec 8: Justin: many seagulls roost on the port warehouse roofs close to the Harbour Bridge. These are the four big DP World warehouses on the north pier, beside the bridge's west end (a point on each roof, [lat, lon]); count gulls are spread over them by roof area. Now and then a few take off, circle over the harbour (circles: centre [lat, lon] and radius in metres, all over water) and come back to land.",
     "count": 220,

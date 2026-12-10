@@ -56,8 +56,9 @@
       {
         "id": "potash",
         "name": "Barrack Point Potash Terminal",
-        "lat": 45.263,
-        "lon": -66.056,
+        "lat": 45.2638,
+        "lon": -66.0595,
+        "note": "Dec 10: moved about 250 m west onto the wharf face, where the CHS depth soundings show the dredged berth (15-20 m deep right against the quay, running NW-SE). The old spot was over shallows that dry at low tide, so the ship sat on the mud once the tide was real.",
         "osmName": "Barrack Point|Potash",
         "ships": "bulk"
       },

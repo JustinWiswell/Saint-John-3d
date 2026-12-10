@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gridFor, fillRings, fitWater, encodeHeights, sampleGrid } from './terrain.mjs';
+import { gridFor, fillRings, fitWater, encodeHeights, sampleGrid, maskRuns } from './terrain.mjs';
 
 const flat = (pts) => pts.flatMap(([x, north]) => [x * 10, north * 10]);
 
@@ -30,8 +30,9 @@ test('fitWater: sea at 0 with the ground dug under it, a lake at its own level, 
   const sea = { p: flat([[0, 0], [9.5, 0], [9.5, 29], [0, 29]]) };
   const lake = { p: flat([[14.5, 18.5], [20.5, 18.5], [20.5, 24.5], [14.5, 24.5]]) };
   const stream = { p: flat([[23.5, 0], [26.5, 0], [26.5, 29], [23.5, 29]]) };
-  const stats = fitWater(t, [sea, lake, stream]);
-  assert.deepEqual(stats, { sea: 1, lakes: 1, streams: 1 });
+  const { seabed, ...stats } = fitWater(t, [sea, lake, stream]);
+  assert.deepEqual(stats, { sea: 1, tidal: 0, lakes: 1, streams: 1, soundings: 0, filled: 0 });
+  assert.equal(seabed.reduce((a, b) => a + b, 0), 0);
   assert.equal(sea.y, undefined); // sea level 0
   assert.equal(lake.y, 30);
   assert.equal(stream.d, 1);
@@ -70,4 +71,39 @@ test('fitRoads: grid points beside a street take its lidar height, a driveway gi
   assert.ok(row(1).every((v) => Math.abs(v - 14.5) < 1e-6));
   assert.ok(row(3).every((v) => Math.abs(v - 14.5) < 1e-6));
   assert.deepEqual(row(4), [10, 10, 10, 10, 10]); // the bridge doesn't touch the ground
+});
+
+test('fitWater: tidal sea gets the seabed from soundings, gaps filled between them, none = floor', () => {
+  const nx = 20;
+  const t = { x0: 0, z0: -19, cell: 1, nx, nz: 20, h: new Float32Array(nx * 20).fill(-2.8) };
+  for (let j = 0; j < 20; j++) for (let i = 12; i < 20; i++) t.h[j * nx + i] = 8; // land east
+  const sea = { p: flat([[0, 0], [11.5, 0], [11.5, 19], [0, 19]]) };
+  const bed = new Float32Array(nx * 20).fill(NaN);
+  for (let j = 0; j < 20; j++) { bed[j * nx + 0] = -10; bed[j * nx + 10] = -2; } // soundings on two lines
+  const r = fitWater(t, [sea], { bed, tidal: () => true });
+  assert.equal(sea.t, 1);
+  assert.equal(r.tidal, 1);
+  assert.ok(r.soundings >= 36, `${r.soundings}`);
+  assert.equal(t.h[5 * nx], -10);
+  assert.equal(t.h[5 * nx + 10], -2);
+  const mid = t.h[5 * nx + 5];
+  assert.ok(mid > -9 && mid < -3, `between the soundings: ${mid}`); // a smooth slope between them
+  assert.equal(t.h[5 * nx + 15], 8); // land untouched
+  assert.equal(r.seabed[5 * nx], 1);
+  assert.equal(r.seabed[5 * nx + 5], 2);
+  // no soundings at all: a flat floor below the lowest tide
+  const t2 = { x0: 0, z0: -19, cell: 1, nx, nz: 20, h: new Float32Array(nx * 20).fill(-2.8) };
+  const sea2 = { p: flat([[0, 0], [11.5, 0], [11.5, 19], [0, 19]]) };
+  fitWater(t2, [sea2], { tidal: () => true, floor: -6 });
+  assert.equal(t2.h[5 * nx + 5], -6);
+  // not tidal (above the falls): dug just below its level as before
+  const t3 = { x0: 0, z0: -19, cell: 1, nx, nz: 20, h: new Float32Array(nx * 20).fill(-0.5) };
+  const river = { p: flat([[0, 0], [11.5, 0], [11.5, 19], [0, 19]]) };
+  fitWater(t3, [river], { bed, tidal: () => false });
+  assert.equal(river.t, undefined);
+  assert.equal(t3.h[5 * nx + 5], -1.5);
+});
+
+test('maskRuns lists runs of set points', () => {
+  assert.deepEqual(maskRuns(Uint8Array.from([0, 1, 2, 0, 0, 1])), [1, 2, 5, 1]);
 });

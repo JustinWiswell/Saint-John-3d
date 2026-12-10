@@ -236,6 +236,7 @@ class Ship {
     let px = p.x;
     let pz = p.z;
     let sy = 1;
+    const sea = this.layer.seaY || 0; // ships float on the tide (main.js sets it from the CHS predictions)
     if (z && (z.length !== this.length || z.beam !== this.beam)) {
       const sx = z.length / this.length;
       const sz = z.beam / this.beam;
@@ -246,8 +247,8 @@ class Ship {
         px -= Math.cos(st.bh + Math.PI / 2) * off;
         pz += Math.sin(st.bh + Math.PI / 2) * off;
       }
-      this.mesh.matrix.makeRotationY(ang).multiply(SCALE.makeScale(sx, sy, sz)).setPosition(px, 0, pz);
-    } else this.mesh.matrix.makeRotationY(ang).setPosition(px, 0, pz);
+      this.mesh.matrix.makeRotationY(ang).multiply(SCALE.makeScale(sx, sy, sz)).setPosition(px, sea, pz);
+    } else this.mesh.matrix.makeRotationY(ang).setPosition(px, sea, pz);
     this.hull = { x: px, z: pz, ang, length: z?.length || this.length };
     this.mesh.matrixWorldNeedsUpdate = true;
     if (this.load) this.updateDeck(st, t, z?.length || this.length, z?.beam || this.beam, sy);
@@ -288,7 +289,7 @@ class Ship {
       this.deckSlots = slots.length;
     }
     // on the hatch covers (top of the hull model, scaled with it)
-    this.deck.matrix.makeRotationY(this.ang).setPosition(this.hull.x, 10 * sy, this.hull.z);
+    this.deck.matrix.makeRotationY(this.ang).setPosition(this.hull.x, 10 * sy + (this.layer.seaY || 0), this.hull.z);
     this.deck.matrixWorldNeedsUpdate = true;
     this.deck.count = Math.round(this.load(st.c, t) * this.deckSlots);
     this.deck.visible = this.mesh.visible;
@@ -306,7 +307,7 @@ class Ship {
     const out = [];
     for (let i = 0; i <= n; i++) {
       const u = (i / n - 0.5) * h.length * 0.9;
-      out.push({ x: h.x + dx * u, z: h.z + dz * u, y: 6 });
+      out.push({ x: h.x + dx * u, z: h.z + dz * u, y: 6 + (this.layer.seaY || 0) });
     }
     return out;
   }
@@ -323,7 +324,7 @@ class Ship {
       this.ringL = L;
       this.rings = [{ y: 0.5, ring: [[-L, -B], [L - B * 1.6, -B], [L, 0], [L - B * 1.6, B], [-L, B]] }];
     }
-    this.fpMatrix = (this.fpMatrix || new THREE.Matrix4()).makeRotationY(h.ang).setPosition(h.x, 0, h.z);
+    this.fpMatrix = (this.fpMatrix || new THREE.Matrix4()).makeRotationY(h.ang).setPosition(h.x, this.layer.seaY || 0, h.z);
     return { rings: this.rings, matrix: this.fpMatrix };
   }
 
@@ -516,7 +517,7 @@ export class TrafficLayer {
     this.liveFresh = liveFresh;
     // How far the real ship data reaches: from the first arrival in it to the last known sailing.
     // The clock can't be moved outside this (no simulating beyond the data).
-    this.range = null;
+    this.shipRange = null;
     if (liveFresh) {
       let lo = Infinity; let hi = -Infinity;
       for (const c of this.live.calls) {
@@ -525,7 +526,7 @@ export class TrafficLayer {
         lo = Math.min(lo, a);
         hi = Math.max(hi, a, c.open || !(d > a) ? a : d);
       }
-      if (lo < hi) this.range = { min: lo, max: hi };
+      if (lo < hi) this.shipRange = { min: lo, max: hi };
     }
     h.berths.forEach((b, index) => {
       names.set(b.id, b.name);
@@ -685,6 +686,21 @@ export class TrafficLayer {
     const t = localSeconds(this.now());
     return list.find((c) => c.start > t + 60) || list[0];
   }
+
+  /**
+   * How far the clock can move (ms): the span of the real ship data, cut to the span of any other
+   * real data that follows the clock (the tide predictions, see limitTo). null = nothing to move through.
+   */
+  get range() {
+    const r = this.shipRange;
+    const c = this.dataLimit;
+    if (!r || !c) return r || null;
+    const min = Math.max(r.min, c.min);
+    const max = Math.min(r.max, c.max);
+    return { min, max, tideEnd: c.max < r.max, tideStart: c.min > r.min };
+  }
+  /** Other real data the clock must stay inside ({ min, max } ms, or null). */
+  limitTo(span) { this.dataLimit = span; }
 
   /** Simulated time in ms. Anchored to the real clock, so it stays right even if frames are skipped. */
   now() {
