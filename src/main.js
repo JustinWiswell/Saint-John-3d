@@ -12,7 +12,7 @@ import { localSeconds } from './traffic-sim.js';
 import { NeighbourhoodLabels } from './labels.js';
 import { Gulls } from './gulls.js';
 import { Search } from './search.js';
-import { LayersMenu, TransitLayer, VacantLayer } from './layers.js';
+import { DetailedBuildingsLayer, LayersMenu, TransitLayer, VacantLayer } from './layers.js';
 import { BulkLayer } from './bulk.js';
 import { isVacant } from './vacant.js';
 import { BusStopsPanel } from './bus-card.js';
@@ -191,13 +191,11 @@ load().catch((err) => {
 // ---------- map mode buttons ----------
 $('btn-drive').addEventListener('click', () => setMode('place'));
 
-// Basic / Detailed buildings (remembered on this phone)
+// Basic / Detailed buildings (remembered on this phone; switched from 🗂 Layers)
 function setLook(look) {
   world.setLook(look);
-  for (const b of document.querySelectorAll('#look button')) b.classList.toggle('on', b.dataset.look === look);
   try { localStorage.setItem('look', look); } catch { /* private mode */ }
 }
-for (const b of document.querySelectorAll('#look button')) b.addEventListener('click', () => setLook(b.dataset.look));
 $('btn-place-cancel').addEventListener('click', () => setMode('map'));
 $('btn-place-centre').addEventListener('click', () => {
   // ray from the middle of the screen to the ground
@@ -641,6 +639,7 @@ $('btn-search').addEventListener('click', () => { layers.close(); if (search.ope
 
 // ---------- 🗂 Layers: extra things drawn on the map, switched on and off ----------
 const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), list: $('layers-list') });
+layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
 layers.add(new VacantLayer(scene, parcels));
 layers.add(bulk);
 layers.add(new TransitLayer(traffic));

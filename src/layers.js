@@ -8,6 +8,29 @@ import { isVacant } from './vacant.js';
 
 const VACANT_COLOUR = 0xff8a1f; // orange: clear of the magenta selection, the blue water and the green parks
 
+/**
+ * Detailed buildings: a setting rather than an overlay. On = the building kit (walls, windows,
+ * roofs); off = plain lidar blocks, lighter on the phone. It keeps its own memory ('look') and
+ * isn't counted on the Layers button.
+ */
+export class DetailedBuildingsLayer {
+  constructor(getLook, setLook) {
+    this.id = 'detailed';
+    this.icon = '🏠';
+    this.label = 'Detailed buildings';
+    this.swatch = '#8a5a44';
+    this.setting = true;
+    this.getLook = getLook;
+    this.setLook = setLook;
+  }
+
+  isOn() { return this.getLook() !== 'basic'; }
+
+  note() { return this.isOn() ? 'Walls, windows and roofs. Off: plain blocks, lighter' : 'Plain blocks. On: walls, windows and roofs'; }
+
+  setVisible(on) { this.setLook(on ? 'detailed' : 'basic'); }
+}
+
 /** Vacant land: every lot whose property description says it's vacant (see vacant.js). */
 export class VacantLayer {
   constructor(scene, parcels) {
@@ -119,7 +142,7 @@ export class LayersMenu {
   /** Call once the data the layers draw from has loaded: puts back the layers that were on. */
   start() {
     this.ready = true;
-    for (const l of this.layers) l.setVisible(this.on.has(l.id));
+    for (const l of this.layers) if (!l.isOn) l.setVisible(this.on.has(l.id));
     this.render();
   }
 
@@ -134,8 +157,11 @@ export class LayersMenu {
     this.button.classList.remove('on');
   }
 
+  isOn(layer) { return layer.isOn ? layer.isOn() : this.on.has(layer.id); }
+
   toggle(layer) {
     if (!this.ready) return;
+    if (layer.isOn) { layer.setVisible(!layer.isOn()); this.render(); return; }
     const on = !this.on.has(layer.id);
     if (on) this.on.add(layer.id); else this.on.delete(layer.id);
     localStorage.setItem('layers-on', JSON.stringify([...this.on]));
@@ -146,7 +172,7 @@ export class LayersMenu {
   render() {
     this.list.replaceChildren(...this.layers.map((l) => {
       const li = document.createElement('li');
-      const on = this.on.has(l.id);
+      const on = this.isOn(l);
       li.className = on ? 'on' : '';
       li.setAttribute('role', 'switch');
       li.setAttribute('aria-checked', String(on));
@@ -156,7 +182,7 @@ export class LayersMenu {
       li.addEventListener('click', () => this.toggle(l));
       return li;
     }));
-    const count = this.layers.filter((l) => this.on.has(l.id)).length;
+    const count = this.layers.filter((l) => !l.setting && this.on.has(l.id)).length;
     this.button.dataset.count = count ? String(count) : '';
   }
 }
