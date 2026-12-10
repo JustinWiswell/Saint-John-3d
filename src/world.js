@@ -21,6 +21,7 @@ const LAYERS = {
   terrain: { order: -11, color: 0x9fb48a },
   ground: { order: -12, color: 0x9fb48a },
   water: { order: -9, color: 0x4f86b5 },
+  tide: { order: -9, color: 0x4f86b5 }, // the harbour and everything below the falls: rises and falls with the tide
   land: { order: -8, color: 0x9fb48a },
   park: { order: -7, color: 0x86ad6d },
   wood: { order: -7, color: 0x6f9a5c },
@@ -34,13 +35,15 @@ const LAYERS = {
   barrier: { order: -1, color: 0xffffff }, // bridge sides and safety barriers (vertex colours)
 };
 // how far each layer sits above the ground (metres)
-const LIFT = { water: 0.3, land: 0.3, park: 0.3, wood: 0.3, scrub: 0.3, pitch: 0.3, path: 0.12, road: 0.15, major: 0.15, marking: 0.2, bridge: 0 };
+const LIFT = { water: 0.3, tide: 0.3, land: 0.3, park: 0.3, wood: 0.3, scrub: 0.3, pitch: 0.3, path: 0.12, road: 0.15, major: 0.15, marking: 0.2, bridge: 0 };
 // longest edge of a draped piece (metres): short enough to follow the ground's shape, long
 // enough to stay cheap on a phone. Roads follow it closely; woods and parks (huge areas) more
 // loosely, sitting a little higher and pulled further towards the camera to make up for it.
 const DRAPE = 20;
 const DRAPE_AREA = 40;
-const AREA = new Set(['land', 'park', 'wood', 'scrub', 'pitch', 'water']);
+const AREA = new Set(['land', 'park', 'wood', 'scrub', 'pitch', 'water', 'tide']);
+// the seabed, where the tide uncovers it: wet mud and stones, as a tint of the ground colour
+const MUD = [0.86, 0.66, 0.7];
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
 const RAISE = { bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
 
@@ -261,7 +264,8 @@ export class World {
           for (let i = bi; i <= i1; i++) {
             pos.push(x0 + i * cell, ground.at(i, j), z0 + j * cell);
             const s = Math.round(Math.min(255, (255 * ground.shadeVertex(i, j)) / 1.25));
-            col.push(s, s, s);
+            if (ground.seabed?.[j * nx + i]) col.push(Math.round(s * MUD[0]), Math.round(s * MUD[1]), Math.round(s * MUD[2]));
+            else col.push(s, s, s);
           }
         }
         // skirt: a copy of the edge points, 12 m lower
@@ -345,19 +349,21 @@ export class World {
     const idx = [];
     const TOP = [0xff, 0xff, 0xff]; // the concrete texture's own colour
     const WALL = [0xb4, 0xb6, 0xb8]; // the quay wall, in shade
+    const wallFoot = []; // the wall's bottom corners: kept just above the water as the tide moves (setTide)
     for (const { pts, y } of levels) {
       const ring = areaXZ(pts) < 0 ? pts.slice().reverse() : pts;
       const base = pos.length / 3;
       for (const [x, z] of ring) { pos.push(x, y, z); col.push(...TOP); uv.push(x / SLAB_TILE, z / SLAB_TILE); }
       const tris = THREE.ShapeUtils.triangulateShape(ring.map(([x, z]) => new THREE.Vector2(x, z)), []);
       for (const [a, b, c] of tris) idx.push(base + a, base + b, base + c);
-      // the wall: down to just below the water (the sea is at 0)
+      // the wall: down to just above the water (it follows the tide, see setTide)
       const n = ring.length;
       for (let i = 0; i < n; i++) {
         const [ax, az] = ring[i];
         const [bx, bz] = ring[(i + 1) % n];
         const k = pos.length / 3;
         pos.push(ax, y, az, bx, y, bz, bx, 0.2, bz, ax, 0.2, az);
+        wallFoot.push(k + 2, k + 3);
         for (let v = 0; v < 4; v++) col.push(...WALL);
         const l = Math.hypot(bx - ax, bz - az) / SLAB_TILE;
         uv.push(0, 0, l, 0, l, 0.12, 0, 0.12);
@@ -377,6 +383,27 @@ export class World {
     mesh.updateMatrixWorld(true);
     this.scene.add(mesh);
     this.levelDecks = mesh;
+    this.wallFoot = wallFoot;
+  }
+
+  /**
+   * Raise or lower the tidal water to y (metres from mean water level): the harbour and the
+   * water below the Reversing Falls, and the foot of the quay walls with it. The ground (the
+   * seabed from the CHS soundings) shows wherever it is higher than the water.
+   */
+  setTide(y) {
+    if (this.tideY === y) return;
+    this.tideY = y;
+    for (const m of this.tideMeshes || []) {
+      m.matrix.makeTranslation(0, y, 0);
+      m.matrixWorldNeedsUpdate = true;
+    }
+    const d = this.levelDecks;
+    if (d && this.wallFoot?.length) {
+      const pos = d.geometry.attributes.position;
+      for (const v of this.wallFoot) pos.setY(v, y + 0.2);
+      pos.needsUpdate = true;
+    }
   }
 
   /** Bridge decks for the roads, so the car (and the road ribbon) can cross over valleys and water. */
@@ -446,7 +473,7 @@ export class World {
 
     onProgress(0.05, 'Water and parks');
     await tick();
-    for (const w of data.water || []) this.addArea('water', w);
+    for (const w of data.water || []) this.addArea(w.t ? 'tide' : 'water', w);
     for (const w of data.land || []) this.addArea('land', w);
     for (const w of data.green || []) this.addArea(w.c && LAYERS[w.c] ? w.c : 'park', w);
 
@@ -485,11 +512,14 @@ export class World {
         mesh.matrixAutoUpdate = false;
         mesh.updateMatrixWorld(true);
         if (layer === 'buildings') { this.buildingMeshes.push(mesh); mesh.userData.look = 'detailed'; }
+        if (layer === 'tide') (this.tideMeshes ||= []).push(mesh);
         this.scene.add(mesh);
         c.meshes.push(mesh);
       }
       c.builders = null;
     }
+    // the tide may have been set before the water existed
+    if (this.tideY) { const y = this.tideY; this.tideY = null; this.setTide(y); }
     onProgress(1, 'Ready');
   }
 
@@ -510,7 +540,7 @@ export class World {
     const big = maxX - minX > CHUNK || maxZ - minZ > CHUNK;
     const b = this.builder(cx, cz, layer, big);
     // water lies flat at its own level (lakes above the sea); streams and everything else lie on the ground
-    if (!ground.ready || (layer === 'water' && !item.d)) addFlatPolygon(b, outer, holes, item.y || 0);
+    if (!ground.ready || ((layer === 'water' || layer === 'tide') && !item.d)) addFlatPolygon(b, outer, holes, item.y || 0);
     else this.addDraped(b, outer, holes, LIFT[layer] ?? 0.05);
   }
 

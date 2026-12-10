@@ -31,7 +31,11 @@ export const ground = {
     const h = new Float32Array(raw.length);
     const k = meta.scale || 0.1;
     for (let i = 0; i < raw.length; i++) h[i] = raw[i] * k;
-    Object.assign(this, { x0: meta.x0, z0: meta.z0, cell: meta.cell, nx: meta.nx, nz: meta.nz, h, ready: true });
+    // grid points on the seabed under the tidal water (from the CHS soundings or filled between them)
+    const seabed = new Uint8Array(raw.length);
+    const runs = meta.seabed || [];
+    for (let r = 0; r + 1 < runs.length; r += 2) seabed.fill(1, runs[r], runs[r] + runs[r + 1]);
+    Object.assign(this, { x0: meta.x0, z0: meta.z0, cell: meta.cell, nx: meta.nx, nz: meta.nz, h, seabed, ready: true });
   },
 
   /** Ground height at (x, z), on the same triangles the ground mesh draws. */
