@@ -55,15 +55,16 @@ export async function downloadTerrain(bbox, cell, { log = console.log } = {}) {
   if (url !== tileUrl(ex1, ey1, 'dtm')) throw new Error('map area straddles two HRDEM tiles (not handled)');
   log(`Reading lidar elevation from ${url}`);
   const tiff = await fromUrl(url);
-  // read at about a fifth of a grid cell (geotiff picks the matching overview level: 4 m for the
-  // usual 20 m grid); the same heights are kept for fitting the ground to the streets (fitRoads)
-  const res = Math.max(2, Math.min(4, cell / 4));
+  // read at about a quarter of a grid cell (geotiff picks the matching overview level); the same
+  // heights are kept for fitting the ground to the streets (fitRoads). (Reading at 4 m made the
+  // file server drop the connection from GitHub's runners.)
+  const res = Math.max(2, cell / 4);
   const W = Math.ceil((ex1 - ex0) / res);
   const H = Math.ceil((ey1 - ey0) / res);
   const [band] = await tiff.readRasters({ bbox: [ex0, ey0, ex1, ey1], width: W, height: H, resampleMethod: 'nearest', fillValue: NODATA });
 
   const h = new Float32Array(grid.nx * grid.nz);
-  const r = Math.max(1, Math.floor(cell / 2 / res));
+  const r = Math.max(1, Math.round(cell / 2 / res));
   let missing = 0;
   for (let j = 0; j < grid.nz; j++) {
     for (let i = 0; i < grid.nx; i++) {
