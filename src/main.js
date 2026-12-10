@@ -294,6 +294,9 @@ function setFollowing(on, vehicle = null) {
   if (followed) followed.setHighlight(true);
   vehicleSparkle?.set(followed);
   controls.zoomToCursor = !on; // zoom towards the middle while following, not towards a finger
+  // buses and stops: the card is a sheet that slides up from the bottom (it plays its slide each
+  // time it opens); everything else keeps the small card up top
+  $('veh-card').classList.toggle('sheet', !!(followed && (followed.isBus || followed.isStop)));
   show('veh-card', on);
   if (on) updateCard(true);
   else frameFollowed();
@@ -360,12 +363,19 @@ function updateCard(force = false) {
  */
 function frameFollowed() {
   const w = window.innerWidth; const h = window.innerHeight;
-  let dy = 0;
+  let dy = 0; // how far down the screen's middle the followed thing should sit (px; up if < 0)
   if (followed && mode === 'map') {
     const card = $('veh-card').getBoundingClientRect();
-    const tb = $('time-bar').getBoundingClientRect();
-    const bottom = tb.height ? tb.top : h - 180;
-    dy = Math.round(Math.max(0, (card.bottom + bottom) / 2 - h / 2));
+    if ($('veh-card').classList.contains('sheet')) {
+      // a sheet at the bottom: in the open map between the top buttons and the sheet
+      const top = $('btn-search').getBoundingClientRect().bottom;
+      const sheetTop = $('veh-card').offsetTop; // where it ends up, not where its slide-in is now
+      dy = Math.round(Math.min(0, (top + sheetTop) / 2 - h / 2));
+    } else {
+      const tb = $('time-bar').getBoundingClientRect();
+      const bottom = tb.height ? tb.top : h - 180;
+      dy = Math.round(Math.max(0, (card.bottom + bottom) / 2 - h / 2));
+    }
   }
   const v = camera.view;
   if (!dy) { if (v?.enabled) camera.clearViewOffset(); return; }
