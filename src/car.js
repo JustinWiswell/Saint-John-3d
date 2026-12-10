@@ -37,7 +37,9 @@ export class Car {
     this.heading = Math.atan2(-dirX, -dirZ);
     this.speed = 0;
     this.steer = 0;
-    this.y = this.surface(x, z, null);
+    // on the bridge deck if the street tapped is a bridge, else on the ground (under any bridge)
+    const road = this.world.nearestRoad(x, z, 10);
+    this.y = this.surface(x, z, road && (road.road.f || 0) & 2 ? null : ground.heightAt(x, z));
     this.object.visible = true;
     this.sync();
   }
@@ -93,8 +95,7 @@ export class Car {
 
   /** Height of the road under (x, z): a bridge deck near the car's height, else the ground. */
   surface(x, z, near) {
-    const deck = ground.deckAt(x, z, 'road', near);
-    return deck ?? ground.heightAt(x, z);
+    return ground.roadY(x, z, near);
   }
 
   sync(dt = 0) {

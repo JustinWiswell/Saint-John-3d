@@ -264,9 +264,9 @@ export const ground = {
 
   /**
    * Height of a bridge deck of this kind over (x, z), or null. With near (a height), only a deck
-   * within 4 m of it counts, so a car under a bridge stays under it.
+   * within tol m of it counts, so a car under a bridge stays under it.
    */
-  deckAt(x, z, kind, near = null) {
+  deckAt(x, z, kind, near = null, tol = 4) {
     const list = this.decks.get(`${Math.floor(x / DECK_CELL)},${Math.floor(z / DECK_CELL)}`);
     if (!list) return null;
     let best = null;
@@ -280,10 +280,23 @@ export const ground = {
       const d = Math.hypot(x - (s.ax + dx * t), z - (s.az + dz * t));
       if (d > s.hw + 1) continue;
       const y = s.ay + (s.by - s.ay) * t;
-      if (near != null && Math.abs(y - near) > 4) continue;
+      if (near != null && Math.abs(y - near) > tol) continue;
       if (d < bestD) { bestD = d; best = y; }
     }
     return best;
+  },
+
+  /**
+   * Height of the road surface at (x, z): a bridge deck (near a height, see deckAt), else the
+   * ground. A deck is never under the ground: where a bridge comes down onto its approach road
+   * the deck can sit a few cm below the ground beside its end, and the car would drop into it.
+   * With near, only a deck within 2 m of it counts: a car climbs onto a bridge where its deck
+   * meets the road, never straight up onto one passing a few metres over the street it is on.
+   */
+  roadY(x, z, near = null) {
+    const g = this.heightAt(x, z);
+    const d = this.decks.size ? this.deckAt(x, z, 'road', near, 2) : null;
+    return d != null && d > g ? d : g;
   },
 
   /** Height of the rails at (x, z): on a railway bridge, its deck, else the ground. */
@@ -359,6 +372,9 @@ function despike(ys) {
   }
   return out;
 }
+
+/** Lighting of a surface with slopes gx = dy/dx, gz = dy/dz (as ground.shadeAt gives the ground). */
+export function shadeSlope(gx, gz) { return shade(gx, gz); }
 
 // Same light as the scene (main.js): hemisphere sky + sun from the north-west, high up.
 const SUN = new THREE.Vector3(-0.6, 1, 0.35).normalize();

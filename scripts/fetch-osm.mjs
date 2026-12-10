@@ -18,7 +18,7 @@ import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
 import { streetGraph, snapShape } from './bus-snap.mjs';
 import { joinBridgeWays } from '../src/road-join.js';
-import { downloadTerrain, fitWater, encodeHeights, sampleDecks, TERRAIN_ATTRIBUTION } from './terrain.mjs';
+import { downloadTerrain, fitRoads, fitWater, encodeHeights, sampleDecks, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -127,6 +127,8 @@ const bridgeLines = (items, kind, hw) => items.map((r) => {
 try {
   const cell = config.terrainCell || 20;
   terrain = await downloadTerrain(config.bbox, cell);
+  const fitted = fitRoads(terrain, map.roads, terrain.fine);
+  console.log(`Ground fitted to the streets' lidar heights: ${fitted} grid points moved`);
   const w = fitWater(terrain, map.water);
   console.log(`Water levels: ${w.sea} sea/harbour areas at 0 m, ${w.lakes} lakes and ponds at their own level, ${w.streams} streams on the ground`);
   await writeFile(join(root, 'public/data/terrain.bin'), encodeHeights(terrain.h));
