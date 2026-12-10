@@ -126,7 +126,14 @@ const bridgeLines = (items, kind, hw) => items.map((r) => {
 });
 try {
   const cell = config.terrainCell || 20;
-  terrain = await downloadTerrain(config.bbox, cell);
+  // the lidar file is read in many small pieces; a dropped connection is retried
+  for (let attempt = 1; ; attempt++) {
+    try { terrain = await downloadTerrain(config.bbox, cell); break; } catch (err) {
+      if (attempt >= 4) throw err;
+      console.warn(`Elevation download failed (${err.message}${err.cause ? `: ${err.cause.message || err.cause}` : ''}), retrying (${attempt})…`);
+      await new Promise((r) => setTimeout(r, 5000 * attempt));
+    }
+  }
   const fitted = fitRoads(terrain, map.roads, terrain.fine);
   console.log(`Ground fitted to the streets' lidar heights: ${fitted} grid points moved`);
   const w = fitWater(terrain, map.water);
