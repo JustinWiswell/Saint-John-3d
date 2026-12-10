@@ -7,6 +7,7 @@ import { ParcelLayer, pointIn } from './parcels.js';
 import { VehicleSparkle } from './vehicle-sparkle.js';
 import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './maplink.js';
 import { TrafficLayer } from './traffic.js';
+import { Tides } from './tides.js';
 import { createTelegraph } from './telegraph.js';
 import { localSeconds } from './traffic-sim.js';
 import { NeighbourhoodLabels } from './labels.js';
@@ -53,6 +54,12 @@ scene.add(car.object);
 const parcels = new ParcelLayer(scene);
 let propertyOn = false;
 const traffic = new TrafficLayer(scene);
+// Real tides (CHS predictions): the harbour water and the ships follow them, at the clock's time
+const tides = new Tides();
+const tidesLoading = tides.load(`${import.meta.env.BASE_URL}data/tides.json`).then((ok) => {
+  if (ok) traffic.limitTo(tides.span); // the clock stays inside the predictions too
+  return ok;
+});
 const gulls = new Gulls(scene);
 let following = false; // camera follows the train
 const lastFollow = new THREE.Vector3();
@@ -209,7 +216,7 @@ $('btn-place-centre').addEventListener('click', () => {
 let trafficLoading = null;
 function startTraffic() {
   if (!trafficLoading) {
-    trafficLoading = traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`)
+    trafficLoading = Promise.all([traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`), tidesLoading])
       .then(() => { traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', (traffic.realCalls || []).some((c) => traffic.range && c.arrive >= localSeconds(traffic.range.min) && c.arrive <= localSeconds(traffic.range.max))); return true; })
       .catch((err) => { console.warn('No traffic data', err); trafficLoading = null; return false; });
   }
@@ -448,10 +455,15 @@ function updateTrafficClock() {
   if (offToday()) txt = `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${txt}`;
   const live = !scrub && Math.abs(traffic.now() - Date.now()) < 90000;
   const edge = scrub ? traffic.atLimit() : 0;
+  const rg = traffic.range;
+  const what = (edge > 0 ? rg?.tideEnd : rg?.tideStart) ? 'tide predictions' : 'ship data';
   if (scrub && !traffic.range) txt = 'No ship data to move through';
-  else if (edge) txt = `${edge > 0 ? 'End' : 'Start'} of ship data · ${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
+  else if (edge) txt = `${edge > 0 ? 'End' : 'Start'} of ${what} · ${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
   else if (scrub) txt = `${scrubLabel(Math.abs(traffic.speed))} · ${offToday() ? `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ` : ''}${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
   else if (!live) txt = `${txt} ↺`; // not now: tap to come back
+  // the tide height (above chart datum, like the tide tables), rising or falling
+  const tide = tides.info(traffic.now());
+  if (tide && !(scrub && !traffic.range)) txt = `${txt} · tide ${tide.m.toFixed(1)} m${tide.rising == null ? '' : tide.rising ? ' ↑' : ' ↓'}`;
   $('traffic-time').classList.toggle('live', live);
   if (txt !== lastClock) { $('traffic-time').textContent = txt; lastClock = txt; }
 }
@@ -1045,6 +1057,9 @@ renderer.setAnimationLoop(() => {
     if (labels) labels.update(camera, canvas.clientWidth, canvas.clientHeight);
   }
   gulls.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target));
+  // the tide at the clock's time (to the centimetre): harbour water, quay walls and ships
+  const sea = Math.round(tides.levelAt(traffic.loaded ? traffic.now() : Date.now()) * 100) / 100;
+  if (sea !== traffic.seaY) { traffic.seaY = sea; world.setTide(sea); }
   traffic.update(); // always running (does nothing until loaded)
   if (traffic.loaded) {
     if (frame % (scrub ? 3 : 10) === 0) { updateTrafficClock(); updateHops(); }
@@ -1054,4 +1069,4 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, THREE, follow };
+window.__app = { world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, tides, THREE, follow };

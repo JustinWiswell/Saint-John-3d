@@ -21,6 +21,7 @@ on:
       - scripts/pilot-calls.mjs
       - scripts/dpworld-schedule.mjs
       - scripts/port-report.mjs
+      - scripts/tides.mjs
       - .github/workflows/live-ships.yml
 
 permissions:
@@ -45,6 +46,7 @@ jobs:
         run: |
           if git fetch --depth 1 origin live-data 2>/dev/null; then
             git show FETCH_HEAD:ships.json > prev.json || echo '{}' > prev.json
+            git show FETCH_HEAD:tides.json > prev-tides.json || true
           else
             echo '{}' > prev.json
           fi
@@ -66,14 +68,21 @@ jobs:
       - name: Work out ships in port
         run: node scripts/live-ships.mjs prev.json out/ships.json dpw.json report.json
 
+      # Official CHS tide predictions for Saint John (scripts/tides.mjs): downloaded about once a
+      # day (the previous copy is kept while it is fresh, or if the download fails).
+      - name: Tide predictions
+        run: node scripts/tides.mjs out/tides.json prev-tides.json
+        continue-on-error: true
+
       - name: Publish to the live-data branch
         run: |
           cd out
-          printf 'Live ship data for the Saint John map, rewritten every 15 minutes by .github/workflows/live-ships.yml.\nSources: Port Saint John daily vessel report (sjport.com), DP World Saint John vessel & berth schedule (dpworld.com), Atlantic Pilotage Authority current assignments (atlanticpilotage.com), Open Waters AIS (openwaters.io/ais). Personal, non-commercial use.\n' > README.md
+          printf 'Live ship data for the Saint John map, rewritten every 15 minutes by .github/workflows/live-ships.yml.\nSources: Port Saint John daily vessel report (sjport.com), DP World Saint John vessel & berth schedule (dpworld.com), Atlantic Pilotage Authority current assignments (atlanticpilotage.com), Open Waters AIS (openwaters.io/ais); tides: Canadian Hydrographic Service predictions, Saint John station 00065 (tides.gc.ca). Personal, non-commercial use.\n' > README.md
           git init -q -b live-data
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add ships.json README.md
+          if [ -f tides.json ]; then git add tides.json; fi
           git commit -qm "Live ships $(date -u +%FT%RZ)"
           # one commit only, so the branch never grows
           git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" live-data

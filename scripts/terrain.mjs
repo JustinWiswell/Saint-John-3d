@@ -127,17 +127,23 @@ function percentile(values, q) {
 /**
  * Give every water area its surface height and dig the ground under it, so water lies flat and
  * the shore rises out of it:
- *  - sea, harbour and tidal river (lowest lidar ground in it near sea level): y = 0
+ *  - sea, harbour and tidal river (lowest lidar ground in it near sea level): y = 0 (mean water)
+ *    The ones `tidal(item)` says rise and fall with the tide get t = 1, and the ground under them
+ *    becomes the real seabed: `bed` (heights from the CHS soundings, NaN where none), with gaps
+ *    between soundings filled smoothly from the soundings around them. Without any soundings the
+ *    floor is put at `floor`, below the lowest tide, so no made-up banks ever show.
  *  - lakes and ponds: the lidar water surface (a low percentile of the heights inside)
  *  - narrow streams running downhill (heights inside spread more than `slopeSpread`): d = 1,
  *    drawn on the ground instead of flat
  * Holes (islands) are left alone. Missing lidar heights become sea level first.
- * Sets w.y or w.d on each water item, and changes terrain.h in place.
+ * Sets w.y, w.d or w.t on each water item, and changes terrain.h in place. Returns counts and
+ * `seabed`: the grid points now on the seabed (Uint8Array, 1 = sounding, 2 = filled between).
  */
-export function fitWater(terrain, water, { below = 1.5, slopeSpread = 4, seaLevel = 1.5 } = {}) {
+export function fitWater(terrain, water, { below = 1.5, slopeSpread = 4, seaLevel = 1.5, bed = null, tidal = () => false, floor = -6 } = {}) {
   const { h } = terrain;
   for (let k = 0; k < h.length; k++) if (Number.isNaN(h[k])) h[k] = 0;
-  const stats = { sea: 0, lakes: 0, streams: 0 };
+  const stats = { sea: 0, tidal: 0, lakes: 0, streams: 0, soundings: 0, filled: 0 };
+  const seabed = new Uint8Array(h.length);
   for (const w of water) {
     const rings = [ringXZ(w.p), ...(w.h || []).map(ringXZ)];
     const idx = [];
@@ -151,9 +157,90 @@ export function fitWater(terrain, water, { below = 1.5, slopeSpread = 4, seaLeve
     else if (high - low > slopeSpread) { w.d = 1; stats.streams++; continue; }
     else { level = Math.round(low * 10) / 10; stats.lakes++; }
     if (level) w.y = level;
+    if (level === 0 && tidal(w)) {
+      w.t = 1;
+      stats.tidal++;
+      for (const i of idx) seabed[i] = 2;
+      continue;
+    }
     for (const i of idx) if (h[i] > level - below) h[i] = level - below;
   }
-  return stats;
+  // the seabed under the tidal water: soundings where there are some, smooth fill between
+  const todo = [];
+  for (let k = 0; k < h.length; k++) {
+    if (!seabed[k]) continue;
+    if (bed && !Number.isNaN(bed[k])) { h[k] = bed[k]; seabed[k] = 1; stats.soundings++; } else todo.push(k);
+  }
+  stats.filled = fillBetween(terrain, seabed, todo, floor);
+  return { ...stats, seabed };
+}
+
+/**
+ * Fill grid points `todo` (seabed = 2) smoothly from the seabed soundings around them (seabed = 1):
+ * repeated averaging of seabed neighbours (a Laplace fill), so a gap takes the shape of the
+ * soundings at its edges. Points with no sounding anywhere in their patch get `floor`.
+ * Returns how many points were filled from soundings.
+ */
+export function fillBetween(terrain, seabed, todo, floor) {
+  const { h, nx } = terrain;
+  if (!todo.length) return 0;
+  // which gaps touch soundings: spread out from the soundings through the gap points
+  const reach = new Uint8Array(h.length);
+  let front = [];
+  for (const k of todo) {
+    const i = k % nx;
+    for (const n of [k - 1, k + 1, k - nx, k + nx]) {
+      if (n < 0 || n >= h.length || (Math.abs((n % nx) - i) > 1)) continue;
+      if (seabed[n] === 1) { reach[k] = 1; front.push(k); break; }
+    }
+  }
+  while (front.length) {
+    const next = [];
+    for (const k of front) {
+      const i = k % nx;
+      for (const n of [k - 1, k + 1, k - nx, k + nx]) {
+        if (n < 0 || n >= h.length || (Math.abs((n % nx) - i) > 1)) continue;
+        if (seabed[n] === 2 && !reach[n]) { reach[n] = 1; next.push(n); }
+      }
+    }
+    front = next;
+  }
+  const live = todo.filter((k) => reach[k]);
+  for (const k of todo) h[k] = floor;
+  // start from the mean of the soundings, then relax
+  let sum = 0; let n = 0;
+  for (let k = 0; k < h.length; k++) if (seabed[k] === 1) { sum += h[k]; n++; }
+  for (const k of live) h[k] = n ? sum / n : floor;
+  for (let it = 0; it < 400; it++) {
+    let change = 0;
+    for (const k of live) {
+      const i = k % nx;
+      let s = 0; let c = 0;
+      for (const m of [k - 1, k + 1, k - nx, k + nx]) {
+        if (m < 0 || m >= h.length || (Math.abs((m % nx) - i) > 1) || !seabed[m]) continue;
+        if (seabed[m] === 2 && !reach[m]) continue;
+        s += h[m]; c++;
+      }
+      if (!c) continue;
+      const v = h[k] + 1.6 * (s / c - h[k]); // over-relaxed Gauss-Seidel
+      change = Math.max(change, Math.abs(v - h[k]));
+      h[k] = v;
+    }
+    if (change < 0.01) break;
+  }
+  return live.length;
+}
+
+/** Run-length list of a 0/1 mask: [start, length, start, length, ...] of the runs of 1s. */
+export function maskRuns(mask) {
+  const out = [];
+  for (let k = 0; k < mask.length; k++) {
+    if (!mask[k]) continue;
+    const a = k;
+    while (k < mask.length && mask[k]) k++;
+    out.push(a, k - a);
+  }
+  return out;
 }
 
 /** Heights as little-endian Int16 decimetres, the app's terrain.bin. */

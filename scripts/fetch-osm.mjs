@@ -18,7 +18,9 @@ import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
 import { streetGraph, snapShape } from './bus-snap.mjs';
 import { joinBridgeWays } from '../src/road-join.js';
-import { downloadTerrain, fitWater, encodeHeights, sampleDecks, TERRAIN_ATTRIBUTION } from './terrain.mjs';
+import { downloadTerrain, fitWater, encodeHeights, sampleDecks, maskRuns, TERRAIN_ATTRIBUTION } from './terrain.mjs';
+import { downloadNonna, bedOnGrid, BATHY_ATTRIBUTION } from './bathymetry.mjs';
+import { makeTides, TIDES_ATTRIBUTION } from './tides.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -119,6 +121,15 @@ await mkdir(dirname(outFile), { recursive: true });
 // Real ground heights from lidar (a small binary grid next to map.json). Read straight from the
 // public HRDEM files on AWS (about 10 s, no key), so it isn't cached. If it fails the map is flat.
 let terrain = null;
+/** Even-odd point in polygon (ring of [x, y]). */
+function insideRing(ring, x, y) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i]; const [xj, yj] = ring[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
 const bridgeLines = (items, kind, hw) => items.map((r) => {
   const pts = [];
   for (let i = 0; i < r.p.length; i += 2) pts.push([r.p[i] / 10, r.p[i + 1] / 10]);
@@ -127,11 +138,47 @@ const bridgeLines = (items, kind, hw) => items.map((r) => {
 try {
   const cell = config.terrainCell || 20;
   terrain = await downloadTerrain(config.bbox, cell);
-  const w = fitWater(terrain, map.water);
-  console.log(`Water levels: ${w.sea} sea/harbour areas at 0 m, ${w.lakes} lakes and ponds at their own level, ${w.streams} streams on the ground`);
+  // The harbour floor from the CHS soundings (lidar can't see under water). Cached for a month.
+  let bed = null;
+  const proj = makeProjection(config.bbox);
+  try {
+    const tifFile = join(root, '.osm-cache/nonna.tif');
+    const cache = {
+      get: async () => {
+        try {
+          const meta = JSON.parse(await readFile(`${tifFile}.json`, 'utf8'));
+          return { id: meta.id, buf: await readFile(tifFile) };
+        } catch { return null; }
+      },
+      put: async ({ id, buf }) => { await mkdir(dirname(tifFile), { recursive: true }); await writeFile(tifFile, buf); await writeFile(`${tifFile}.json`, JSON.stringify({ id })); },
+    };
+    const g = await downloadNonna(config.bbox, { cache });
+    const b = bedOnGrid(g, terrain, proj, config.tide.mwl);
+    console.log(`Harbour depths: ${b.count} grid points with soundings (values read as ${b.sign > 0 ? 'depths, positive down' : 'heights'})`);
+    if (b.count) bed = b.bed;
+  } catch (err) {
+    console.warn(`Harbour depths unavailable, the harbour floor will be flat below the lowest tide: ${err.message}`);
+  }
+  // water above the Reversing Falls keeps its level; the rest of the sea follows the tide
+  const upriver = config.tide.upriver.map(([lat, lon]) => proj.project(lat, lon));
+  const tidal = (w) => {
+    let cx = 0; let cy = 0;
+    for (let k = 0; k < w.p.length; k += 2) { cx += w.p[k]; cy += w.p[k + 1]; }
+    return !insideRing(upriver, (cx / w.p.length) * 0.2, (cy / w.p.length) * 0.2);
+  };
+  const w = fitWater(terrain, map.water, { bed, tidal });
+  console.log(`Water levels: ${w.sea} sea/harbour areas at 0 m (${w.tidal} tidal), ${w.lakes} lakes and ponds at their own level, ${w.streams} streams on the ground; seabed: ${w.soundings} points from soundings, ${w.filled} filled between them`);
+  if (bed) {
+    const deep = [];
+    for (let k = 0; k < terrain.h.length; k++) if (w.seabed[k]) deep.push(terrain.h[k]);
+    deep.sort((a, b2) => a - b2);
+    const q = (f) => deep[Math.floor(f * (deep.length - 1))]?.toFixed(1);
+    console.log(`Seabed heights (m from mean water): min ${q(0)}, 10% ${q(0.1)}, median ${q(0.5)}, 90% ${q(0.9)}, max ${q(1)}`);
+  }
   await writeFile(join(root, 'public/data/terrain.bin'), encodeHeights(terrain.h));
-  map.terrain = { file: 'terrain.bin', x0: terrain.x0, z0: terrain.z0, cell, nx: terrain.nx, nz: terrain.nz, scale: 0.1 };
+  map.terrain = { file: 'terrain.bin', x0: terrain.x0, z0: terrain.z0, cell, nx: terrain.nx, nz: terrain.nz, scale: 0.1, seabed: maskRuns(w.seabed), seabedFilled: maskRuns(w.seabed.map((v) => (v === 2 ? 1 : 0))) };
   map.attribution = `${map.attribution}; ${TERRAIN_ATTRIBUTION}`;
+  if (bed) map.attribution = `${map.attribution}; ${BATHY_ATTRIBUTION}`;
   map.sources.push('hrdem');
 } catch (err) {
   terrain = null;
@@ -297,4 +344,14 @@ try {
     `${transit.problems.length ? ` (${transit.problems.length} trips skipped: ${transit.problems.slice(0, 5).join('; ')})` : ''}`);
 } catch (err) {
   console.warn(`Bus timetable unavailable, there will be no buses: ${err.message}`);
+}
+
+// Tide predictions for the harbour water (CHS Saint John station), bundled with the site as a
+// fallback; the app normally reads the copy the live-data workflow refreshes every day.
+try {
+  const tides = await makeTides({ mwl: config.tide.mwl });
+  await writeFile(join(root, 'public/data/tides.json'), JSON.stringify(tides));
+  console.log(`Wrote tides.json (${TIDES_ATTRIBUTION})`);
+} catch (err) {
+  console.warn(`Tide predictions unavailable, the water will stay at its mean level: ${err.message}`);
 }

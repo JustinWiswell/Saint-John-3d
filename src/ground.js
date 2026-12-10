@@ -31,7 +31,12 @@ export const ground = {
     const h = new Float32Array(raw.length);
     const k = meta.scale || 0.1;
     for (let i = 0; i < raw.length; i++) h[i] = raw[i] * k;
-    Object.assign(this, { x0: meta.x0, z0: meta.z0, cell: meta.cell, nx: meta.nx, nz: meta.nz, h, ready: true });
+    // grid points on the seabed under the tidal water (from the CHS soundings or filled between them)
+    const seabed = new Uint8Array(raw.length);
+    const runs = meta.seabed || [];
+    for (let r = 0; r + 1 < runs.length; r += 2) seabed.fill(1, runs[r], runs[r] + runs[r + 1]);
+    const flip = shoreDiagonals(h, seabed, meta.nx, meta.nz);
+    Object.assign(this, { x0: meta.x0, z0: meta.z0, cell: meta.cell, nx: meta.nx, nz: meta.nz, h, seabed, flip, ready: true });
   },
 
   /** Ground height at (x, z), on the same triangles the ground mesh draws. */
@@ -50,7 +55,12 @@ export const ground = {
     const o = j * nx + i;
     const h00 = h[o];
     const h11 = h[o + nx + 1];
-    // each cell is split along its (0,0)-(1,1) diagonal
+    // each cell is split along its (0,0)-(1,1) diagonal, or (1,0)-(0,1) on some shore cells
+    if (this.flip?.[o]) {
+      const h10 = h[o + 1]; const h01 = h[o + nx];
+      if (u + v <= 1) return h00 + u * (h10 - h00) + v * (h01 - h00);
+      return h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
+    }
     if (u >= v) return h00 + u * (h[o + 1] - h00) + v * (h11 - h[o + 1]);
     return h00 + v * (h[o + nx] - h00) + u * (h11 - h[o + nx]);
   },
@@ -96,6 +106,46 @@ export const ground = {
           else if (h[o] > y && distToRing(pts, x, z) < cell * 1.5) h[o] = y;
         }
       }
+      // Old banks left outside the quay line (the lidar is older than the quay): ground just
+      // outside the deck, well below it and beside the seabed, becomes seabed too, so the water
+      // comes right up to the quay wall.
+      const sea = this.seabed;
+      if (sea) {
+        const bank = [];
+        for (let j = j0; j <= j1; j++) {
+          for (let i = i0; i <= i1; i++) {
+            const o = j * nx + i;
+            const x = this.x0 + i * cell; const z = this.z0 + j * cell;
+            if (sea[o] || h[o] > y - 1 || pointInRing(pts, x, z) || distToRing(pts, x, z) > cell * 1.5) continue;
+            let low = Infinity;
+            for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+              const q = (j + b) * nx + i + a;
+              if (j + b >= 0 && j + b < nz && i + a >= 0 && i + a < nx && sea[q]) low = Math.min(low, h[q]);
+            }
+            if (low < h[o]) bank.push([o, low]);
+          }
+        }
+        for (const [o, low] of bank) { h[o] = low; sea[o] = 1; }
+      }
+      // On the water side, the ground just inside the edge drops to the seabed beside it, so the
+      // slope from the deck down to the harbour floor is hidden under the deck and the quay wall
+      // stands straight down into the water (no grassy bank bulging out below the edge).
+      const drop = [];
+      for (let j = j0; j <= j1; j++) {
+        for (let i = i0; i <= i1; i++) {
+          const o = j * nx + i;
+          if (h[o] !== y || !pointInRing(pts, this.x0 + i * cell, this.z0 + j * cell)) continue;
+          let low = y;
+          for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+            const ii = i + a; const jj = j + b;
+            if (ii < 0 || jj < 0 || ii >= nx || jj >= nz) continue;
+            const q = jj * nx + ii;
+            if (this.seabed?.[q] && h[q] < low && !pointInRing(pts, this.x0 + ii * cell, this.z0 + jj * cell)) low = h[q];
+          }
+          if (low < y) drop.push([o, low]);
+        }
+      }
+      for (const [o, low] of drop) h[o] = low;
       const area = { name: a.name, pts, y, box };
       this.levels.push(area);
       out.push(area);
@@ -414,4 +464,23 @@ export function decksFromData(list = []) {
     for (let i = 0; i < d.p.length; i += 2) pts.push([d.p[i] / 10, -d.p[i + 1] / 10]);
     return { pts, ys: d.h.map((h) => h / 10), kind: d.k, hw: d.w };
   });
+}
+
+/**
+ * Which way to split each grid cell along the shore. Every cell is normally split along its
+ * (0,0)-(1,1) diagonal; where the land meets the harbour floor (a fall of 15-20 m within one 20 m
+ * cell) that makes the waterline zig-zag in saw teeth wherever the shore runs the other way. There
+ * the cell is split along whichever diagonal joins the two closest heights, so the shore is cut
+ * along its own direction. 1 = split along (1,0)-(0,1). Only cells touching the seabed change.
+ */
+export function shoreDiagonals(h, seabed, nx, nz) {
+  const flip = new Uint8Array(nx * nz);
+  for (let j = 0; j < nz - 1; j++) {
+    for (let i = 0; i < nx - 1; i++) {
+      const o = j * nx + i;
+      if (!(seabed[o] || seabed[o + 1] || seabed[o + nx] || seabed[o + nx + 1])) continue;
+      if (Math.abs(h[o + 1] - h[o + nx]) < Math.abs(h[o] - h[o + nx + 1])) flip[o] = 1;
+    }
+  }
+  return flip;
 }

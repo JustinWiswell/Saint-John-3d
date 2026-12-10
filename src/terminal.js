@@ -406,8 +406,8 @@ export class Terminal {
       // trolley runs from over the ship slot (s = 0) to over the tractor's lane between the legs (s = 1)
       const wShip = 3 + B / 2 + across;
       const w = wShip + (wQuay - wShip) * lift.s;
-      // set down on a tractor's chassis, or on the ship's deck stack (ships float at 0)
-      const low = lift.s > 0.5 ? 1.35 : 15 - this.base;
+      // set down on a tractor's chassis, or on the ship's deck stack (ships float on the tide)
+      const low = lift.s > 0.5 ? 1.35 : 15 + (this.layer.seaY || 0) - this.base;
       const ty = c.top - 1.8; // trolley under the boom
       const high = Math.min(c.lift - 2, ty - 6);
       const ySpreader = low + (high - low) * lift.h;
