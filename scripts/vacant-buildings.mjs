@@ -73,10 +73,11 @@ function near(g, box) {
 
 /**
  * buildings: map.json items ({ p }); parcels: parcels.json "parcels" ({ p, d });
- * units: parcels.json "units" ({ c }) or []. Returns { buildings (kept), dropped (removed) }.
+ * units: parcels.json "units" ({ c }) or []. Returns { buildings (kept), dropped (removed),
+ * list (the removed ones for map.json "demolished") }.
  */
 export function dropOnVacantLots(buildings, parcels, units = []) {
-  const lots = parcels.map((p) => ({ p: p.p, d: p.d, box: bounds(p.p), vacant: isVacant(p.d) }));
+  const lots = parcels.map((p) => ({ p: p.p, a: p.a, d: p.d, box: bounds(p.p), vacant: isVacant(p.d) }));
   // Assessed things mapped inside a "vacant" lot (small lots, condo units) make it shared land
   const marks = [
     ...lots.filter((l) => !l.vacant && Math.abs(ringArea(toPoly(l.p)[0])) < SMALL_LOT).map((l) => [(l.box[0] + l.box[2]) / 2, (l.box[1] + l.box[3]) / 2]),
@@ -87,22 +88,36 @@ export function dropOnVacantLots(buildings, parcels, units = []) {
     for (const l of near(vacantGrid, [x, y, x, y])) if (l.vacant && inside(x, y, l.p)) l.vacant = false;
   }
   const lotGrid = grid(lots);
-  const kept = []; const dropped = [];
+  const kept = []; const dropped = []; const info = [];
   for (const b of buildings) {
     const box = bounds(b.p);
     const cand = [...near(lotGrid, box)];
     if (!cand.some((l) => l.vacant)) { kept.push(b); continue; }
     const poly = toPoly(b.p);
     const total = area([poly]);
-    let onVacant = 0;
+    let onVacant = 0; let lot = null; let most = 0;
     if (total > 0) {
       for (const l of cand) {
         if (!l.vacant) continue;
-        try { onVacant += area(polygonClipping.intersection([poly], [toPoly(l.p)])); } catch { /* bad ring: skip */ }
+        let a = 0;
+        try { a = area(polygonClipping.intersection([poly], [toPoly(l.p)])); } catch { /* bad ring: skip */ }
+        onVacant += a;
+        if (a > most) { most = a; lot = l; }
       }
     }
-    if (total > 0 && onVacant / total >= MIN_SHARE) dropped.push(b);
+    if (total > 0 && onVacant / total >= MIN_SHARE) { dropped.push(b); info.push({ area: total, lot }); }
     else kept.push(b);
   }
-  return { buildings: kept, dropped };
+  return { buildings: kept, dropped, list: demolishedList(dropped, info) };
+}
+
+/**
+ * The removed buildings as map.json "demolished": biggest first, so they can be checked one by
+ * one in the app (Justin, Dec 9). p: outline, z: height the lidar measured, m: footprint m²,
+ * a / d: address and description of the vacant lot it stood on.
+ */
+function demolishedList(dropped, info) {
+  return dropped
+    .map((b, i) => ({ p: b.p, z: b.z, m: Math.round(info[i].area), a: info[i].lot?.a || '', d: info[i].lot?.d || '' }))
+    .sort((x, y) => y.m - x.m);
 }

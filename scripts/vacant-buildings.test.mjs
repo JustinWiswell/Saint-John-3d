@@ -44,3 +44,13 @@ test('vacant-with-garage lots, and shared land under mobile homes or condos, kee
   assert.equal(dropped.length, 0);
   assert.equal(buildings.length, 3);
 });
+
+test('the removed buildings come back as a list, biggest first, with the lot they stood on', () => {
+  const parcels = [{ p: rect(0, 0, 100, 100), a: '1 WATER ST', d: 'VACANT LOT' }];
+  const { list } = dropOnVacantLots([{ p: rect(5, 5, 10, 10), z: 4 }, { p: rect(20, 20, 60, 60), z: 15.6 }], parcels);
+  assert.equal(list.length, 2);
+  assert.equal(list[0].m, 1600);
+  assert.equal(list[0].z, 15.6);
+  assert.equal(list[0].a, '1 WATER ST');
+  assert.equal(list[1].m, 25);
+});
