@@ -176,7 +176,7 @@ try {
     console.log(`Seabed heights (m from mean water): min ${q(0)}, 10% ${q(0.1)}, median ${q(0.5)}, 90% ${q(0.9)}, max ${q(1)}`);
   }
   await writeFile(join(root, 'public/data/terrain.bin'), encodeHeights(terrain.h));
-  map.terrain = { file: 'terrain.bin', x0: terrain.x0, z0: terrain.z0, cell, nx: terrain.nx, nz: terrain.nz, scale: 0.1, seabed: maskRuns(w.seabed) };
+  map.terrain = { file: 'terrain.bin', x0: terrain.x0, z0: terrain.z0, cell, nx: terrain.nx, nz: terrain.nz, scale: 0.1, seabed: maskRuns(w.seabed), seabedFilled: maskRuns(w.seabed.map((v) => (v === 2 ? 1 : 0))) };
   map.attribution = `${map.attribution}; ${TERRAIN_ATTRIBUTION}`;
   if (bed) map.attribution = `${map.attribution}; ${BATHY_ATTRIBUTION}`;
   map.sources.push('hrdem');

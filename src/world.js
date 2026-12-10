@@ -43,7 +43,7 @@ const DRAPE = 20;
 const DRAPE_AREA = 40;
 const AREA = new Set(['land', 'park', 'wood', 'scrub', 'pitch', 'water', 'tide']);
 // the seabed, where the tide uncovers it: wet mud and stones, as a tint of the ground colour
-const MUD = [0.86, 0.66, 0.7];
+const MUD = [0.78, 0.6, 0.6];
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
 const RAISE = { bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
 
@@ -420,7 +420,8 @@ export class World {
       const m = new THREE.MeshBasicMaterial({ color: LAYERS[layer].color, vertexColors: layer !== 'ground', side: THREE.DoubleSide, depthWrite: solid });
       // vertex colours hold shade / 1.25 (room for sunlit slopes), so the colour is 1.25x
       if (layer !== 'ground') m.color.multiplyScalar(1.25);
-      this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'bridge' || layer === 'barrier' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
+      // the tidal water barely: it is flat, and the mud flats just above it at low tide must show
+      this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'tide' ? 0.0003 : layer === 'bridge' || layer === 'barrier' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
     }
     return this.materials[layer];
   }
@@ -459,10 +460,14 @@ export class World {
 
     // ground: flat beyond the map's edges, real hills inside
     const R = this.rect;
-    const groundGeo = new THREE.PlaneGeometry(R.maxX - R.minX + 4000, R.maxZ - R.minZ + 4000);
-    groundGeo.rotateX(-Math.PI / 2);
+    // With real ground the plane is only a frame round the map (the seabed inside goes far below
+    // it, and the water must show over the seabed at low tide).
+    const outer = new THREE.Shape([[-2000, -2000], [R.maxX - R.minX + 2000, -2000], [R.maxX - R.minX + 2000, R.maxZ - R.minZ + 2000], [-2000, R.maxZ - R.minZ + 2000]].map(([x, z]) => new THREE.Vector2(x, z)));
+    if (ground.ready) outer.holes.push(new THREE.Path([[1, 1], [1, R.maxZ - R.minZ - 1], [R.maxX - R.minX - 1, R.maxZ - R.minZ - 1], [R.maxX - R.minX - 1, 1]].map(([x, z]) => new THREE.Vector2(x, z))));
+    const groundGeo = new THREE.ShapeGeometry(outer);
+    groundGeo.rotateX(Math.PI / 2); // shape (x, y) -> world (x, z)
     const plane = new THREE.Mesh(groundGeo, this.material('ground'));
-    plane.position.set((R.minX + R.maxX) / 2, ground.ready ? -3 : 0, (R.minZ + R.maxZ) / 2);
+    plane.position.set(R.minX, ground.ready ? -3 : 0, R.minZ);
     plane.renderOrder = LAYERS.ground.order;
     this.scene.add(plane);
     // level paved areas (the container terminal deck) flatten the ground before it is drawn
