@@ -227,7 +227,7 @@ function startTraffic() {
     trafficLoading = Promise.all([traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`), tidesLoading])
       .then(() => {
         try { scene.add(buildLandmarkBridges(mapConfig.landmarkBridges?.list, mapOrigin, 'rail')); } catch (err) { console.warn('No rail bridge steelwork', err); }
-        traffic.startAis(mapOrigin)?.then(() => updateTrafficClock()); traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', (traffic.realCalls || []).some((c) => traffic.range && c.arrive >= localSeconds(traffic.range.min) && c.arrive <= localSeconds(traffic.range.max))); return true; })
+        traffic.startAis(mapOrigin)?.then(() => updateTrafficClock()); traffic.ais?.onChange(() => { buildShipEvents(); updateHops(); }); traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', (traffic.realCalls || []).some((c) => traffic.range && c.arrive >= localSeconds(traffic.range.min) && c.arrive <= localSeconds(traffic.range.max))); return true; })
       .catch((err) => { console.warn('No traffic data', err); trafficLoading = null; return false; });
   }
   return trafficLoading;
@@ -250,8 +250,9 @@ function buildShipEvents() {
   shipEvents = [];
   for (const c of [...(traffic.realCalls || []), ...(traffic.liveCalls || [])]) {
     if (!c.ship) continue;
-    shipEvents.push({ t: c.arrive, verb: 'docks', c });
-    if (!c.open) shipEvents.push({ t: c.depart, verb: 'sails', c });
+    // ships the harbour receiver hasn't heard yet aren't drawn, so there's nothing to hop to
+    if (traffic.wouldShow(c, c.arrive + 1800)) shipEvents.push({ t: c.arrive, verb: 'docks', c });
+    if (!c.open && traffic.wouldShow(c, c.depart)) shipEvents.push({ t: c.depart, verb: 'sails', c });
   }
   // only events the clock can reach: inside the span of the real ship data
   const rg = traffic.range;
