@@ -1,0 +1,14 @@
+name: Probe AIS (temporary)
+on:
+  push:
+    branches: [claude/project-thread-yakvsy]
+    paths: [.github/workflows/probe-ais.yml]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: node scripts/ais-snapshot.mjs ais.json && gzip -9 ais.json && echo BEGIN && base64 -w0 ais.json.gz && echo && echo END
