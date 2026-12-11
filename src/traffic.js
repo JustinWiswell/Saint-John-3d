@@ -343,6 +343,14 @@ class Ship {
 
 const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
 const compass = (deg) => COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+/** '2 min ago', 'just now', '3 h ago'. */
+export function ago(ms) {
+  const m = Math.round(ms / 60e3);
+  if (m < 1) return 'just now';
+  if (m < 90) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 36 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+}
 const AIS_DEFAULT = { tug: [30, 11], boat: [16, 5], ferry: [100, 18], cargo: [150, 24], tanker: [150, 24] };
 
 /**
@@ -443,7 +451,7 @@ class AisShip extends Ship {
     const to = portName(v.dest);
     // a port code is spelled out, with the code alongside; free text is shown as sent
     if (to) rows.push(['To', /^[A-Z]{2} ?[A-Z]{3}$/.test(v.dest) && to !== v.dest ? `${to} (its AIS says "${v.dest}")` : to]);
-    if (this.state?.heard) rows.push(['Heard', `${fmtMs(this.state.heard)} by the harbour AIS receiver`]);
+    if (this.state?.heard) rows.push(['Heard', `${fmtMs(this.state.heard)} (${ago(this.layer.now() - this.state.heard)}) by the harbour AIS receiver`]);
     rows.push(['MMSI', String(v.mmsi)]);
     rows.push(['Source', [{ text: 'Open Waters AIS · Uptown Saint John receiver', href: STATION_PAGE }]]);
     return rows;
@@ -714,7 +722,13 @@ export class TrafficLayer {
         if (st.phase === 'berth') return `Alongside · sails ${fmt(c.depart)}`;
         return 'Leaving for the Bay of Fundy';
       },
-      facts: (st, fmtMs) => shipFacts(st?.c, kind, b.name, fmtMs),
+      facts: (st, fmtMs) => {
+        const rows = shipFacts(st?.c, kind, b.name, fmtMs);
+        // a listed ship drawn from its schedule: say whether the harbour receiver has heard it
+        const radio = st?.c?.live && !st.c.mmsi ? this.radioRow(st.c, fmtMs) : null;
+        if (radio) rows.splice(1, 0, radio);
+        return rows;
+      },
       // container ships: boxes on deck follow the terminal's crane plan (estimate, like the stacks)
       load: kind === 'container' ? ((work) => (c, t) => deckLoad(c, t, work))(terminalPlan(null, this.harbourCfg?.terminal || {}).work) : null,
     });
@@ -871,6 +885,23 @@ export class TrafficLayer {
         if (v.deck) v.deck.visible = false;
       }
     }
+  }
+
+  /**
+   * Card row for a ship drawn from the port's lists: when the harbour AIS receiver last heard it
+   * (as of the clock), and that its place on the map comes from the schedule meanwhile.
+   */
+  radioRow(c, fmtMs) {
+    if (!this.ais) return null;
+    const t = this.now();
+    let last = 0;
+    for (const v of this.ais.vessels.values()) {
+      if (!v.name || !sameName(v.name, c.ship || c.name)) continue;
+      for (const f of v.fixes) if (f.t <= t && f.t > last) last = f.t;
+    }
+    const src = c.dpworld ? 'the DP World schedule' : c.report ? "the port's daily report" : c.pilot ? 'the pilot board' : 'the schedule';
+    if (!last) return ['AIS', `Not heard by the harbour receiver yet, so placed from ${src}`];
+    return ['AIS', `Last heard ${fmtMs(last)} (${ago(t - last)}); not heard since, so placed from ${src}`];
   }
 
   /** Start drawing the real boats the harbour AIS receiver hears (origin: map.json origin). */
