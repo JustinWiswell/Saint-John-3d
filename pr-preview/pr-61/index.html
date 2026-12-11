@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#a9c8e8" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>Saint John Digital Twin</title>
+    <script type="module" crossorigin src="./assets/index-BHLtfHHH.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-B2wd4JKn.css">
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+
+    <div id="loading">
+      <div class="card">
+        <h1>Saint John Digital Twin</h1>
+        <p id="loading-label">Loading map…</p>
+        <div class="bar"><div id="loading-bar"></div></div>
+      </div>
+    </div>
+
+    <div id="map-ui" class="hidden">
+      <div class="topbar">
+        <span class="title"><span>Saint John Digital Twin</span><button id="traffic-time" class="hidden" aria-label="Back to now">--:--</button></span>
+        <button id="btn-info" class="round" aria-label="About">i</button>
+      </div>
+      <div class="toprow">
+        <button id="btn-search" class="secondary" aria-label="Search for an address, street, ship, train or bus">🔍 Search</button>
+        <button id="btn-layers" class="secondary" aria-label="Map layers" aria-haspopup="true">🗂 Layers</button>
+        <button id="btn-cruise" class="secondary hidden" aria-label="Jump to the next real cruise ship call">🛳</button>
+        <span class="spacer"></span>
+        <button id="btn-drive" class="secondary" aria-label="Drive a car">🚗 Drive</button>
+      </div>
+      <div id="time-bar" class="hidden">
+        <div id="hop-row" class="hidden">
+          <button id="hop-prev" aria-label="Previous ship arrival or departure">‹</button>
+          <button id="hop-next" aria-label="Next ship arrival or departure"></button>
+        </div>
+        <div id="telegraph"></div>
+      </div>
+    </div>
+
+    <div id="place-ui" class="hidden">
+      <div class="hint">Tap a street to put your car there</div>
+      <div class="bottombar">
+        <button id="btn-place-centre">Use the street in the middle</button>
+        <button id="btn-place-cancel">Cancel</button>
+      </div>
+      <div class="crosshair"></div>
+    </div>
+
+    <div id="drive-ui" class="hidden">
+      <div class="hud">
+        <div><span id="speed">0</span> <small>km/h</small></div>
+        <div id="street">&nbsp;</div>
+      </div>
+      <div class="drive-buttons">
+        <button id="btn-camera" class="round" aria-label="Change view">👁</button>
+        <button id="btn-exit" class="round" aria-label="Back to map">✕</button>
+      </div>
+      <div class="pad left">
+        <button class="ctl" data-ctl="left" aria-label="Steer left">◀</button>
+        <button class="ctl" data-ctl="right" aria-label="Steer right">▶</button>
+      </div>
+      <div class="pad right">
+        <button class="ctl brake" data-ctl="brake" aria-label="Brake and reverse">BRAKE</button>
+        <button class="ctl gas" data-ctl="gas" aria-label="Gas">GAS</button>
+      </div>
+    </div>
+
+    <div id="veh-card" class="hidden">
+      <div class="veh-text"><b id="veh-name"></b><div id="veh-status"></div><dl id="veh-facts" class="hidden"></dl><div id="veh-stops" class="hidden"></div></div>
+      <button id="veh-close" class="round" aria-label="Stop following">✕</button>
+    </div>
+
+    <div id="prop-hint" class="hint hidden">Tap a building or lot for its tax info</div>
+
+    <div id="prop-card" class="hidden">
+      <button id="prop-close" class="round" aria-label="Close">✕</button>
+      <div id="prop-body"></div>
+    </div>
+
+    <div id="search" class="hidden" role="dialog" aria-label="Search">
+      <div class="search-head">
+        <input id="search-input" type="search" placeholder="Address, street, ship or bus" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
+        <button id="search-close" class="round" aria-label="Close search">✕</button>
+      </div>
+      <ul id="search-results"></ul>
+    </div>
+
+    <div id="layers" class="hidden" role="dialog" aria-label="Map layers">
+      <div class="layers-head"><b>Map layers</b><button id="layers-close" class="round" aria-label="Close layers">✕</button></div>
+      <ul id="layers-list"></ul>
+    </div>
+
+    <div id="toast" class="hidden"></div>
+
+    <div id="info" class="hidden" role="dialog" aria-modal="true" aria-labelledby="info-title">
+      <div class="sheet">
+        <div class="sheet-head">
+          <h2 id="info-title">Saint John Digital Twin</h2>
+          <button id="btn-info-close" class="round" aria-label="Close">✕</button>
+        </div>
+        <div class="sheet-body">
+          <p class="lead">A 3D Saint John with the tax info for every lot, and the port's real ships moving in real time.</p>
+
+          <h3>🏠 Property tax</h3>
+          <ul>
+            <li>Tap any <b>building or lot</b> to see its assessed value, yearly tax and last sale.</li>
+            <li><span class="pill">🗂 Layers</span> switches extra map layers on and off. <b>Detailed buildings</b> (on at first) gives buildings walls, windows and roofs; switch it off for plain blocks, which are lighter on the phone. <b>Vacant land</b> shades in orange every lot whose property description says it's vacant (vacant lot, vacant land, vac lot, undeveloped, remnant and the like). Lots described as parks, playgrounds or green space are left out.</li>
+            <li><span class="pill">🔍 Search</span> finds an <b>address</b> or a <b>street</b> as you type, and takes you there.</li>
+            <li>From the card, open the spot in <b>Apple Maps</b> or <b>Google Maps</b>.</li>
+            <li>Drag to move, pinch to zoom, two fingers to twist and tilt.</li>
+          </ul>
+
+          <h3>🚢 Ships, cranes, trains, trucks and buses</h3>
+          <ul>
+            <li>Tap a <b>ship, crane, train, truck or bus</b> to follow it. It sparkles, and its card says what it is and where it's going. <span class="pill">✕</span> stops following. A tap right on a vehicle picks the vehicle; anywhere else picks the lot.</li>
+            <li><span class="pill">🔍 Search</span> also finds them by name (a ship's name, "train", "Route 3"), and lists what's moving now before you type. <span class="pill">🛳</span> jumps to the next cruise ship call.</li>
+            <li>Saint John Transit buses run their real routes to the published timetable. Tap a bus and its route is drawn in the route colour; its card shows the next stop and when it's due.</li>
+          </ul>
+
+          <h3>⏱ Time</h3>
+          <ul>
+            <li>Push the <b>telegraph lever</b> toward AHEAD to fast-forward or ASTERN to rewind. Further means faster. Let go and it springs back to STOP and runs in real time.</li>
+            <li>The <span class="pill">next ship docks in… ›</span> chip jumps to the next real arrival or departure; <span class="pill">‹</span> goes back one.</li>
+            <li>The clock under the title turns gold when you're away from now. Tap it to come back.</li>
+            <li>Time stops at the ends of the real ship data. Nothing is made up past them.</li>
+            <li>The harbour rises and falls with the <b>real tide</b> (the Canadian Hydrographic Service's predictions for Saint John), and the ships float up and down with it. The clock shows the tide height (above chart datum, like the tide tables) and ↑ rising or ↓ falling. At low tide the mud flats and the harbour bottom show, from CHS depth soundings. The river above the Reversing Falls stays at its usual level.</li>
+          </ul>
+
+          <h3>🚗 Drive</h3>
+          <ul>
+            <li>Tap <span class="pill">🚗 Drive</span>, then tap a street.</li>
+            <li><span class="pill">◀ ▶</span> steer, <span class="pill">GAS</span> to go, hold <span class="pill">BRAKE</span> to stop and reverse, <span class="pill">👁</span> changes the view, <span class="pill">✕</span> back to the map.</li>
+          </ul>
+
+          <h3>✅ Real vs estimated</h3>
+          <ul>
+            <li><b>Real:</b> property values and tax, building shapes, ship names and their arrival and sailing times, tides (CHS predictions) and harbour depths (CHS NONNA soundings, not for navigation), bus routes and timetables (Saint John Transit open data). Buses are where the timetable says they are: there's no live bus tracking.</li>
+            <li><b>Estimated:</b> trains (railways don't publish positions, so they run on the real tracks), container trucks (about 150 to 350 a weekday from 2025 cargo, timed to the ship calls, on the real streets to Route 1 and beyond), container counts and crane moves (each box a crane lifts goes onto a yellow terminal tractor, which takes it to a reach stacker at the stacks), the Digby ferry (from its timetable) and heights of newer buildings.</li>
+            <li><b>Measured:</b> whether a roof is flat or pitched, and which way its ridge runs, from the lidar surface model; roof colours from the Province's aerial photos.</li>
+            <li><b>Styled:</b> walls and colours (Uptown brick, clapboard rowhouses and cottages, siding, metal sheds, office windows, plus front doors, steps, porches and bay windows on the street side) are a look picked from the neighbourhood, size and the lot's use, not the real front. Neighbourhood names are placed by hand.</li>
+            <li>Not an official tax record. Check with Service New Brunswick before relying on a number.</li>
+          </ul>
+
+          <h3>📚 Data sources</h3>
+          <ul class="sources">
+            <li>Map, roads, rail and water: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> (ODbL)</li>
+            <li>Buildings: <a href="https://www.gnb.ca/fr/campagne/geonb/catalogue-donnees/batiments.html" target="_blank" rel="noopener">GeoNB lidar buildings</a> (2015–2018)</li>
+            <li>Roof colours: <a href="https://www.gnb.ca/en/campaign/geonb.html" target="_blank" rel="noopener">GeoNB orthoimagery</a> (Open Government Licence – New Brunswick)</li>
+            <li>Property assessment and tax: <a href="https://gnb.socrata.com/d/r46k-5j2j" target="_blank" rel="noopener">Service New Brunswick</a></li>
+            <li>Ships: <a href="https://www.sjport.com/daily-vessel-report" target="_blank" rel="noopener">Port Saint John daily report</a> and <a href="https://www.sjport.com/cruise-schedule" target="_blank" rel="noopener">cruise schedule</a>, <a href="https://www.dpworld.com/en/ports-terminals/canada/saint-john/tools-resources/vessel-berth-schedule" target="_blank" rel="noopener">DP World berth schedule</a>, <a href="https://www.atlanticpilotage.com/operations/current-assignments/" target="_blank" rel="noopener">Atlantic Pilotage</a>, <a href="https://openwaters.io" target="_blank" rel="noopener">Open Waters AIS</a></li>
+          </ul>
+          <p class="credit">Contains information licensed under the <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">Open Government Licence – New Brunswick</a>. <span id="data-date"></span></p>
+        </div>
+      </div>
+    </div>
+
+    <div id="attribution"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> · <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">GeoNB, OGL-NB</a> · <a href="https://open.canada.ca/en/open-government-licence-canada" target="_blank" rel="noopener">NRCan lidar</a> · <a href="https://www.arcgis.com/home/item.html?id=d6f4783521364429a2e51a64c60ae234" target="_blank" rel="noopener">Saint John Transit (OGL)</a> · <a href="https://openwaters.io/ais/" target="_blank" rel="noopener">Open Waters AIS</a></div>
+
+  </body>
+</html>
