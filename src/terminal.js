@@ -9,6 +9,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { terminalPlan, liftCycle, craneLayout, rand, Path, obstacleTest } from './traffic-sim.js';
 import { box, paint, glowMaterial, flatQuad, pulse } from './traffic-geom.js';
 import { Tractors, boxColour } from './itv.js';
+import { QuayFrame, quayBend } from './quay-frame.js';
 
 const COLOURS = [0xb3261e, 0x1f6feb, 0x2e8b57, 0xe0b43a, 0x7a4a32, 0x6b6f76, 0xd9822b, 0x14417a, 0xe8e8e8, 0x3c8dbc];
 const CRANE_BLUE = 0x2d6cb5;
@@ -187,9 +188,19 @@ export class Terminal {
     // crane gauge: rails as far apart as the quay is deep allows (real ones here are ~30 m)
     this.gauge = Math.max(14, Math.min(30, (berth.quayDepth || 34) - 5));
     this.out = B + 18;
-    this.quay = { x: ship.x + land[0] * off, z: ship.z + land[1] * off, along, land, B };
-    // crane local +x = along, +z = out over the water (= -land): rotation about y
-    this.craneAng = Math.atan2(-along[1], along[0]);
+    const q0 = { x: ship.x + land[0] * off, z: ship.z + land[1] * off, q };
+    // the second container berth's quay line: if it meets this one at an angle (the north face
+    // bends at the kink by the light-blue cranes), the crane rail bends there too
+    let bend = null;
+    if (berth2 && schedule2) {
+      const p2 = new Path(berth2.lane);
+      const s2 = p2.at(p2.len);
+      const q2 = berth2.bh;
+      const land2 = [Math.cos(q2 + Math.PI / 2), -Math.sin(q2 + Math.PI / 2)];
+      bend = quayBend(q0, { x: s2.x + land2[0] * off, z: s2.z + land2[1] * off, q: q2 });
+    }
+    this.quay = new QuayFrame(q0.x, q0.z, q, bend);
+    this.quay.B = B;
     // the quay's height: the yard ground inland of the crane rails, the higher readings (the yard
     // is flat). The lidar (2015-2018) predates the newer quay, so right at the edge it still shows water.
     const hs = [];
@@ -205,10 +216,10 @@ export class Terminal {
     if (berth2 && schedule2) {
       const l2 = new Path(berth2.lane);
       const p2 = l2.at(l2.len);
-      const dx = p2.x - ship.x;
-      const dz = p2.z - ship.z;
-      if (Math.abs(dx * land[0] + dz * land[1]) < 40) {
-        this.plans.push({ plan: terminalPlan(schedule2, { ...cfg, baseBoxes: 0 }), a: dx * along[0] + dz * along[1] });
+      const [a2, w2] = this.quay.toAW(p2.x, p2.z);
+      // the ship lies off the quay by about off (w2 = off): on the same rail
+      if (Math.abs(w2 - off) < 40) {
+        this.plans.push({ plan: terminalPlan(schedule2, { ...cfg, baseBoxes: 0 }), a: a2 });
       }
     }
     // the crane fleet, pair by pair (traffic.config.json); the first pair parks nearest the main berth
@@ -221,7 +232,8 @@ export class Terminal {
     // one), side by side parkSpacing m apart (about 38 m in Justin's satellite view), in fleet order
     // going from the main berth towards the second
     const gapPark = cfg.parkSpacing || 45;
-    const groups = [0, a2 ?? 0];
+    // cfg.parkAlong: the main berth's cranes park this far along from where its ship lies
+    const groups = [cfg.parkAlong || 0, a2 ?? 0];
     const parkOf = (f) => (f.park === 'second' && a2 != null ? 1 : 0);
     const per = [0, 1].map((g) => fleet.filter((f) => parkOf(f) === g).reduce((k, f) => k + (f.count || 1), 0));
     const seen = [0, 0];
@@ -253,9 +265,23 @@ export class Terminal {
     const ends = [...this.cranes.map((c) => c.home), ...this.plans.flatMap((p) => [p.a - (shipType.length || 200) / 2, p.a + (shipType.length || 200) / 2])];
     const r0 = Math.min(...ends) - 40;
     const r1 = Math.max(...ends) + 40;
-    const rails = new THREE.Mesh(railGeometry(this.gauge, r1 - r0), mat);
-    rails.matrixAutoUpdate = false;
-    rails.matrix.copy(this.local((r0 + r1) / 2, 0, 0, 1, 1, 1, new THREE.Matrix4()));
+    // the rails in pieces: long straight ones, short ones round the bend (if the quay bends)
+    const cuts = [r0];
+    const bd = this.quay.bend;
+    if (bd) {
+      const b0 = bd.a - (bd.len || 40) / 2 - 1;
+      const b1 = bd.a + (bd.len || 40) / 2 + 1;
+      for (let a = b0; a <= b1; a += 2) if (a > r0 && a < r1) cuts.push(a);
+    }
+    cuts.push(r1);
+    const railBits = [];
+    const RM = new THREE.Matrix4();
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      const g = railGeometry(this.gauge, cuts[i + 1] - cuts[i] + 0.3);
+      g.applyMatrix4(this.local((cuts[i] + cuts[i + 1]) / 2, 0, 0, 1, 1, 1, RM));
+      railBits.push(g);
+    }
+    const rails = new THREE.Mesh(mergeGeometries(railBits), mat);
     group.add(rails);
     // The quay apron, as a solid slab from the water's edge back into the yard. The lidar ground
     // (2015-2018) still has water where the newer quay is, so without it the cranes would stand in
@@ -289,11 +315,11 @@ export class Terminal {
 
   /** World matrix for a point given in crane-local terms (a along the quay, w out over water). */
   local(a, y, w, sx, sy, sz, out) {
-    const { quay } = this;
-    const { land } = quay;
-    const x = quay.x + quay.along[0] * a - land[0] * w;
-    const z = quay.z + quay.along[1] * a - land[1] * w;
-    return out.makeRotationY(this.craneAng).multiply(S.makeScale(sx, sy, sz)).setPosition(x, y + this.base, z);
+    const p = this.quay.at(a);
+    const x = p.x - p.land[0] * w;
+    const z = p.z - p.land[1] * w;
+    // crane local +x = along, +z = out over the water (= -land): rotation about y
+    return out.makeRotationY(p.q).multiply(S.makeScale(sx, sy, sz)).setPosition(x, y + this.base, z);
   }
 
   /**
@@ -310,11 +336,7 @@ export class Terminal {
     const spots = [Math.min(...centres) - half, Math.max(...centres) + half];
     // the stack block nearest the quay, in quay terms (a along, w out over the water)
     const { quay } = this;
-    const toAW = ([x, z]) => {
-      const dx = x - quay.x;
-      const dz = z - quay.z;
-      return [dx * quay.along[0] + dz * quay.along[1], -(dx * quay.land[0] + dz * quay.land[1])];
-    };
+    const toAW = ([x, z]) => quay.toAW(x, z);
     let near = null;
     for (const ring of blocks) {
       const pts = ring.map(toAW);
@@ -487,10 +509,7 @@ export class CraneUnit {
 
   /** A point given in crane terms (a along the quay from the crane, w out over the water), in world x/z. */
   at(da, w) {
-    const T = this.terminal;
-    const { quay } = T;
-    const a = this.c.x + da;
-    return { x: quay.x + quay.along[0] * a - quay.land[0] * w, z: quay.z + quay.along[1] * a - quay.land[1] * w };
+    return this.terminal.quay.world(this.c.x, w, da);
   }
 
   // the terminal moves and draws the cranes; the selection sparkle (main.js) marks this one
