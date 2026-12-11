@@ -3,7 +3,8 @@
 // harbour tugs, and the Saint John - Digby ferry on its timetable.
 // Every position comes from the clock (see traffic-sim.js), never from frame-by-frame nudging,
 // so movement stays smooth at any frame rate and at 10x or 60x.
-import { shipFacts, kindLabel, shipSize } from './ship-info.js';
+import { shipFacts, kindLabel, shipSize, flagOf, portName } from './ship-info.js';
+import { HarbourAis, aisKind, sameName, STATION_PAGE } from './ais.js';
 import * as THREE from 'three';
 import {
   carGeometry, shipGeometry, glowMaterial, flatQuad, ribbon, pulse, ZERO,
@@ -188,11 +189,11 @@ const BOX = new THREE.Matrix4();
 
 class Ship {
   /** load(c, t) -> 0..1: how full the deck is (container ships; boxes drawn one by one). */
-  constructor(layer, { name, kind, length, beam, solve, describe, facts, load }) {
+  constructor(layer, { name, kind, length, beam, solve, describe, facts, load, colour }) {
     Object.assign(this, { layer, name, kind, solve, describe, facts, length, beam, load });
     this.isShip = true;
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-    this.mesh = new THREE.Mesh(shipGeometry(kind, length, beam), this.mat);
+    this.mesh = new THREE.Mesh(shipGeometry(kind, length, beam, colour), this.mat);
     this.mesh.matrixAutoUpdate = false;
     this.mesh.visible = false;
     layer.group.add(this.mesh);
@@ -336,6 +337,106 @@ class Ship {
   status(t, fmt) { return this.describe(this.state, t, fmt); }
   /** [label, value] rows for the card (type, from, to), or [] */
   details(fmtMs) { return this.facts ? this.facts(this.state, fmtMs) : []; }
+}
+
+// ---------- real boats heard on AIS ----------
+
+const COMPASS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+const compass = (deg) => COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+const AIS_DEFAULT = { tug: [30, 11], boat: [16, 5], ferry: [100, 18], cargo: [150, 24], tanker: [150, 24] };
+
+/**
+ * A vessel the harbour AIS receiver hears (see ais.js): drawn at its real position, heading and
+ * size, at whatever time the clock shows; hidden while it isn't being heard.
+ */
+class AisShip extends Ship {
+  constructor(layer, ais, v) {
+    const k = aisKind(v.type);
+    // a ship that is also on the port's lists: same model as there (boxes on a container ship)
+    const call = (layer.liveCalls || []).find((c) => sameName(c.ship || c.name, v.name));
+    const kind = call && ['container', 'bulk', 'tanker', 'cargo'].includes(call.kind) && k.kind !== 'tug' && k.kind !== 'boat' ? call.kind : k.kind;
+    const [dl, db] = AIS_DEFAULT[k.kind] || AIS_DEFAULT.boat;
+    const length = v.length || call?.size?.length || dl;
+    const beam = v.beam || call?.size?.beam || db;
+    super(layer, {
+      name: v.name || `${k.label} (MMSI ${v.mmsi})`, kind, length, beam, colour: k.colour,
+      load: kind === 'container' ? ((work) => (c, t) => deckLoad(c, t, work))(terminalPlan(null, layer.harbourCfg?.terminal || {}).work) : null,
+    });
+    Object.assign(this, { ais, v, k, call, isAis: true });
+    this.sizeKey = `${length}x${beam}x${kind}`;
+  }
+
+  update(t) {
+    // the real vessel's size can arrive after the first report (AIS sends it separately)
+    if (this.v.length && this.v.beam && `${this.v.length}x${this.v.beam}x${this.kind}` !== this.sizeKey) {
+      this.length = this.v.length; this.beam = this.v.beam;
+      this.sizeKey = `${this.length}x${this.beam}x${this.kind}`;
+      this.mesh.geometry.dispose();
+      this.mesh.geometry = shipGeometry(this.kind, this.length, this.beam, this.k.colour);
+    }
+    if (this.v.name && this.name !== this.v.name) this.name = this.v.name;
+    const ms = this.layer.now();
+    // nothing is known about the future: a boat is only drawn up to now, never guessed ahead
+    const st = ms > Date.now() + 60e3 ? null : this.ais.stateAt(this.v, ms);
+    this.state = st;
+    const hide = () => { this.mesh.visible = false; this.pos.offMap = true; if (this.deck) this.deck.visible = false; };
+    if (!st) return hide();
+    this.pos.x = st.x;
+    this.pos.z = st.z;
+    const on = this.layer.onMap(st.x, st.z);
+    this.pos.offMap = !on;
+    if (!on) return hide();
+    this.mesh.visible = true;
+    const ang = ((90 - st.hdg) * Math.PI) / 180;
+    this.ang = ang;
+    const sea = this.layer.seaY || 0;
+    this.mesh.matrix.makeRotationY(ang).setPosition(st.x, sea, st.z);
+    this.mesh.matrixWorldNeedsUpdate = true;
+    this.hull = { x: st.x, z: st.z, ang, length: this.length };
+    if (this.load && this.call) this.updateDeck({ c: this.call }, t, this.length, this.beam, 1);
+    else if (this.deck) this.deck.visible = false;
+    if (this.highlight) {
+      const k = pulse();
+      this.mat.emissive.setRGB(0.3 + 0.2 * k, 0.02, 0.24 + 0.18 * k);
+      if (this.deck) this.deck.material.emissive.copy(this.mat.emissive);
+    }
+  }
+
+  footprint() {
+    if (!this.mesh.visible) return { rings: this.rings || [] };
+    const L = this.length / 2 + 3;
+    const B = this.beam / 2 + 3;
+    if (!this.rings || this.ringL !== L) {
+      this.ringL = L;
+      this.rings = [{ y: 0.5, ring: [[-L, -B], [L - B * 1.6, -B], [L, 0], [L - B * 1.6, B], [-L, B]] }];
+    }
+    this.fpMatrix = (this.fpMatrix || new THREE.Matrix4()).makeRotationY(this.ang || 0).setPosition(this.pos.x, this.layer.seaY || 0, this.pos.z);
+    return { rings: this.rings, matrix: this.fpMatrix };
+  }
+
+  status(t, fmt) {
+    const st = this.state;
+    if (!st) return 'Not being heard right now';
+    if (st.sog >= 0.6) return `Under way · ${st.sog.toFixed(1)} knots, heading ${compass(st.hdg)}`;
+    const c = this.call;
+    if (c && c.depart > t && !c.open && c.depart - t < 86400 * 2) return `Stopped · due to sail ${fmt(c.depart)}`;
+    return 'Stopped';
+  }
+
+  details(fmtMs) {
+    const v = this.v;
+    const rows = [];
+    const flag = flagOf(v.mmsi);
+    rows.push(['Type', `${this.k.label}${flag ? ` · ${flag} flag` : ''}`]);
+    if (v.length && v.beam) rows.push(['Size', `${Math.round(v.length)} m long, ${Math.round(v.beam)} m wide`]);
+    const to = portName(v.dest);
+    // a port code is spelled out, with the code alongside; free text is shown as sent
+    if (to) rows.push(['To', /^[A-Z]{2} ?[A-Z]{3}$/.test(v.dest) && to !== v.dest ? `${to} (its AIS says "${v.dest}")` : to]);
+    if (this.state?.heard) rows.push(['Heard', `${fmtMs(this.state.heard)} by the harbour AIS receiver`]);
+    rows.push(['MMSI', String(v.mmsi)]);
+    rows.push(['Source', [{ text: 'Open Waters AIS · Uptown Saint John receiver', href: STATION_PAGE }]]);
+    return rows;
+  }
 }
 
 // ---------- the layer ----------
@@ -622,7 +723,7 @@ export class TrafficLayer {
     for (let k = 0; k < 2; k++) {
       const lag = k * 45; // second tug a little behind the first
       const s0 = Math.max(0, Math.max(0, tpath.len - type.length * 0.55 - 30) - lag); // wait just off the ship's bow
-      this.vehicles.push(new Ship(this, {
+      const tug = new Ship(this, {
         name: 'Harbour tug', kind: 'tug', length: 30, beam: 11,
         facts: () => [['Type', kindLabel('tug')], ['Base', 'Saint John tug base'], ['Job', `Berths ships at ${b.name}`]],
         solve: (t) => {
@@ -640,7 +741,9 @@ export class TrafficLayer {
           if (st.job === 'back') return 'Heading back to the tug base';
           return `Helping ${st.c.real ? `the ${st.c.ship}` : `the ${type.label.toLowerCase()}`} at ${b.name}`;
         },
-      }));
+      });
+      tug.simTug = true; // stands down while the harbour AIS receiver hears the real tugs
+      this.vehicles.push(tug);
     }
   }
 
@@ -692,7 +795,10 @@ export class TrafficLayer {
    * real data that follows the clock (the tide predictions, see limitTo). null = nothing to move through.
    */
   get range() {
-    const r = this.shipRange;
+    let r = this.shipRange;
+    // real boats heard in the harbour: the clock can go back as far as their reports do
+    const a = this.ais?.first;
+    if (a != null) r = { min: Math.min(r?.min ?? Date.now(), a), max: Math.max(r?.max ?? Date.now(), Date.now()) };
     const c = this.dataLimit;
     if (!r || !c) return r || null;
     const min = Math.max(r.min, c.min);
@@ -732,7 +838,44 @@ export class TrafficLayer {
     if (!this.loaded || !this.group.visible) return;
     const t = localSeconds(this.now());
     for (const v of this.vehicles) v.update(t);
+    if (this.ais) this.preferHeard();
     this.yardSet?.flush();
+  }
+
+  /**
+   * Real boats heard on AIS win over stand-ins: while the harbour receiver is hearing, the
+   * pretend tugs stay at their base (the real ones are drawn), and a listed ship that is also
+   * being heard is drawn once, where AIS puts it.
+   */
+  preferHeard() {
+    const real = this.ais.covers(this.now());
+    const heard = [];
+    for (const v of this.aisShips.values()) if (v.mesh.visible && v.v.name) heard.push(v.v.name);
+    for (const v of this.vehicles) {
+      if (!v.isShip || v.isAis) continue;
+      const hide = (v.simTug && real) || (heard.length && v.state?.c?.live && heard.some((n) => sameName(n, v.state.c.ship || v.name)));
+      if (hide && v.mesh.visible) {
+        v.mesh.visible = false;
+        v.pos.offMap = true;
+        if (v.deck) v.deck.visible = false;
+      }
+    }
+  }
+
+  /** Start drawing the real boats the harbour AIS receiver hears (origin: map.json origin). */
+  startAis(origin) {
+    if (this.ais || !origin) return;
+    this.ais = new HarbourAis(origin);
+    this.aisShips = new Map();
+    this.ais.onChange(() => {
+      for (const v of this.ais.vessels.values()) {
+        if (this.aisShips.has(v.mmsi) || !v.fixes.length) continue;
+        const ship = new AisShip(this, this.ais, v);
+        this.aisShips.set(v.mmsi, ship);
+        this.vehicles.push(ship);
+      }
+    });
+    return this.ais.start();
   }
 
   onMap(x, z) {
