@@ -9,6 +9,8 @@
 // moving boat carries on at its reported speed for up to a minute (AIS reports come every few
 // seconds to a few minutes), so live boats glide instead of jumping.
 
+import { liveUrls, fetchFirst } from './live-data.js';
+
 export const AIS_API = 'https://ais.openwaters.io';
 export const AIS_CREDIT = { text: 'Open Waters AIS', href: 'https://openwaters.io/ais/' };
 export const STATION = 'station:ed25519:-nO9mHp9kQbgSTEwwXDxwBNnoWhGA_fRhuJVESqGjAU';
@@ -16,6 +18,7 @@ export const STATION_PAGE = `https://openwaters.io/ais/stations/${STATION}`;
 /** Harbour, Courtenay Bay and the approach past Partridge Island: [minLat, minLon, maxLat, maxLon]. */
 export const HARBOUR = [45.15, -66.25, 45.32, -65.95];
 const HISTORY_H = 24;
+const SNAPSHOT_MS = 5 * 60e3; // the site's copy is refreshed every 15 minutes
 const POLL_MS = 10000;
 const MIN = 60e3;
 
@@ -77,8 +80,8 @@ export class HarbourAis {
       for (const f of list.features || []) this.absorb(f);
       this.ok = true;
     } catch (err) {
-      console.warn('Open Waters AIS not reachable', err);
-      return false;
+      console.warn('Open Waters AIS not reachable, using the map site\u2019s copy', err);
+      return this.startSnapshot();
     }
     this.emit();
     // tracks for the time lever, a few at a time (Open Waters allows 120 requests a minute)
@@ -94,6 +97,35 @@ export class HarbourAis {
     this.timer = setInterval(() => { if (!document.hidden) this.poll(); }, POLL_MS);
     document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - this.lastPoll > POLL_MS) this.poll(); });
     return true;
+  }
+
+  /**
+   * For phones that can't reach Open Waters (strict work networks turn away outside sites): the
+   * copy of the last day that a GitHub Action saves on the map's own site every 15 minutes
+   * (scripts/ais-snapshot.mjs), read again every 5 minutes. Same boats, just less live.
+   */
+  async startSnapshot(urls = liveUrls('ais.json')) {
+    const read = async () => {
+      this.lastPoll = Date.now();
+      const s = await fetchFirst(urls, { cache: 'no-cache' }, 15000);
+      if (!s?.list) return false;
+      this.absorbSnapshot(s);
+      return true;
+    };
+    if (!(await read())) return false;
+    this.ok = true;
+    this.snapshot = true;
+    this.tracksLoaded = true;
+    this.emit();
+    this.timer = setInterval(() => { if (!document.hidden) read().catch(() => {}); }, SNAPSHOT_MS);
+    return true;
+  }
+
+  absorbSnapshot(s) {
+    for (const f of s.list.features || []) this.absorb(f);
+    for (const [m, p] of s.details || []) this.vessel(m, p);
+    for (const [m, t] of s.tracks || []) this.absorbTrack(m, t);
+    this.emit();
   }
 
   /**

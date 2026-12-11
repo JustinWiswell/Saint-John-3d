@@ -1,13 +1,15 @@
 // Real tides: the harbour water follows the Canadian Hydrographic Service's predictions for its
 // Saint John station, at whatever time the clock shows. The predictions are refreshed every day
-// on the live-data branch (scripts/tides.mjs in .github/workflows/live-ships.yml); a copy made when
+// on the map's own site, live/tides.json (scripts/tides.mjs in .github/workflows/live-ships.yml); a copy made when
 // the site was built is the fallback. Nothing is made up: outside the predictions the water stays
 // at its mean level and the clock can't go there (see TrafficLayer.limitTo).
 //
 // Heights in a tides file are centimetres above chart datum (the lowest normal tide, what tide
 // tables and charts use); the map draws mean water level (mwl above chart datum) at 0 m.
 
-export const TIDES_LIVE_URL = 'https://raw.githubusercontent.com/JustinWiswell/Saint-John-3d/live-data/tides.json';
+import { liveUrls, fetchFirst } from './live-data.js';
+
+export const TIDES_LIVE_URL = liveUrls('tides.json');
 
 const ok = (t) => t && Array.isArray(t.cm) && t.cm.length > 1 && t.step > 0 && Number.isFinite(t.t0) && Number.isFinite(t.mwl);
 
@@ -51,7 +53,7 @@ export class Tides {
 
   async load(bundledUrl, liveUrl = TIDES_LIVE_URL) {
     const get = (u) => fetch(u, { cache: 'no-cache', signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
-    const [live, bundled] = await Promise.all([get(liveUrl), get(bundledUrl)]);
+    const [live, bundled] = await Promise.all([fetchFirst([].concat(liveUrl)), get(bundledUrl)]);
     this.data = pickTides(live, bundled);
     return !!this.data;
   }
