@@ -569,7 +569,12 @@ function showProperty(x, z, building = null, closer = Infinity) {
   // shows the whole lot.
   const lotBox = new THREE.Box3().setFromPoints(pts);
   if (Math.max(lotBox.max.x - lotBox.min.x, lotBox.max.z - lotBox.min.z) > LARGE_LOT) pts = [new THREE.Vector3(x, ground.heightAt(x, z), z)];
-  if (building) for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, building.top, bz));
+  // the building's (or raised tax lot's) top too, unless it's very tall: then just its footprint
+  if (building) {
+    const gy = ground.heightAt(building.ring[0][0], building.ring[0][1]);
+    const top = building.top - gy > 120 ? gy : building.top;
+    for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, top, bz));
+  }
   if (following) setFollowing(false);
   frameSelection(pts, closer);
 }
@@ -776,7 +781,8 @@ function openArea() {
     a.top = Math.max(a.top, el.getBoundingClientRect().bottom);
   }
   const card = $('prop-card').getBoundingClientRect();
-  if (!card.width) { /* no card open (a street from search): the whole screen below the top bar */ } else if (card.width > W * 0.6) a.bottom = Math.min(a.bottom, card.top); // phone: card along the bottom
+  // (from its height, not its on-screen top: the card may still be sliding up)
+  if (!card.width) { /* no card open (a street from search): the whole screen below the top bar */ } else if (card.width > W * 0.6) a.bottom = Math.min(a.bottom, H - $('prop-card').offsetHeight); // phone: card along the bottom
   else a.right = Math.min(a.right, card.left); // wide screen: card on the right
   const m = 18; // breathing room around the selection
   return { left: a.left + m, top: a.top + m, right: a.right - m, bottom: a.bottom - m, W, H };
@@ -813,6 +819,8 @@ function frameSelection(pts, closer = Infinity) {
   flyCam.copy(camera);
   const hit = new THREE.Vector3();
   const v = new THREE.Vector3();
+  // zooming out is only to fit the selection: never more than 2.5 times further than now
+  const maxDist = Math.min(controls.maxDistance, Math.max(dist * 2.5, 120));
   for (let i = 0; i < 4; i++) {
     // pan so the middle of the selection lands in the middle of the open area
     flyCam.position.copy(target).addScaledVector(dir, dist);
@@ -826,18 +834,20 @@ function frameSelection(pts, closer = Infinity) {
     flyCam.updateMatrixWorld();
     // zoom out if the selection doesn't fit in the open area (never zoom in: keep the person's zoom)
     let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+    let behind = false;
     for (const p of pts) {
       v.copy(p).project(flyCam);
+      if (v.z > 1) { behind = true; continue; } // behind the camera: doesn't fit
       const px = ((v.x + 1) / 2) * area.W;
       const py = ((1 - v.y) / 2) * area.H;
-      if (v.z > 1) { minX = -Infinity; break; } // behind the camera: definitely doesn't fit
       minX = Math.min(minX, px); maxX = Math.max(maxX, px);
       minY = Math.min(minY, py); maxY = Math.max(maxY, py);
     }
-    const scale = minX === -Infinity ? 2
+    let scale = minX === Infinity ? 1.5
       : Math.max((maxX - minX) / (area.right - area.left), (maxY - minY) / (area.bottom - area.top));
-    if (scale <= 1 || dist >= controls.maxDistance) break;
-    dist = Math.min(controls.maxDistance, dist * scale * 1.08);
+    if (behind) scale = Math.max(scale, 1.3);
+    if (scale <= 1 || dist >= maxDist) break;
+    dist = Math.min(maxDist, dist * scale * 1.05);
   }
   startFly(target, target.clone().addScaledVector(dir, dist));
 }
