@@ -293,8 +293,26 @@ export function harbourLanes(map, cfg) {
   const fits = new Map(); // quay edge fitted at each berth, for berths that share its quay line
   let fine = null;
   // berths that lie along another berth's quay line (quayAs) go after the others
-  const order = [...cfg.berths].sort((p, r) => (p.quayAs ? 1 : 0) - (r.quayAs ? 1 : 0));
+  const order = [...cfg.berths].sort((p, r) => (p.quayAs && !p.quayLine ? 1 : 0) - (r.quayAs && !r.quayLine ? 1 : 0));
   for (const b of order) {
+    if (b.quayLine && b.pullToQuay) {
+      // A quay edge given as a straight line (read off the aerial photo, from quayLine[0] to
+      // quayLine[1]), where the mapped shore is out of date. The ship lies alongside it with its
+      // middle quayAlong metres from the first end; land is a quarter turn anticlockwise from the
+      // heading, so the line must run with the water on its right.
+      const [p0, p1] = b.quayLine;
+      const h = Math.atan2(p1[1] - p0[1], p1[0] - p0[0]);
+      const n = [Math.cos(h + Math.PI / 2), Math.sin(h + Math.PI / 2)];
+      const e = [p0[0] + Math.cos(h) * (b.quayAlong || 0), p0[1] + Math.sin(h) * (b.quayAlong || 0)];
+      const spot = [e[0] - n[0] * b.pullToQuay, e[1] - n[1] * b.pullToQuay];
+      const at = nearestWater(G, spot[0], spot[1], 2, 800);
+      const ln = lane(entrance, at, b.id);
+      if (!ln || ln.length < 2) continue;
+      ln.push(spot);
+      done.set(b.id, finish(b, ln, h, { depth: b.quayDepth || 34 }, at));
+      fits.set(b.id, { heading: h, n, edge: e, depth: b.quayDepth || 34 });
+      continue;
+    }
     const ref = b.quayAs ? fits.get(b.quayAs) : null;
     if (b.quayAs && !ref) problems.push(`${b.id}: no quay line at ${b.quayAs} to line up with`);
     if (ref && b.pullToQuay) {
@@ -334,7 +352,7 @@ export function harbourLanes(map, cfg) {
   function finish(b, ln, bh, quay, at) {
     const out = { ...b, lane: flat(ln), laneLen: Math.round(len(ln)), bh: +bh.toFixed(3) };
     if (quay) out.quayDepth = quay.depth;
-    for (const k of ['pullToQuay', 'x', 'y', 'quayAs', 'quayAlong']) delete out[k];
+    for (const k of ['pullToQuay', 'x', 'y', 'quayAs', 'quayAlong', 'quayLine']) delete out[k];
     if (tugBase != null) {
       const t = lane(tugBase, at, `tugs to ${b.id}`);
       if (t && t.length >= 2) { out.tug = flat(t); out.tugLen = Math.round(len(t)); }

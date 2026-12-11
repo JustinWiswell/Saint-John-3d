@@ -217,7 +217,9 @@ export class HarbourAis {
   absorbTrack(mmsi, tr) {
     const f = tr?.type === 'FeatureCollection' ? tr.features?.[0] : tr;
     const p = f?.properties || {};
-    const c = f?.geometry?.coordinates || [];
+    // a track of one report comes back as a Point, not a LineString
+    const g = f?.geometry;
+    const c = g?.type === 'Point' ? [g.coordinates] : g?.coordinates || [];
     const times = p.times || [];
     const v = this.vessel(mmsi, { name: p.name });
     c.forEach(([lon, lat], i) => this.addFix(v, Date.parse(times[i]), lat, lon, p.sog?.[i], p.cog?.[i], p.heading?.[i]));

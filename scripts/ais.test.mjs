@@ -55,3 +55,9 @@ test("the map site's copy fills in names and the day's track", () => {
   assert.equal(v.length, 30);
   assert.equal(v.fixes.length, 3);
 });
+
+test('a track of a single report (a Point) still counts', () => {
+  const ais = new HarbourAis(origin);
+  ais.absorbTrack(7, { type: 'Feature', geometry: { type: 'Point', coordinates: [-66.06, 45.27] }, properties: { times: ['2026-12-11T16:00:00Z'], sog: [0], cog: [0], heading: [90] } });
+  assert.equal(ais.vessels.get(7)?.fixes.length, 1);
+});

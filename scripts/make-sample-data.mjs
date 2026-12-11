@@ -17,7 +17,7 @@ export function sampleHarbour(h, bbox) {
     tugBase: ll(0.25, 0.5),
     berths: h.berths.map((b) => {
       const [lat, lon] = ll(...(spots[b.id] || [0.2, 0.5]));
-      return { ...b, lat, lon, osmName: undefined };
+      return { ...b, lat, lon, osmName: undefined, quayLine: undefined }; // (real quay lines don't fit the made-up shore)
     }),
   };
 }

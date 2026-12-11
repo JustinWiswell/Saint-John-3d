@@ -75,14 +75,13 @@ export class Tractors {
     if (!this.faceCols) {
       const q = T.quay;
       const all = stackColumns(T).map((c) => {
-        const dx = c.x - q.x;
-        const dz = c.z - q.z;
-        return { ...c, a: dx * q.along[0] + dz * q.along[1], w: -(dx * q.land[0] + dz * q.land[1]) };
+        const [a, w] = q.toAW(c.x, c.z);
+        return { ...c, a, w };
       });
       // the columns in the row facing the quay
       const edge = Math.max(-Infinity, ...all.filter((c) => c.w < -(T.gauge + 45)).map((c) => c.w));
       this.faceCols = all.filter((c) => c.w > edge - 2.5);
-      for (const c of this.faceCols) { c.nx = -q.land[0]; c.nz = -q.land[1]; }
+      for (const c of this.faceCols) { const { land } = q.at(c.a); c.nx = -land[0]; c.nz = -land[1]; }
     }
     return this.faceCols.filter((c) => Math.abs(c.a - a) < 24);
   }
@@ -92,9 +91,9 @@ export class Tractors {
 
   /** World x/z of a quay point (a along, w out over the water). */
   world(a, w, out) {
-    const q = this.terminal.quay;
-    out.x = q.x + q.along[0] * a - q.land[0] * w;
-    out.z = q.z + q.along[1] * a - q.land[1] * w;
+    const p = this.terminal.quay.world(a, w);
+    out.x = p.x;
+    out.z = p.z;
     return out;
   }
 
