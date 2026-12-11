@@ -183,6 +183,46 @@ const SCALE = new THREE.Matrix4();
 const BOX_COLOURS = [0xb3261e, 0x1f6feb, 0x2e8b57, 0xe0b43a, 0x7a4a32, 0x6b6f76, 0xd9822b, 0x14417a, 0xe8e8e8, 0x3c8dbc];
 const BOX = new THREE.Matrix4();
 
+/**
+ * How far to move a ship sideways so its hull stays clear of land and quays (Justin, Dec 11: a
+ * moored ship rising on the tide showed the terminal's concrete cutting through its side).
+ * Samples both sides of the hull, 2 m out (fenders); anything higher than both the water and
+ * mean sea level counts as land (exposed mud at low tide doesn't). If one side touches land, the
+ * ship steps away from it a metre at a time, up to 40 m. Returns [dx, dz].
+ */
+const LAND_CACHE = new WeakMap();
+export function clearOfLand(owner, x, z, ang, L, B, sea) {
+  const key = `${Math.round(x)},${Math.round(z)},${ang.toFixed(2)},${Math.round(L)},${Math.round(B)},${sea.toFixed(1)}`;
+  const was = LAND_CACHE.get(owner);
+  if (was && was.key === key) return was.off;
+  const cx = Math.cos(ang); const cz = -Math.sin(ang); // bow
+  const sx = Math.sin(ang); const sz = Math.cos(ang); // the ship's +z side
+  const high = Math.max(sea + 0.4, 1);
+  const hits = (ox, oz, side) => {
+    let n = 0;
+    for (const u of [-0.47, -0.3, -0.1, 0.1, 0.3, 0.45]) {
+      for (const w of [0.5, 0.25]) {
+        const px = x + ox + cx * u * L + sx * side * (B * w + (w === 0.5 ? 2 : 0));
+        const pz = z + oz + cz * u * L + sz * side * (B * w + (w === 0.5 ? 2 : 0));
+        if (ground.heightAt(px, pz) > high) n++;
+      }
+    }
+    return n;
+  };
+  let off = [0, 0];
+  const a = hits(0, 0, 1);
+  const b = hits(0, 0, -1);
+  if (a || b) {
+    const dir = a > b ? -1 : 1; // step away from the side with more land
+    for (let d = 1; d <= 40; d++) {
+      const ox = sx * dir * d; const oz = sz * dir * d;
+      if (!hits(ox, oz, 1) && !hits(ox, oz, -1)) { off = [ox, oz]; break; }
+    }
+  }
+  LAND_CACHE.set(owner, { key, off });
+  return off;
+}
+
 class Ship {
   /** load(c, t) -> 0..1: how full the deck is (container ships; boxes drawn one by one). */
   constructor(layer, { name, kind, length, beam, solve, describe, facts, load, colour }) {
@@ -244,7 +284,13 @@ class Ship {
         px -= Math.cos(st.bh + Math.PI / 2) * off;
         pz += Math.sin(st.bh + Math.PI / 2) * off;
       }
-      this.mesh.matrix.makeRotationY(ang).multiply(SCALE.makeScale(sx, sy, sz)).setPosition(px, sea, pz);
+    }
+    if (this.kind !== 'ferry') {
+      const [ox, oz] = clearOfLand(this, px, pz, ang, z?.length || this.length, z?.beam || this.beam, sea);
+      px += ox; pz += oz;
+    }
+    if (z && (z.length !== this.length || z.beam !== this.beam)) {
+      this.mesh.matrix.makeRotationY(ang).multiply(SCALE.makeScale(z.length / this.length, sy, z.beam / this.beam)).setPosition(px, sea, pz);
     } else this.mesh.matrix.makeRotationY(ang).setPosition(px, sea, pz);
     this.hull = { x: px, z: pz, ang, length: z?.length || this.length };
     this.mesh.matrixWorldNeedsUpdate = true;
@@ -410,9 +456,11 @@ class AisShip extends Ship {
     const ang = ((90 - st.hdg) * Math.PI) / 180;
     this.ang = ang;
     const sea = this.layer.seaY || 0;
-    this.mesh.matrix.makeRotationY(ang).setPosition(st.x, sea, st.z);
+    const [ox, oz] = clearOfLand(this, st.x, st.z, ang, this.length, this.beam, sea);
+    this.pos.x = st.x + ox; this.pos.z = st.z + oz;
+    this.mesh.matrix.makeRotationY(ang).setPosition(this.pos.x, sea, this.pos.z);
     this.mesh.matrixWorldNeedsUpdate = true;
-    this.hull = { x: st.x, z: st.z, ang, length: this.length };
+    this.hull = { x: this.pos.x, z: this.pos.z, ang, length: this.length };
     if (this.kind === 'container' && this.call) this.updateDeck({ c: this.call }, t, this.length, this.beam, 1);
     else if (this.deck) this.deck.visible = false;
     if (this.highlight) {
