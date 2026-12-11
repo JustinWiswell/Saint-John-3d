@@ -15,6 +15,7 @@ import { Gulls } from './gulls.js';
 import { Search } from './search.js';
 import { DetailedBuildingsLayer, LayersMenu, TransitLayer, VacantLayer } from './layers.js';
 import { BulkLayer } from './bulk.js';
+import { TaxLayer } from './tax.js';
 import { isVacant } from './vacant.js';
 import { BusStopsPanel } from './bus-card.js';
 import mapConfig from '../map.config.json';
@@ -480,6 +481,7 @@ const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const niceDate = (t) => new Date(`${t}T12:00:00`).toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' });
 const titleCase = (t) => String(t || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
 const bulk = new BulkLayer(scene, parcels, world); // 🗂 Bulk transactions layer + the deals on the property card
+const tax = new TaxLayer(scene, parcels, world); // 🗂 Tax revenue per m² (city / province) + the split on the property card
 
 async function startProperty() {
   const hint = $('prop-hint');
@@ -492,7 +494,7 @@ async function startProperty() {
     showHint(false);
     return;
   }
-  await bulk.load(`${import.meta.env.BASE_URL}data/bulk.json`);
+  await Promise.all([bulk.load(`${import.meta.env.BASE_URL}data/bulk.json`), tax.load(`${import.meta.env.BASE_URL}data/tax.json`)]);
   propertyOn = true;
   parcels.setVisible(true);
   layers.start();
@@ -518,6 +520,7 @@ function showProperty(x, z, building = null, closer = Infinity) {
   const rows = [
     [`Assessed value${p.y ? ` (${p.y})` : ''}`, money(p.v)],
     ['Property tax', p.x != null ? `${money2(p.x)} / year` : '—'],
+    ...taxSplitRows(p),
     ['Last sale', p.s ? `${money(p.s)}${p.t ? ` on ${niceDate(p.t)}` : ''}` : '—'],
     ['Account (PAN)', esc(p.n)],
   ];
@@ -556,6 +559,24 @@ function showProperty(x, z, building = null, closer = Infinity) {
   if (building) for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, building.top, bz));
   if (following) setFollowing(false);
   frameSelection(pts, closer);
+}
+
+// ---------- tax split (city / province) and tax per m² on the property card ----------
+// Rows only when the split is known (never estimated with made-up values).
+function taxSplitRows(p) {
+  if (!p.x) return [];
+  const f = tax.provShare(p.n);
+  const rows = [];
+  if (f != null) {
+    rows.push(['To the city', `<span class="tax-city">${money2(p.x * (1 - f))}</span>`]);
+    rows.push(['To the province', `<span class="tax-prov">${money2(p.x * f)}</span>`]);
+  }
+  const g = tax.placeOf(p.n);
+  if (g && g.area > 0) {
+    const note = g.units ? ` (lot + ${g.units} condo unit${g.units > 1 ? 's' : ''})` : '';
+    rows.push(['Tax per m² of land', `${money2(g.tax / g.area)} / year${note}`]);
+  }
+  return rows;
 }
 
 // ---------- bulk transactions on the property card ----------
@@ -654,6 +675,7 @@ const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), lis
 layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
 layers.add(new VacantLayer(scene, parcels));
 layers.add(bulk);
+layers.add(tax);
 layers.add(new TransitLayer(traffic));
 $('btn-layers').addEventListener('click', () => { search.close(); showHint(false); });
 $('layers-close').addEventListener('click', () => layers.close());
@@ -1050,6 +1072,7 @@ renderer.setAnimationLoop(() => {
     scene.fog.far = dist * 4 + 4000;
     chasePos.set(0, 0, 0);
     parcels.update(clock.getElapsed(), dist);
+    if (tax.visible) tax.update(clock.getElapsed(), renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)));
     if (!vehicleSparkle) vehicleSparkle = new VehicleSparkle(scene);
     vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
@@ -1069,4 +1092,4 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, tides, THREE, follow };
+window.__app = { tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, tides, THREE, follow };

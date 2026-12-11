@@ -197,3 +197,6 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #veh-card.sheet { top: auto; left: 0; right: 0; bottom: 0; width: auto; transform: none; border-radius: 18px 18px 0 0; border-left: 0; border-top: 5px solid #ff1fcf; padding: 12px 10px calc(env(safe-area-inset-bottom) + 12px) 16px; box-shadow: 0 -4px 24px rgba(0,0,0,.22); z-index: 15; max-height: 55vh; overflow-y: auto; animation: veh-sheet-up .28s cubic-bezier(.2,.8,.2,1); }
 @media (min-width: 700px) { #veh-card.sheet { left: auto; width: 380px; right: 12px; } }
 @keyframes veh-sheet-up { from { transform: translateY(110%); } to { transform: none; } }
+#prop-body .tax-city::before, #prop-body .tax-prov::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+#prop-body .tax-city::before { background: #ffc93c; }
+#prop-body .tax-prov::before { background: #ff3a2e; }
