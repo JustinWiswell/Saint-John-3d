@@ -1059,7 +1059,7 @@ export class World {
    * (zoomed out too far to see them).
    */
   updateDetails(x, z, show) {
-    show = show && this.look !== 'basic';
+    show = show && this.look !== 'basic' && !this.buildingsHidden;
     const want = [];
     for (const c of this.chunks.values()) {
       if (!c.details) continue;
@@ -1095,8 +1095,16 @@ export class World {
     if (look === this.look) return;
     if (look === 'basic' && !this.basicMeshes) this.buildBasic();
     this.look = look;
-    for (const m of [...this.buildingMeshes, ...(this.basicMeshes || [])]) m.visible = m.userData.look === look;
+    for (const m of [...this.buildingMeshes, ...(this.basicMeshes || [])]) m.visible = m.userData.look === look && !this.buildingsHidden;
     if (look === 'basic') for (const c of this.chunks.values()) if (c.detailMesh) c.detailMesh.visible = false;
+    this.lastVis = null;
+  }
+
+  /** Hide every building (e.g. while the tax layer raises the lots, which would clip through them). */
+  setBuildingsHidden(hidden) {
+    this.buildingsHidden = hidden;
+    for (const m of [...this.buildingMeshes, ...(this.basicMeshes || [])]) m.visible = m.userData.look === this.look && !hidden;
+    for (const c of this.chunks.values()) if (c.detailMesh) c.detailMesh.visible = !hidden && this.look !== 'basic';
     this.lastVis = null;
   }
 
@@ -1156,7 +1164,7 @@ export class World {
     for (const c of this.chunks.values()) {
       if (c.global) continue;
       const vis = Math.hypot(c.cx - x, c.cz - z) < lim;
-      for (const m of c.meshes) m.visible = vis && (!m.userData.look || m.userData.look === this.look);
+      for (const m of c.meshes) m.visible = vis && (!m.userData.look || (m.userData.look === this.look && !this.buildingsHidden));
     }
     // the ground: full detail nearby, half detail further away
     const fine = Math.max(1800, maxDist * 0.35);

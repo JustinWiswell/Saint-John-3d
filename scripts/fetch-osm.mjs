@@ -13,7 +13,9 @@ import { measureRoofs } from './roof-shapes.mjs';
 import { markHouses } from './split-rows.mjs';
 import { dropOnVacantLots } from './vacant-buildings.mjs';
 import { sampleRoofColours, ORTHO_ATTRIBUTION } from './roof-colours.mjs';
-import { downloadEvan, bulkFromEvan } from './bulk-sales.mjs';
+import { downloadEvan, bulkFromEvan, parseTsv } from './bulk-sales.mjs';
+import { taxSplitFromEvan } from './tax-split.mjs';
+import { isVacant } from '../src/vacant.js';
 import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
 import { streetGraph, snapShape } from './bus-snap.mjs';
@@ -276,9 +278,21 @@ if (parcelsMap) {
       await mkdir(dirname(zipCache), { recursive: true });
       await writeFile(zipCache, zip);
     }
-    const bulk = bulkFromEvan(readZip(zip), parcels);
+    const evan = readZip(zip);
+    const bulk = bulkFromEvan(evan, parcels);
     await writeFile(join(root, 'public/data/bulk.json'), JSON.stringify(bulk));
     console.log('Wrote bulk.json:', JSON.stringify(bulk.stats));
+    // Tax revenue layer: the city / province split of each account's tax
+    try {
+      const split = taxSplitFromEvan(evan, parseTsv, isVacant);
+      // only the accounts on the map
+      const onMap = new Set([...parcels.parcels, ...parcels.units].map((p) => p.n));
+      split.pans = Object.fromEntries(Object.entries(split.pans).filter(([n]) => onMap.has(n)));
+      await writeFile(join(root, 'public/data/tax.json'), JSON.stringify(split));
+      console.log('Wrote tax.json:', JSON.stringify(split.stats));
+    } catch (err) {
+      console.warn(`Tax split unavailable, the tax layer will show totals only: ${err.message}`);
+    }
   } catch (err) {
     console.warn(`Property sales unavailable, the bulk transactions layer will be empty: ${err.message}`);
   }

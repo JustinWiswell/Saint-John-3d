@@ -16,6 +16,7 @@ import { buildLandmarkBridges } from './landmark-bridges.js';
 import { Search } from './search.js';
 import { DetailedBuildingsLayer, LayersMenu, TransitLayer, VacantLayer } from './layers.js';
 import { BulkLayer } from './bulk.js';
+import { TaxLayer } from './tax.js';
 import { isVacant } from './vacant.js';
 import { BusStopsPanel } from './bus-card.js';
 import mapConfig from '../map.config.json';
@@ -491,6 +492,7 @@ const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const niceDate = (t) => new Date(`${t}T12:00:00`).toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' });
 const titleCase = (t) => String(t || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
 const bulk = new BulkLayer(scene, parcels, world); // 🗂 Bulk transactions layer + the deals on the property card
+const tax = new TaxLayer(scene, parcels, world); // 🗂 Tax revenue per m² (city / province) + the split on the property card
 
 async function startProperty() {
   const hint = $('prop-hint');
@@ -503,7 +505,7 @@ async function startProperty() {
     showHint(false);
     return;
   }
-  await bulk.load(`${import.meta.env.BASE_URL}data/bulk.json`);
+  await Promise.all([bulk.load(`${import.meta.env.BASE_URL}data/bulk.json`), tax.load(`${import.meta.env.BASE_URL}data/tax.json`)]);
   propertyOn = true;
   parcels.setVisible(true);
   layers.start();
@@ -526,9 +528,13 @@ function showProperty(x, z, building = null, closer = Infinity) {
     return;
   }
   const p = hit.parcel;
+  // with the tax layer on, the lot stands raised (and buildings are hidden): sparkle its top instead
+  const bar = tax.barOf(p.n);
+  if (bar) building = bar;
   const rows = [
     [`Assessed value${p.y ? ` (${p.y})` : ''}`, money(p.v)],
     ['Property tax', p.x != null ? `${money2(p.x)} / year` : '—'],
+    ...taxSplitRows(p),
     ['Last sale', p.s ? `${money(p.s)}${p.t ? ` on ${niceDate(p.t)}` : ''}` : '—'],
     ['Account (PAN)', esc(p.n)],
   ];
@@ -564,9 +570,32 @@ function showProperty(x, z, building = null, closer = Infinity) {
   // shows the whole lot.
   const lotBox = new THREE.Box3().setFromPoints(pts);
   if (Math.max(lotBox.max.x - lotBox.min.x, lotBox.max.z - lotBox.min.z) > LARGE_LOT) pts = [new THREE.Vector3(x, ground.heightAt(x, z), z)];
-  if (building) for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, building.top, bz));
+  // the building's (or raised tax lot's) top too, unless it's very tall: then just its footprint
+  if (building) {
+    const gy = ground.heightAt(building.ring[0][0], building.ring[0][1]);
+    const top = building.top - gy > 120 ? gy : building.top;
+    for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, top, bz));
+  }
   if (following) setFollowing(false);
   frameSelection(pts, closer);
+}
+
+// ---------- tax split (city / province) and tax per m² on the property card ----------
+// Rows only when the split is known (never estimated with made-up values).
+function taxSplitRows(p) {
+  if (!p.x) return [];
+  const f = tax.provShare(p.n);
+  const rows = [];
+  if (f != null) {
+    rows.push(['To the city', `<span class="tax-city">${money2(p.x * (1 - f))}</span>`]);
+    rows.push(['To the province', `<span class="tax-prov">${money2(p.x * f)}</span>`]);
+  }
+  const g = tax.placeOf(p.n);
+  if (g && g.area > 0) {
+    const note = g.units ? ` (lot + ${g.units} condo unit${g.units > 1 ? 's' : ''})` : '';
+    rows.push(['Tax per m² of land', `${money2(g.tax / g.area)} / year${note}`]);
+  }
+  return rows;
 }
 
 // ---------- bulk transactions on the property card ----------
@@ -665,6 +694,7 @@ const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), lis
 layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
 layers.add(new VacantLayer(scene, parcels));
 layers.add(bulk);
+layers.add(tax);
 layers.add(new TransitLayer(traffic));
 $('btn-layers').addEventListener('click', () => { search.close(); showHint(false); });
 $('layers-close').addEventListener('click', () => layers.close());
@@ -752,7 +782,8 @@ function openArea() {
     a.top = Math.max(a.top, el.getBoundingClientRect().bottom);
   }
   const card = $('prop-card').getBoundingClientRect();
-  if (!card.width) { /* no card open (a street from search): the whole screen below the top bar */ } else if (card.width > W * 0.6) a.bottom = Math.min(a.bottom, card.top); // phone: card along the bottom
+  // (from its height, not its on-screen top: the card may still be sliding up)
+  if (!card.width) { /* no card open (a street from search): the whole screen below the top bar */ } else if (card.width > W * 0.6) a.bottom = Math.min(a.bottom, H - $('prop-card').offsetHeight); // phone: card along the bottom
   else a.right = Math.min(a.right, card.left); // wide screen: card on the right
   const m = 18; // breathing room around the selection
   return { left: a.left + m, top: a.top + m, right: a.right - m, bottom: a.bottom - m, W, H };
@@ -789,6 +820,9 @@ function frameSelection(pts, closer = Infinity) {
   flyCam.copy(camera);
   const hit = new THREE.Vector3();
   const v = new THREE.Vector3();
+  // zooming out is only to fit the selection, and gently: never more than 1.5 times further than
+  // now, and not at all with the tax layer on (its raised lots are tall; you'd have to zoom back in)
+  const maxDist = typeof closer === 'object' ? dist : tax.visible ? dist : Math.min(controls.maxDistance, Math.max(dist * 1.5, 120));
   for (let i = 0; i < 4; i++) {
     // pan so the middle of the selection lands in the middle of the open area
     flyCam.position.copy(target).addScaledVector(dir, dist);
@@ -802,18 +836,20 @@ function frameSelection(pts, closer = Infinity) {
     flyCam.updateMatrixWorld();
     // zoom out if the selection doesn't fit in the open area (never zoom in: keep the person's zoom)
     let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+    let behind = false;
     for (const p of pts) {
       v.copy(p).project(flyCam);
+      if (v.z > 1) { behind = true; continue; } // behind the camera: doesn't fit
       const px = ((v.x + 1) / 2) * area.W;
       const py = ((1 - v.y) / 2) * area.H;
-      if (v.z > 1) { minX = -Infinity; break; } // behind the camera: definitely doesn't fit
       minX = Math.min(minX, px); maxX = Math.max(maxX, px);
       minY = Math.min(minY, py); maxY = Math.max(maxY, py);
     }
-    const scale = minX === -Infinity ? 2
+    let scale = minX === Infinity ? 1.5
       : Math.max((maxX - minX) / (area.right - area.left), (maxY - minY) / (area.bottom - area.top));
-    if (scale <= 1 || dist >= controls.maxDistance) break;
-    dist = Math.min(controls.maxDistance, dist * scale * 1.08);
+    if (behind) scale = Math.max(scale, 1.3);
+    if (scale <= 1 || dist >= maxDist) break;
+    dist = Math.min(maxDist, dist * scale * 1.05);
   }
   startFly(target, target.clone().addScaledVector(dir, dist));
 }
@@ -921,6 +957,8 @@ canvas.addEventListener('pointerup', (e) => {
     if (mode === 'place') {
       const p = groundPoint(nx, ny);
       if (p) tryPlace(p.x, p.z);
+    } else if (propertyOn && parcels.loaded && tax.visible && tapTaxBar(nx, ny)) {
+      // tapped a lot raised by the tax layer (they stand in front of vehicles and buildings)
     } else if (tapVehicle(e.clientX - r.left, e.clientY - r.top, r)) {
       // tapped a ship, train, truck, bus or crane: follow it
       clearStreet();
@@ -928,12 +966,22 @@ canvas.addEventListener('pointerup', (e) => {
       // a tap on a roof means the lot under that roof
       raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
       const hits = raycaster.intersectObjects(world.buildingMeshes.filter((m) => m.visible), false);
+      // a tax bar (lot raised by the tax layer) in front of any building opens that lot's card
       const p = hits.length ? hits[0].point : groundPoint(nx, ny);
       if (p) showProperty(p.x, p.z, hits.length ? world.buildingAt(p.x, p.y, p.z) : null);
     }
   }
   down = null;
 });
+
+/** Open the card of the tax layer's raised lot under a tap, if there is one. */
+function tapTaxBar(nx, ny) {
+  raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
+  const bar = tax.pick(raycaster);
+  if (!bar) return false;
+  showProperty(bar.x, bar.z, buildingOnLot(bar.x, bar.z));
+  return true;
+}
 
 // ---------- drive controls (touch + keyboard) ----------
 const held = new Set();
@@ -1080,4 +1128,4 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, tides, THREE, follow };
+window.__app = { tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, tides, THREE, follow };
