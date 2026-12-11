@@ -89,6 +89,9 @@ jobs:
 
       - run: npm run build
 
+      - name: TEMP inspect assessment zip
+        run: node scripts/inspect-evan.tmp.mjs || true
+
       - uses: actions/upload-artifact@v4
         with:
           name: site
