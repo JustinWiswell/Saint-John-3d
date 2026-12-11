@@ -18,7 +18,7 @@ import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
 import { streetGraph, snapShape } from './bus-snap.mjs';
 import { joinBridgeWays } from '../src/road-join.js';
-import { downloadTerrain, fitRoads, fitWater, encodeHeights, sampleDecks, maskRuns, TERRAIN_ATTRIBUTION } from './terrain.mjs';
+import { downloadTerrain, fitRoads, fitRails, fitWater, encodeHeights, sampleDecks, maskRuns, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadNonna, bedOnGrid, BATHY_ATTRIBUTION } from './bathymetry.mjs';
 import { makeTides, TIDES_ATTRIBUTION } from './tides.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
@@ -176,6 +176,7 @@ try {
     return !insideRing(upriver, (cx / w.p.length) * 0.2, (cy / w.p.length) * 0.2);
   };
   const w = fitWater(terrain, map.water, { bed, tidal });
+  terrain.seabed = w.seabed; // the track is fitted later (fitRails) and leaves the harbour floor alone
   console.log(`Water levels: ${w.sea} sea/harbour areas at 0 m (${w.tidal} tidal), ${w.lakes} lakes and ponds at their own level, ${w.streams} streams on the ground; seabed: ${w.soundings} points from soundings, ${w.filled} filled between them`);
   if (bed) {
     const deep = [];
@@ -313,6 +314,14 @@ try {
       traffic.decks = await sampleDecks(config.bbox, bridgeLines(traffic.rail.filter((r) => r.b), 'rail', 2.5), terrain);
     } catch (err) {
       console.warn(`Railway bridge deck heights unavailable: ${err.message}`);
+    }
+    // the ground along the track takes the lidar's track heights (terrain.bin is written again)
+    try {
+      const moved = fitRails(terrain, traffic.rail, terrain.fine, traffic.decks || [], { seabed: terrain.seabed });
+      await writeFile(join(root, 'public/data/terrain.bin'), encodeHeights(terrain.h));
+      console.log(`Ground fitted to the railway track's lidar heights: ${moved} grid points moved`);
+    } catch (err) {
+      console.warn(`Ground not fitted to the railway track: ${err.message}`);
     }
   }
   const ttext = JSON.stringify(traffic);

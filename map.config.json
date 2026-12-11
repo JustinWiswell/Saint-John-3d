@@ -64,5 +64,24 @@
       "maxArea": 300,
       "polygon": [[45.263719, -66.069533], [45.264992, -66.066439], [45.262045, -66.062999], [45.26038, -66.062457], [45.259468, -66.065809], [45.260713, -66.067894]]
     }
-  ]
+  ],
+  "landmarkBridges": {
+    "comment": "Dec 11: Justin asked for a proper train bridge at the Reversing Falls and columns like the real ones (his photos: the road bridge from the river, the rail truss from NB-100). Both are drawn from these numbers (src/landmark-bridges.js): from/to = [lat, lon] of the ends of the steelwork, other positions = metres along it from 'from', heights in metres above mean sea level (the decks themselves come from the lidar). Rail: green through truss 7 m tall (the lidar reads its top 7 m over the rails) on a curved cantilever chord across the 145 m main span, between a concrete pier in the river and a stone pier on the east bank, with stone piers on the rock at each end. The 172 m plate-girder approach west of it was filled in as an earth embankment in 2022 (J.D. Irving), so that part is ground. Road: the 1915 braced steel arch, ribs springing from the rock just above the water on each bank, spandrel columns with one diagonal per panel, braced columns beyond each end of the arch.",
+    "list": [
+      {
+        "name": "Reversing Falls Railway Bridge", "kind": "rail", "type": "truss",
+        "from": [45.259456, -66.087823], "to": [45.260341, -66.085752],
+        "width": 6.4, "height": 7, "panel": 9.5,
+        "arch": { "from": 30, "to": 166, "spring": 13 },
+        "piers": [{ "at": 12, "kind": "stone" }, { "at": 30, "kind": "concrete", "top": "arch" }, { "at": 166, "kind": "stone", "top": "arch" }, { "at": 180, "kind": "stone" }]
+      },
+      {
+        "name": "Reversing Falls Bridge", "kind": "road", "type": "arch",
+        "from": [45.259104, -66.087843], "to": [45.259931, -66.085588],
+        "ribs": 3.6, "panel": 9,
+        "spring": { "from": 29, "to": 172, "y": 9 },
+        "posts": [9, 19, 181, 190]
+      }
+    ]
+  }
 }
