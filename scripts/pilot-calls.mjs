@@ -91,7 +91,7 @@ export function berthFromText(where, mapping = {}) {
  * A departure with no arrival seen (it came in before we started watching) = in port until then.
  * kinds: name -> 'cargo'|'tanker'|... from the AIS memory, when the same ship was heard there.
  */
-export function callsFromJobs(jobs, now, { mapping = {}, kinds = {}, maxDays = 5 } = {}) {
+export function callsFromJobs(jobs, now, { mapping = {}, kinds = {}, maxDays = 5, isContainer = () => false } = {}) {
   const byShip = new Map();
   for (const j of [...jobs].sort((a, b) => a.time - b.time)) {
     if (!byShip.has(j.name)) byShip.set(j.name, []);
@@ -128,7 +128,10 @@ export function callsFromJobs(jobs, now, { mapping = {}, kinds = {}, maxDays = 5
     .filter((c) => c.depart > now - 6 * HOUR && c.arrive < now + 36 * HOUR && c.depart > c.arrive)
     .map((c) => {
       const berth = berthFromText(c.where, mapping);
-      const kind = kinds[c.name] || (CONTAINER_LINES.test(c.name) ? 'container' : null);
+      // AIS types say only "cargo" for a box ship, so the container terminal's own list (or a
+      // pilot job to its berth) wins over the AIS type (LIVORNO EXPRESS, Dec 11)
+      const box = /^rodney/.test(berth || '') || isContainer(c.name) || CONTAINER_LINES.test(c.name);
+      const kind = box ? 'container' : kinds[c.name] || null;
       return { ...c, berth, kind: kind || 'cargo', pilot: true };
     });
 }

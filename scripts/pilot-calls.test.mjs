@@ -85,7 +85,10 @@ test('live ships job: pilot calls placed at berths, Canaport skipped, AIS guess 
   const s = buildState({ vessels }, [], berths, now, true, { jobs, mapping: { CANAPORT: 'skip' } });
   assert.equal(s.calls.length, 1);
   assert.equal(s.calls[0].name, 'CMA CGM SURABAYA');
-  assert.equal(s.calls[0].berth, 'longwharf'); // AIS type 70 = cargo -> first free cargo berth
+  // AIS type 70 only says "cargo"; a container line's ship goes to the container terminal (was
+  // sent to Long Wharf as general cargo before, like LIVORNO EXPRESS on Dec 11)
+  assert.equal(s.calls[0].berth, 'rodney');
+  assert.equal(s.calls[0].kind, 'container');
   assert.equal(s.pilotOk, true);
   assert.equal(s.pilotJobs.length, 2);
 });
@@ -95,4 +98,20 @@ test('pilot page down: remembered jobs still give calls, and data counts as fres
   const s = buildState(prev, [], [{ id: 'longwharf', ships: 'cargo' }], now, true, { jobs: null, mapping });
   assert.equal(s.pilotOk, false);
   assert.equal(s.calls.length, 1);
+});
+
+test('a ship on DP World\'s list is a container ship, and a ship heard in the harbour gets the berth first', () => {
+  const berths = [{ id: 'rodney', ships: 'container' }, { id: 'longwharf', ships: 'cargo' }];
+  const jobs = [
+    { move: 'arrival', name: 'EARLY BIRD', where: 'Berth 8', grt: 1, time: now - 4 * H, status: 'firmed' },
+    { move: 'arrival', name: 'LIVORNO EXPRESS', where: 'Sea to Berth 8', grt: 41286, time: now - 3 * H, status: 'firmed' },
+  ];
+  const dp = { fetched: new Date(now).toISOString(), rows: [['VESSEL', 'ETA | ETD'], ['LIVORNO EXPRESS', 'Thu | 2026 Dec 10 | 0800\nThu | 2026 Dec 10 | 2300']] };
+  // LIVORNO EXPRESS heard alongside in the harbour (AIS type 70 = "cargo"); EARLY BIRD never heard
+  const vessels = { 2: { mmsi: 2, name: 'LIVORNO EXPRESS', type: 70, fixes: [[now - H, 45.26, -66.07, 0, 0]] } };
+  const s = buildState({ vessels }, [], berths, now, true, { jobs, mapping: { 'BERTH 8': 'rodney' } }, dp);
+  const liv = s.calls.find((c) => c.name === 'LIVORNO EXPRESS');
+  assert.equal(liv.kind, 'container');
+  assert.equal(liv.berth, 'rodney');
+  assert.ok(!s.calls.some((c) => c.berth === 'longwharf'), 'no container ship sent to Long Wharf');
 });

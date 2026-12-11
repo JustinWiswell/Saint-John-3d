@@ -509,7 +509,7 @@ export function shuntMotion(move, A, L, o = {}) {
  * container ship calls. Per call (estimates): export boxes arrive by truck and train over the
  * days before the ship, cranes lift the import boxes off and then load the exports, and the
  * imports leave over the days after.
- * cfg: { baseBoxes, movesPerCall, cranes, movesPerCranePerHour, gateDays, bigShipLength, cranesBigShip }
+ * cfg: { baseBoxes, movesPerCall, cranes, gateDays, bigShipLength, cranesBigShip }
  */
 export function terminalPlan(schedule, cfg = {}) {
   const base = cfg.baseBoxes ?? 700;
@@ -517,7 +517,6 @@ export function terminalPlan(schedule, cfg = {}) {
   const half = moves / 2;
   const gate = (cfg.gateDays ?? 3) * 86400;
   const cranes = cfg.cranes ?? 3;
-  const rate = cfg.movesPerCranePerHour ?? 25;
   const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
   // longer ships (real length where we know it) have room for one more crane along their bays
   const cranesFor = (c) => ((c.size?.length || 0) >= (cfg.bigShipLength ?? 250) ? (cfg.cranesBigShip ?? cranes + 1) : cranes);
@@ -526,9 +525,10 @@ export function terminalPlan(schedule, cfg = {}) {
     const a = c.arrive + 1800;
     const b = Math.max(a + 3600, c.depart - 1800);
     const n = cranesFor(c);
-    const need = moves / (n * rate) * 3600; // hours of crane work for this call
-    const end = Math.min(b, a + need);
-    return { a, mid: (a + end) / 2, end, n };
+    // The cranes work the ship for its whole stay (Justin, Dec 11: a ship alongside with idle
+    // cranes looks wrong): the call's moves are spread over the time alongside, so a long stay
+    // just means a gentler pace (the crane cycle stays the same, so they never look idle).
+    return { a, mid: (a + b) / 2, end: b, n };
   };
   return {
     work,

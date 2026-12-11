@@ -171,10 +171,12 @@ test('craneLayout: every crane at the main berth takes its turn', async () => {
   // a crane whose boom can't reach across the ship is left out when another can go
   const wide = craneLayout([0, 45, 90, 135], [{ centre: 45, n: 3, f: 1, beam: 45 }], { spacing: 45, reach: [44, 65, 65, 65] });
   assert.deepEqual(wide.map((c) => c.job), [-1, 0, 0, 0]);
-  // ships 250 m and longer are worked by four cranes, so they finish sooner
+  // ships 250 m and longer are worked by four cranes; every ship is worked for its whole stay
+  // (until half an hour before it sails), never left idle alongside
   const plan = terminalPlan({ around: () => [] }, { cranes: 3 });
   const call = (length) => ({ arrive: 0, depart: 3 * 86400, size: { length, beam: 40 } });
   assert.equal(plan.work(call(200)).n, 3);
   assert.equal(plan.work(call(272)).n, 4);
-  assert.ok(plan.work(call(272)).end < plan.work(call(200)).end);
+  assert.equal(plan.work(call(200)).end, 3 * 86400 - 1800);
+  assert.equal(plan.work(call(272)).a, 1800);
 });

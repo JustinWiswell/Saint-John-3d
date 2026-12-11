@@ -183,6 +183,46 @@ const SCALE = new THREE.Matrix4();
 const BOX_COLOURS = [0xb3261e, 0x1f6feb, 0x2e8b57, 0xe0b43a, 0x7a4a32, 0x6b6f76, 0xd9822b, 0x14417a, 0xe8e8e8, 0x3c8dbc];
 const BOX = new THREE.Matrix4();
 
+/**
+ * How far to move a ship sideways so its hull stays clear of land and quays (Justin, Dec 11: a
+ * moored ship rising on the tide showed the terminal's concrete cutting through its side).
+ * Samples both sides of the hull, 2 m out (fenders); anything higher than both the water and
+ * mean sea level counts as land (exposed mud at low tide doesn't). If one side touches land, the
+ * ship steps away from it a metre at a time, up to 40 m. Returns [dx, dz].
+ */
+const LAND_CACHE = new WeakMap();
+export function clearOfLand(owner, x, z, ang, L, B, sea) {
+  const key = `${Math.round(x)},${Math.round(z)},${ang.toFixed(2)},${Math.round(L)},${Math.round(B)},${sea.toFixed(1)}`;
+  const was = LAND_CACHE.get(owner);
+  if (was && was.key === key) return was.off;
+  const cx = Math.cos(ang); const cz = -Math.sin(ang); // bow
+  const sx = Math.sin(ang); const sz = Math.cos(ang); // the ship's +z side
+  const high = Math.max(sea + 0.4, 1);
+  const hits = (ox, oz, side) => {
+    let n = 0;
+    for (const u of [-0.47, -0.3, -0.1, 0.1, 0.3, 0.45]) {
+      for (const w of [0.5, 0.25]) {
+        const px = x + ox + cx * u * L + sx * side * (B * w + (w === 0.5 ? 2 : 0));
+        const pz = z + oz + cz * u * L + sz * side * (B * w + (w === 0.5 ? 2 : 0));
+        if (ground.heightAt(px, pz) > high) n++;
+      }
+    }
+    return n;
+  };
+  let off = [0, 0];
+  const a = hits(0, 0, 1);
+  const b = hits(0, 0, -1);
+  if (a || b) {
+    const dir = a > b ? -1 : 1; // step away from the side with more land
+    for (let d = 1; d <= 40; d++) {
+      const ox = sx * dir * d; const oz = sz * dir * d;
+      if (!hits(ox, oz, 1) && !hits(ox, oz, -1)) { off = [ox, oz]; break; }
+    }
+  }
+  LAND_CACHE.set(owner, { key, off });
+  return off;
+}
+
 class Ship {
   /** load(c, t) -> 0..1: how full the deck is (container ships; boxes drawn one by one). */
   constructor(layer, { name, kind, length, beam, solve, describe, facts, load, colour }) {
@@ -244,7 +284,13 @@ class Ship {
         px -= Math.cos(st.bh + Math.PI / 2) * off;
         pz += Math.sin(st.bh + Math.PI / 2) * off;
       }
-      this.mesh.matrix.makeRotationY(ang).multiply(SCALE.makeScale(sx, sy, sz)).setPosition(px, sea, pz);
+    }
+    if (this.kind !== 'ferry') {
+      const [ox, oz] = clearOfLand(this, px, pz, ang, z?.length || this.length, z?.beam || this.beam, sea);
+      px += ox; pz += oz;
+    }
+    if (z && (z.length !== this.length || z.beam !== this.beam)) {
+      this.mesh.matrix.makeRotationY(ang).multiply(SCALE.makeScale(z.length / this.length, sy, z.beam / this.beam)).setPosition(px, sea, pz);
     } else this.mesh.matrix.makeRotationY(ang).setPosition(px, sea, pz);
     this.hull = { x: px, z: pz, ang, length: z?.length || this.length };
     this.mesh.matrixWorldNeedsUpdate = true;
@@ -359,7 +405,12 @@ class AisShip extends Ship {
     const k = aisKind(v.type);
     // a ship that is also on the port's lists: same model as there (boxes on a container ship)
     const call = (layer.liveCalls || []).find((c) => sameName(c.ship || c.name, v.name)) || null;
-    const kind = call && ['container', 'bulk', 'tanker', 'cargo'].includes(call.kind) && k.kind !== 'tug' && k.kind !== 'boat' ? call.kind : k.kind;
+    // AIS types only say "cargo" for a box ship: DP World's list (container ships only) or a
+    // pilot job to the container berth says it's a container ship (LIVORNO EXPRESS, Dec 11)
+    const ship = k.kind !== 'tug' && k.kind !== 'boat';
+    const kind = !ship ? k.kind
+      : call?.kind === 'container' || layer.onContainerList(v.name) ? 'container'
+        : call && ['bulk', 'tanker', 'cargo'].includes(call.kind) ? call.kind : k.kind;
     const [dl, db] = AIS_DEFAULT[k.kind] || AIS_DEFAULT.boat;
     const length = v.length || call?.size?.length || dl;
     const beam = v.beam || call?.size?.beam || db;
@@ -405,9 +456,11 @@ class AisShip extends Ship {
     const ang = ((90 - st.hdg) * Math.PI) / 180;
     this.ang = ang;
     const sea = this.layer.seaY || 0;
-    this.mesh.matrix.makeRotationY(ang).setPosition(st.x, sea, st.z);
+    const [ox, oz] = clearOfLand(this, st.x, st.z, ang, this.length, this.beam, sea);
+    this.pos.x = st.x + ox; this.pos.z = st.z + oz;
+    this.mesh.matrix.makeRotationY(ang).setPosition(this.pos.x, sea, this.pos.z);
     this.mesh.matrixWorldNeedsUpdate = true;
-    this.hull = { x: st.x, z: st.z, ang, length: this.length };
+    this.hull = { x: this.pos.x, z: this.pos.z, ang, length: this.length };
     if (this.kind === 'container' && this.call) this.updateDeck({ c: this.call }, t, this.length, this.beam, 1);
     else if (this.deck) this.deck.visible = false;
     if (this.highlight) {
@@ -442,7 +495,8 @@ class AisShip extends Ship {
     const v = this.v;
     const rows = [];
     const flag = flagOf(v.mmsi);
-    rows.push(['Type', `${this.k.label}${flag ? ` · ${flag} flag` : ''}`]);
+    const label = this.kind === 'container' ? `${kindLabel('container')} (on DP World's schedule)` : this.k.label;
+    rows.push(['Type', `${label}${flag ? ` · ${flag} flag` : ''}`]);
     if (v.length && v.beam) rows.push(['Size', `${Math.round(v.length)} m long, ${Math.round(v.beam)} m wide`]);
     const to = portName(v.dest);
     // a port code is spelled out, with the code alongside; free text is shown as sent
@@ -672,9 +726,9 @@ export class TrafficLayer {
       // empty between them. Simulated ships only fill in when the feed is stale or missing.
       if (type && !b.liveOnly && !realKinds.has(b.ships) && !liveFresh) {
         const sched = avoiding(berthSchedule(index, type, trip.T), together(realSched, liveSched));
-        schedules.set(b.id, liveSched ? latestOf([sched, liveSched]) : sched);
+        schedules.set(b.id, this.heardOnly(liveSched ? latestOf([sched, liveSched]) : sched));
         ships.push({ sched, type, kind: b.ships });
-      } else if (liveSched) schedules.set(b.id, liveSched);
+      } else if (liveSched) schedules.set(b.id, this.heardOnly(liveSched));
       else if (liveFresh && type) schedules.set(b.id, realSchedule([], trip.T)); // no real calls: berth stays empty
       for (const sh of ships) this.addBerthShip(b, path, trip, sh);
       // no made-up tugs: the real ones come from the harbour AIS receiver (Justin, Dec 11)
@@ -875,6 +929,14 @@ export class TrafficLayer {
     }
   }
 
+  /** True if this ship is on DP World's container schedule or the pilot board sends it to Berth 8. */
+  onContainerList(name) {
+    if (!name || !this.live) return false;
+    const rows = this.live.dpworld?.rows || [];
+    if (rows.slice(1).some((r) => sameName(r[0], name))) return true;
+    return (this.live.pilotJobs || []).some((j) => /\bBERTH 8\b|RODNEY|DP WORLD/i.test(j.where || '') && sameName(j.name, name));
+  }
+
   /** True if the harbour receiver is hearing (as of the clock, or of now for a time ahead of now). */
   aisWorking() {
     return !!this.ais && this.ais.covers(Math.min(this.now(), Date.now()));
@@ -896,6 +958,17 @@ export class TrafficLayer {
     const since = this.localToMs(c.arrive) - 12 * 3600e3;
     const until = Math.min(t, Date.now());
     if (until < since) return false;
+    // asked many times a frame (ships, cranes, trucks): remember answers for a few seconds
+    const key = `${name}|${c.arrive}|${Math.floor(until / 5000)}|${this.ais.vessels.size}`;
+    const memo = (this.heardMemo ||= new Map());
+    if (memo.has(key)) return memo.get(key);
+    if (memo.size > 2000) memo.clear();
+    const val = this.heardScan(name, since, until);
+    memo.set(key, val);
+    return val;
+  }
+
+  heardScan(name, since, until) {
     for (const v of this.ais.vessels.values()) {
       if (!v.name || !sameName(v.name, name)) continue;
       for (let i = v.fixes.length - 1; i >= 0; i--) {
@@ -904,6 +977,25 @@ export class TrafficLayer {
       }
     }
     return false;
+  }
+
+  /**
+   * A berth's schedule as the cranes, terminal tractors, trucks and container train see it: only
+   * calls whose ship is drawn (see preferHeard), so nothing works a ship that isn't there
+   * (Justin, Dec 11: cranes kept working an empty berth while MSC Zonda was still at sea).
+   */
+  heardOnly(sched) {
+    const ok = (c, t) => !c || !c.real || this.wouldShow(c, t);
+    return {
+      ...sched,
+      at(t) { const c = sched.at?.(t); return c && ok(c, t) ? c : null; },
+      latest(t) {
+        let c = sched.latest(t);
+        for (let k = 0; c && !ok(c, t) && k < 50; k++) c = sched.latest(c.start - 1);
+        return c && ok(c, t) ? c : null;
+      },
+      around(a, b) { return sched.around(a, b).filter((c) => ok(c, b)); },
+    };
   }
 
   /** Would this listed call be drawn at local time tSec (for the ship hops and the clock's reach)? */
