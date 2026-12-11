@@ -211,6 +211,8 @@ export class TaxLayer {
     this.on = on;
     if (on) this.build();
     if (this.heat) this.heat.visible = on;
+    // the raised lots would clip through the buildings: hide them while the layer is on
+    this.world?.setBuildingsHidden?.(on && !!this.heat);
   }
 
   get visible() { return !!this.heat?.visible; }
