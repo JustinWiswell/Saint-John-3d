@@ -782,13 +782,34 @@ export class TrafficLayer {
     let r = this.shipRange;
     // real boats heard in the harbour: the clock can go back as far as their reports do
     const a = this.ais?.first;
-    if (a != null) r = { min: Math.min(r?.min ?? Date.now(), a), max: Math.max(r?.max ?? Date.now(), Date.now()) };
+    if (a != null) r = { min: Math.min(r?.min ?? Date.now(), a), max: Math.max(this.heardMax() ?? r?.max ?? Date.now(), Date.now()) };
     const c = this.dataLimit;
     if (!r || !c) return r || null;
     const min = Math.max(r.min, c.min);
     const max = Math.min(r.max, c.max);
     return { min, max, tideEnd: c.max < r.max, tideStart: c.min > r.min };
   }
+  /**
+   * While the harbour receiver works, the clock reaches ahead only as far as the last sailing of
+   * a ship it has heard (ships not heard yet aren't drawn, so there is nothing to see past that).
+   * null = receiver not working (the schedules' own reach applies). Worked out every 20 s.
+   */
+  heardMax() {
+    const now = Date.now();
+    if (this.heardMaxAt && now - this.heardMaxAt < 20000) return this.heardMaxVal;
+    this.heardMaxAt = now;
+    let max = null;
+    if (this.ais && this.ais.covers(now)) {
+      max = now;
+      for (const c of [...(this.liveCalls || []), ...(this.realCalls || [])]) {
+        const d = this.localToMs(c.depart);
+        if (d > max && this.heardFor(c, now)) max = d;
+      }
+    }
+    this.heardMaxVal = max;
+    return max;
+  }
+
   /** Other real data the clock must stay inside ({ min, max } ms, or null). */
   limitTo(span) { this.dataLimit = span; }
 
@@ -827,21 +848,67 @@ export class TrafficLayer {
   }
 
   /**
-   * Real boats heard on AIS win over the schedules: a listed ship that is also being heard is
-   * drawn once, where AIS puts it.
+   * Real boats heard on AIS win over the schedules. While the harbour receiver is working:
+   * - a listed ship that hasn't been heard in the harbour yet isn't drawn at all (Justin, Dec 11:
+   *   MSC Zonda was drawn at its berth while still at sea); it appears once the receiver hears it;
+   * - a listed ship that is being heard is drawn once, where AIS puts it;
+   * - one that was heard and has since gone quiet is placed from its schedule.
+   * If the receiver isn't working (Open Waters and the site's copy both out of reach, or nothing
+   * heard for a while), or the clock is before it started, listed ships are drawn from their
+   * schedules as before.
    */
   preferHeard() {
     const heard = [];
     for (const v of this.aisShips.values()) if (v.mesh.visible && v.v.name) heard.push(v.v.name);
+    const t = this.now();
+    const working = this.aisWorking();
     for (const v of this.vehicles) {
       if (!v.isShip || v.isAis) continue;
-      const hide = (heard.length && v.state?.c?.live && heard.some((n) => sameName(n, v.state.c.ship || v.name)));
+      const c = v.state?.c;
+      if (!c?.real) continue;
+      const hide = (working && !this.heardFor(c, t)) || (heard.length && heard.some((n) => sameName(n, c.ship || v.name)));
       if (hide && v.mesh.visible) {
         v.mesh.visible = false;
         v.pos.offMap = true;
         if (v.deck) v.deck.visible = false;
       }
     }
+  }
+
+  /** True if the harbour receiver is hearing (as of the clock, or of now for a time ahead of now). */
+  aisWorking() {
+    return !!this.ais && this.ais.covers(Math.min(this.now(), Date.now()));
+  }
+
+  /** A moment given in local seconds (as calls carry them), as ms. */
+  localToMs(sec) {
+    const n = Date.now(); // not the sim clock: now() reads the range, which uses this
+    return n + (sec - localSeconds(n)) * 1000;
+  }
+
+  /**
+   * True if the harbour receiver heard this listed ship by time t (ms, capped at now), from
+   * half a day before its arrival on.
+   */
+  heardFor(c, t) {
+    const name = c.ship || c.name;
+    if (!this.ais || !name) return false;
+    const since = this.localToMs(c.arrive) - 12 * 3600e3;
+    const until = Math.min(t, Date.now());
+    if (until < since) return false;
+    for (const v of this.ais.vessels.values()) {
+      if (!v.name || !sameName(v.name, name)) continue;
+      for (let i = v.fixes.length - 1; i >= 0; i--) {
+        const ft = v.fixes[i].t;
+        if (ft <= until) { if (ft >= since) return true; break; }
+      }
+    }
+    return false;
+  }
+
+  /** Would this listed call be drawn at local time tSec (for the ship hops and the clock's reach)? */
+  wouldShow(c, tSec) {
+    return !this.aisWorking() || this.heardFor(c, this.localToMs(tSec));
   }
 
   /**
@@ -857,6 +924,7 @@ export class TrafficLayer {
       for (const f of v.fixes) if (f.t <= t && f.t > last) last = f.t;
     }
     const src = c.dpworld ? 'the DP World schedule' : c.report ? "the port's daily report" : c.pilot ? 'the pilot board' : 'the schedule';
+    if (!this.aisWorking()) return ['AIS', `The harbour receiver isn't being heard right now, so placed from ${src}`];
     if (!last) return ['AIS', `Not heard by the harbour receiver yet, so placed from ${src}`];
     return ['AIS', `Last heard ${fmtMs(last)} (${ago(t - last)}); not heard since, so placed from ${src}`];
   }
