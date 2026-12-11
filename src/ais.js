@@ -1,0 +1,306 @@
+// Real boats in Saint John harbour from AIS, read straight from the free Open Waters AIS service
+// (https://openwaters.io/ais/), which a volunteer receiver in uptown Saint John feeds since
+// Dec 11 2026 ("Uptown Saint John" station). No key, no account: the phone asks Open Waters
+// directly (it allows any web page to). Personal, non-commercial use; credit shown on screen.
+//
+// On load: every vessel heard in the harbour in the last day, with its track (so the time lever
+// can replay where it really was). Then a fresh look every 10 seconds while the page is open.
+// Positions between reports are drawn in a straight line between them; past the newest report a
+// moving boat carries on at its reported speed for up to a minute (AIS reports come every few
+// seconds to a few minutes), so live boats glide instead of jumping.
+
+import { liveUrls, fetchFirst } from './live-data.js';
+
+export const AIS_API = 'https://ais.openwaters.io';
+export const AIS_CREDIT = { text: 'Open Waters AIS', href: 'https://openwaters.io/ais/' };
+export const STATION = 'station:ed25519:-nO9mHp9kQbgSTEwwXDxwBNnoWhGA_fRhuJVESqGjAU';
+export const STATION_PAGE = `https://openwaters.io/ais/stations/${STATION}`;
+/** Harbour, Courtenay Bay and the approach past Partridge Island: [minLat, minLon, maxLat, maxLon]. */
+export const HARBOUR = [45.15, -66.25, 45.32, -65.95];
+const HISTORY_H = 24;
+const SNAPSHOT_MS = 5 * 60e3; // the site's copy is refreshed every 15 minutes
+const POLL_MS = 10000;
+const MIN = 60e3;
+
+/** ITU ship type -> the model the map draws, and a plain name. */
+export function aisKind(type) {
+  const n = Number(type) || 0;
+  if (n === 31 || n === 32 || n === 52) return { kind: 'tug', label: 'Tug' };
+  if (n === 50) return { kind: 'boat', label: 'Pilot boat', colour: 0xe0662a };
+  if (n === 51) return { kind: 'boat', label: 'Search and rescue', colour: 0xc62828 };
+  if (n === 53) return { kind: 'boat', label: 'Port tender', colour: 0x2b4c7e };
+  if (n === 54) return { kind: 'boat', label: 'Anti-pollution vessel', colour: 0x2e7d32 };
+  if (n === 55) return { kind: 'boat', label: 'Law enforcement', colour: 0x263238 };
+  if (n === 33) return { kind: 'boat', label: 'Dredger', colour: 0x8d6e63 };
+  if (n === 30) return { kind: 'boat', label: 'Fishing boat', colour: 0x546e7a };
+  if (n === 36 || n === 37) return { kind: 'boat', label: n === 36 ? 'Sailboat' : 'Pleasure craft', colour: 0xf2f2f0 };
+  if (n >= 60 && n <= 69) return { kind: 'ferry', label: 'Passenger ship' };
+  if (n >= 70 && n <= 79) return { kind: 'cargo', label: 'Cargo ship' };
+  if (n >= 80 && n <= 89) return { kind: 'tanker', label: 'Tanker' };
+  return { kind: 'boat', label: 'Vessel', colour: 0x6b6f76 };
+}
+
+const num = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
+/** AIS sends 511 for "no heading" and 360 for "no course". */
+const hdgOf = (h) => { const n = num(h); return n == null || n >= 360 ? null : n; };
+const cogOf = (c) => { const n = num(c); return n == null || n >= 360 ? null : n; };
+
+/** Shortest-way blend between two compass headings (degrees). */
+function mixDeg(a, b, u) {
+  const d = ((b - a + 540) % 360) - 180;
+  return (a + d * u + 360) % 360;
+}
+
+export class HarbourAis {
+  /** origin: map.json origin ({ lat, lon, mLat, mLon }), to turn lat/lon into map metres. */
+  constructor(origin, { fetchImpl } = {}) {
+    this.origin = origin;
+    this.vessels = new Map(); // mmsi -> vessel
+    this.fetch = fetchImpl || ((u) => fetch(u, { cache: 'no-store', signal: AbortSignal.timeout(15000) }));
+    this.ok = false;
+    this.lastPoll = 0;
+    this.listeners = new Set();
+  }
+
+  xz(lat, lon) {
+    const o = this.origin;
+    return [(lon - o.lon) * o.mLon, -(lat - o.lat) * o.mLat];
+  }
+
+  async getJson(path) {
+    const res = await this.fetch(AIS_API + path);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.json();
+  }
+
+  /** Load the last day and start listening. Resolves true if Open Waters answered. */
+  async start() {
+    try {
+      const list = await this.getJson(`/v1/vessels?bbox=${HARBOUR.join(',')}&max_age=${HISTORY_H}h`);
+      for (const f of list.features || []) this.absorb(f);
+      this.ok = true;
+    } catch (err) {
+      console.warn('Open Waters AIS not reachable, using the map site\u2019s copy', err);
+      return this.startSnapshot();
+    }
+    this.emit();
+    // tracks for the time lever, a few at a time (Open Waters allows 120 requests a minute)
+    const ids = [...this.vessels.keys()];
+    const work = async () => {
+      while (ids.length) {
+        const m = ids.shift();
+        await this.details(m);
+        try { this.absorbTrack(m, await this.getJson(this.trackPath(m))); } catch { /* keep its latest report only */ }
+      }
+    };
+    Promise.all([work(), work(), work()]).then(() => { this.tracksLoaded = true; this.emit(); });
+    this.timer = setInterval(() => { if (!document.hidden) this.poll(); }, POLL_MS);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - this.lastPoll > POLL_MS) this.poll(); });
+    return true;
+  }
+
+  /**
+   * For phones that can't reach Open Waters (strict work networks turn away outside sites): the
+   * copy of the last day that a GitHub Action saves on the map's own site every 15 minutes
+   * (scripts/ais-snapshot.mjs), read again every 5 minutes. Same boats, just less live.
+   */
+  async startSnapshot(urls = liveUrls('ais.json')) {
+    const read = async () => {
+      this.lastPoll = Date.now();
+      const s = await fetchFirst(urls, { cache: 'no-cache' }, 15000);
+      if (!s?.list) return false;
+      this.absorbSnapshot(s);
+      return true;
+    };
+    if (!(await read())) return false;
+    this.ok = true;
+    this.snapshot = true;
+    this.tracksLoaded = true;
+    this.emit();
+    this.timer = setInterval(() => { if (!document.hidden) read().catch(() => {}); }, SNAPSHOT_MS);
+    return true;
+  }
+
+  absorbSnapshot(s) {
+    for (const f of s.list.features || []) this.absorb(f);
+    for (const [m, p] of s.details || []) this.vessel(m, p);
+    for (const [m, t] of s.tracks || []) this.absorbTrack(m, t);
+    this.emit();
+  }
+
+  /**
+   * Name, type and size: the area list often leaves them out (AIS sends them in separate, rarer
+   * messages), but the vessel's own record has them. Asked once per vessel.
+   */
+  async details(mmsi) {
+    const v = this.vessels.get(mmsi);
+    if (!v || v.detailsAsked || (v.name && v.type && v.length)) return;
+    v.detailsAsked = true;
+    try {
+      const f = await this.getJson(`/v1/vessels/${mmsi}`);
+      this.vessel(mmsi, f.properties || {});
+      this.emit();
+    } catch { /* drawn from what the reports say */ }
+  }
+
+  trackPath(mmsi) {
+    const to = new Date();
+    const from = new Date(to - HISTORY_H * 3600e3);
+    return `/v1/vessels/${mmsi}/track?from=${from.toISOString()}&to=${to.toISOString()}&interval=0&limit=1000`;
+  }
+
+  async poll() {
+    this.lastPoll = Date.now();
+    try {
+      const list = await this.getJson(`/v1/vessels?bbox=${HARBOUR.join(',')}&max_age=30m`);
+      const fresh = [];
+      for (const f of list.features || []) { if (!this.vessels.has(f.properties?.mmsi || f.id)) fresh.push(f.properties?.mmsi || f.id); this.absorb(f); }
+      this.ok = true;
+      // a boat new to the harbour: fetch the rest of its day's track too
+      for (const m of fresh) this.details(m).then(() => this.getJson(this.trackPath(m))).then((t) => this.absorbTrack(m, t)).catch(() => {});
+      if (fresh.length) this.emit();
+    } catch {
+      this.ok = false;
+    }
+  }
+
+  onChange(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
+  emit() { for (const fn of this.listeners) fn(this); }
+
+  vessel(mmsi, p = {}) {
+    let v = this.vessels.get(mmsi);
+    if (!v) { v = { mmsi, fixes: [] }; this.vessels.set(mmsi, v); }
+    const set = (k, val) => { if (val != null && val !== '' && val !== 0) v[k] = typeof val === 'string' ? val.trim() : val; };
+    set('name', p.name || p.particulars?.registered_name);
+    set('type', p.type);
+    set('dest', p.destination);
+    set('source', p.source);
+    set('callsign', p.callsign);
+    set('flag', p.flag);
+    set('draught', p.draught);
+    const L = num(p.length) || (num(p.to_bow) || 0) + (num(p.to_stern) || 0);
+    const B = num(p.beam) || (num(p.to_port) || 0) + (num(p.to_starboard) || 0);
+    if (L > 2) v.length = L;
+    if (B > 1) v.beam = B;
+    // where the AIS antenna sits: the hull's middle is (bow - stern)/2 ahead of it
+    if (num(p.to_bow) != null && num(p.to_stern) != null && p.to_bow + p.to_stern > 2) {
+      v.ahead = (p.to_bow - p.to_stern) / 2;
+      v.right = ((num(p.to_starboard) || 0) - (num(p.to_port) || 0)) / 2;
+    }
+    return v;
+  }
+
+  addFix(v, t, lat, lon, sog, cog, hdg) {
+    if (!(t > 0) || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    const [x, z] = this.xz(lat, lon);
+    const f = { t, x, z, sog: num(sog), cog: cogOf(cog), hdg: hdgOf(hdg) };
+    const a = v.fixes;
+    if (!a.length || t > a[a.length - 1].t) a.push(f);
+    else if (!a.some((q) => q.t === t)) { a.push(f); a.sort((p, q) => p.t - q.t); } else return;
+    v.heard = Math.max(v.heard || 0, t);
+    // keep a day and a bit
+    const cut = Date.now() - (HISTORY_H + 2) * 3600e3;
+    while (a.length > 2 && a[0].t < cut) a.shift();
+  }
+
+  /** A GeoJSON feature from /v1/vessels (the newest report of one vessel). */
+  absorb(f) {
+    const p = f.properties || {};
+    const mmsi = p.mmsi || f.id;
+    if (!mmsi) return;
+    const v = this.vessel(mmsi, p);
+    const [lon, lat] = f.geometry?.coordinates || [];
+    this.addFix(v, Date.parse(p.seen), lat, lon, p.sog, p.cog, p.heading);
+  }
+
+  /** A track from /v1/vessels/{mmsi}/track: a line with times, speeds, courses and headings. */
+  absorbTrack(mmsi, tr) {
+    const f = tr?.type === 'FeatureCollection' ? tr.features?.[0] : tr;
+    const p = f?.properties || {};
+    const c = f?.geometry?.coordinates || [];
+    const times = p.times || [];
+    const v = this.vessel(mmsi, { name: p.name });
+    c.forEach(([lon, lat], i) => this.addFix(v, Date.parse(times[i]), lat, lon, p.sog?.[i], p.cog?.[i], p.heading?.[i]));
+    this.emit();
+  }
+
+  /** Earliest moment we have any report for (ms), or null. */
+  get first() {
+    let t = Infinity;
+    for (const v of this.vessels.values()) if (v.fixes.length) t = Math.min(t, v.fixes[0].t);
+    return t < Infinity ? t : null;
+  }
+
+  /** True if the receiver was hearing the harbour around time t (ms): real boats replace pretend ones. */
+  covers(t) {
+    const f = this.first;
+    if (f == null || t < f) return false;
+    if (t > Date.now() + 5 * MIN) return false; // the future: no reports yet
+    if (t >= Date.now() - 10 * MIN) return this.ok || Date.now() - this.newest() < 15 * MIN;
+    return true;
+  }
+
+  newest() {
+    let t = 0;
+    for (const v of this.vessels.values()) t = Math.max(t, v.heard || 0);
+    return t;
+  }
+
+  /**
+   * Where vessel v was at time t (ms): { x, z, hdg (deg), sog, heard } with x, z at the middle of
+   * the hull, or null if it wasn't being heard then.
+   * Between two reports it moves in a straight line (if they're under 20 minutes apart; a boat
+   * lying still is held for up to 2 hours between reports). After the last report a moving boat
+   * carries on along its course for up to a minute, a still one stays put for up to 2 hours.
+   */
+  stateAt(v, t) {
+    const a = v.fixes;
+    if (!a.length || t < a[0].t - 30e3) return null;
+    // the report at or before t
+    let lo = 0; let hi = a.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (a[mid].t <= t) lo = mid; else hi = mid - 1; }
+    const p = a[lo];
+    const q = a[lo + 1];
+    const still = (f) => (f.sog ?? 0) < 0.6;
+    let x; let z; let hdg; let sog = p.sog;
+    const dir = (f, g) => f.hdg ?? (g && Math.hypot(g.x - f.x, g.z - f.z) > 3 ? (Math.atan2(g.x - f.x, -(g.z - f.z)) * 180) / Math.PI : f.cog);
+    if (t < p.t) { x = p.x; z = p.z; hdg = dir(p, q); }
+    else if (q && q.t - p.t < (still(p) && still(q) ? 120 : 20) * MIN) {
+      const u = (t - p.t) / (q.t - p.t);
+      x = p.x + (q.x - p.x) * u;
+      z = p.z + (q.z - p.z) * u;
+      const h1 = dir(p, q);
+      const h2 = q.hdg ?? q.cog ?? h1;
+      hdg = h1 != null && h2 != null ? mixDeg(h1, h2, u) : h1 ?? h2;
+      sog = p.sog != null && q.sog != null ? p.sog + (q.sog - p.sog) * u : p.sog;
+    } else {
+      const dt = t - p.t;
+      if (still(p) ? dt > 120 * MIN : dt > 3 * MIN) return null; // not heard since: gone quiet or out of range
+      x = p.x; z = p.z;
+      hdg = p.hdg ?? p.cog ?? (lo > 0 ? dir(a[lo - 1], p) : null);
+      if (!still(p) && p.cog != null && p.sog != null) {
+        const s = Math.min(dt, 60e3) / 1000 * p.sog * 0.5144; // knots -> m/s, at most a minute ahead
+        const r = (p.cog * Math.PI) / 180;
+        x += Math.sin(r) * s;
+        z -= Math.cos(r) * s;
+      }
+    }
+    if (hdg == null && v.lastHdg != null) hdg = v.lastHdg;
+    if (hdg != null) v.lastHdg = hdg;
+    // antenna -> middle of the hull
+    if (v.ahead || v.right) {
+      const r = ((hdg ?? 0) * Math.PI) / 180;
+      x += Math.sin(r) * (v.ahead || 0) + Math.cos(r) * (v.right || 0);
+      z += -Math.cos(r) * (v.ahead || 0) + Math.sin(r) * (v.right || 0);
+    }
+    return { x, z, hdg: hdg ?? 0, sog: sog ?? 0, heard: p.t };
+  }
+}
+
+/** Names as the schedules write them: "CMA CGM SURABAYA" vs "CGM SURABAYA 0MX4N". */
+export function sameName(a, b) {
+  const n = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const x = n(a); const y = n(b);
+  if (!x || !y || x.length < 4 || y.length < 4) return false;
+  return x === y || x.includes(y) || y.includes(x);
+}

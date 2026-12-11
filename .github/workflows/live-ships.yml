@@ -5,8 +5,8 @@ name: Live ships
 # headless browser (container ships about two weeks ahead; credit DP World).
 # Every 15 minutes: read the Atlantic Pilotage Authority's public board, ask the free Open Waters AIS feed (no key, no account) which ships it hears
 # around the Bay of Fundy, remember them, work out which are in Port Saint John
-# (scripts/live-ships.mjs), and publish ships.json on the live-data branch. The app reads it from
-# raw.githubusercontent.com; if it is missing or more than 24 hours old, the app shows simulated
+# (scripts/live-ships.mjs), and publish ships.json (+ tides.json, ais.json) on the live-data branch
+# and in the site's live/ folder. The app reads the site's copy first, raw.githubusercontent.com second; if it is missing or more than 24 hours old, the app shows simulated
 # ships instead.
 # Note: GitHub only runs schedules from the repository's default branch.
 
@@ -22,6 +22,7 @@ on:
       - scripts/dpworld-schedule.mjs
       - scripts/port-report.mjs
       - scripts/tides.mjs
+      - scripts/ais-snapshot.mjs
       - .github/workflows/live-ships.yml
 
 permissions:
@@ -74,6 +75,12 @@ jobs:
         run: node scripts/tides.mjs out/tides.json prev-tides.json
         continue-on-error: true
 
+      # A copy of the last day of the harbour AIS receiver, for phones that can't reach Open Waters
+      # (strict work networks); the app reads it from the site's live/ais.json (src/ais.js).
+      - name: Harbour AIS copy
+        run: node scripts/ais-snapshot.mjs out/ais.json
+        continue-on-error: true
+
       - name: Publish to the live-data branch
         run: |
           cd out
@@ -86,5 +93,28 @@ jobs:
           git commit -qm "Live ships $(date -u +%FT%RZ)"
           # one commit only, so the branch never grows
           git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" live-data
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      # The same files on the map's own site (gh-pages live/), so phones on strict work networks
+      # never have to reach another site (raw.githubusercontent.com showed "unauthorized download"
+      # on Justin's work phone). Retries if a site deploy pushed at the same moment.
+      - name: Publish to the site (live/)
+        run: |
+          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git clone -q --depth 1 --branch gh-pages "$remote" pages
+          cd pages
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          mkdir -p live
+          for f in ships.json tides.json ais.json; do [ -f "../out/$f" ] && cp "../out/$f" live/; done
+          git add live
+          if git diff --cached --quiet; then echo "Nothing new"; exit 0; fi
+          git commit -qm "Live data $(date -u +%FT%RZ)"
+          for i in 1 2 3 4; do
+            git push -q origin gh-pages && exit 0
+            sleep $((i * 5)); git pull -q --rebase origin gh-pages
+          done
+          exit 1
         env:
           GITHUB_TOKEN: ${{ github.token }}

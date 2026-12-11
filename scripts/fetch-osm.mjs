@@ -20,7 +20,7 @@ import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
 import { streetGraph, snapShape } from './bus-snap.mjs';
 import { joinBridgeWays } from '../src/road-join.js';
-import { downloadTerrain, fitRoads, fitWater, encodeHeights, sampleDecks, maskRuns, TERRAIN_ATTRIBUTION } from './terrain.mjs';
+import { downloadTerrain, fitRoads, fitRails, fitWater, encodeHeightsJson, sampleDecks, maskRuns, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadNonna, bedOnGrid, BATHY_ATTRIBUTION } from './bathymetry.mjs';
 import { makeTides, TIDES_ATTRIBUTION } from './tides.mjs';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
@@ -178,6 +178,7 @@ try {
     return !insideRing(upriver, (cx / w.p.length) * 0.2, (cy / w.p.length) * 0.2);
   };
   const w = fitWater(terrain, map.water, { bed, tidal });
+  terrain.seabed = w.seabed; // the track is fitted later (fitRails) and leaves the harbour floor alone
   console.log(`Water levels: ${w.sea} sea/harbour areas at 0 m (${w.tidal} tidal), ${w.lakes} lakes and ponds at their own level, ${w.streams} streams on the ground; seabed: ${w.soundings} points from soundings, ${w.filled} filled between them`);
   if (bed) {
     const deep = [];
@@ -186,8 +187,8 @@ try {
     const q = (f) => deep[Math.floor(f * (deep.length - 1))]?.toFixed(1);
     console.log(`Seabed heights (m from mean water): min ${q(0)}, 10% ${q(0.1)}, median ${q(0.5)}, 90% ${q(0.9)}, max ${q(1)}`);
   }
-  await writeFile(join(root, 'public/data/terrain.bin'), encodeHeights(terrain.h));
-  map.terrain = { file: 'terrain.bin', x0: terrain.x0, z0: terrain.z0, cell, nx: terrain.nx, nz: terrain.nz, scale: 0.1, seabed: maskRuns(w.seabed), seabedFilled: maskRuns(w.seabed.map((v) => (v === 2 ? 1 : 0))) };
+  await writeFile(join(root, 'public/data/terrain.json'), encodeHeightsJson(terrain.h));
+  map.terrain = { file: 'terrain.json', x0: terrain.x0, z0: terrain.z0, cell, nx: terrain.nx, nz: terrain.nz, scale: 0.1, seabed: maskRuns(w.seabed), seabedFilled: maskRuns(w.seabed.map((v) => (v === 2 ? 1 : 0))) };
   map.attribution = `${map.attribution}; ${TERRAIN_ATTRIBUTION}`;
   if (bed) map.attribution = `${map.attribution}; ${BATHY_ATTRIBUTION}`;
   map.sources.push('hrdem');
@@ -327,6 +328,14 @@ try {
       traffic.decks = await sampleDecks(config.bbox, bridgeLines(traffic.rail.filter((r) => r.b), 'rail', 2.5), terrain);
     } catch (err) {
       console.warn(`Railway bridge deck heights unavailable: ${err.message}`);
+    }
+    // the ground along the track takes the lidar's track heights (terrain.json is written again)
+    try {
+      const moved = fitRails(terrain, traffic.rail, terrain.fine, traffic.decks || [], { seabed: terrain.seabed });
+      await writeFile(join(root, 'public/data/terrain.json'), encodeHeightsJson(terrain.h));
+      console.log(`Ground fitted to the railway track's lidar heights: ${moved} grid points moved`);
+    } catch (err) {
+      console.warn(`Ground not fitted to the railway track: ${err.message}`);
     }
   }
   const ttext = JSON.stringify(traffic);

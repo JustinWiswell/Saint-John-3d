@@ -12,6 +12,7 @@ import { createTelegraph } from './telegraph.js';
 import { localSeconds } from './traffic-sim.js';
 import { NeighbourhoodLabels } from './labels.js';
 import { Gulls } from './gulls.js';
+import { buildLandmarkBridges } from './landmark-bridges.js';
 import { Search } from './search.js';
 import { DetailedBuildingsLayer, LayersMenu, TransitLayer, VacantLayer } from './layers.js';
 import { BulkLayer } from './bulk.js';
@@ -66,6 +67,7 @@ let following = false; // camera follows the train
 const lastFollow = new THREE.Vector3();
 
 let labels = null; // neighbourhood names
+let mapOrigin = null; // map.json origin, for things placed by [lat, lon] once the traffic loads
 let mode = 'loading'; // loading | map | place | drive
 let view = 'driver'; // driver | chase
 
@@ -156,7 +158,7 @@ async function load() {
     if (done) break;
     chunks.push(value);
     got += value.length;
-    $('loading-label').textContent = `Downloading map… ${(got / 1e6).toFixed(1)} MB`;
+    $('loading-label').textContent = `Loading map… ${(got / 1e6).toFixed(1)} MB`;
     if (total) $('loading-bar').style.width = `${Math.min(30, (got / total) * 30)}%`;
   }
   const text = new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
@@ -174,6 +176,9 @@ async function load() {
   });
   if (data.origin) labels = new NeighbourhoodLabels(canvas, data.origin);
   try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
+  // the steel arch under the Reversing Falls road bridge (the rail truss comes with the railway decks)
+  mapOrigin = data.origin;
+  try { scene.add(buildLandmarkBridges(mapConfig.landmarkBridges?.list, data.origin, 'road')); } catch (err) { console.warn('No bridge steelwork', err); }
   setLook(localStorage.getItem('look') === 'basic' ? 'basic' : 'detailed');
   if (data.generated) $('data-date').textContent = `Data from ${data.generated.slice(0, 10)}.`;
   if (data.name) document.title = `${data.name} Digital Twin`;
@@ -193,7 +198,10 @@ async function load() {
 
 load().catch((err) => {
   console.error(err);
-  $('loading-label').textContent = `Could not load the map: ${err.message}`;
+  // Usually a strict work or school network turning the page's data away (nothing is saved to the
+  // phone, but some filters still refuse it), or no signal.
+  $('loading-label').textContent = 'The map couldn\u2019t load on this connection. Try again on another network (for example mobile data instead of work Wi\u2011Fi).';
+  $('loading-bar').style.width = '0%';
 });
 
 // ---------- map mode buttons ----------
@@ -218,7 +226,9 @@ let trafficLoading = null;
 function startTraffic() {
   if (!trafficLoading) {
     trafficLoading = Promise.all([traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`), tidesLoading])
-      .then(() => { traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', (traffic.realCalls || []).some((c) => traffic.range && c.arrive >= localSeconds(traffic.range.min) && c.arrive <= localSeconds(traffic.range.max))); return true; })
+      .then(() => {
+        try { scene.add(buildLandmarkBridges(mapConfig.landmarkBridges?.list, mapOrigin, 'rail')); } catch (err) { console.warn('No rail bridge steelwork', err); }
+        traffic.startAis(mapOrigin)?.then(() => updateTrafficClock()); traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', (traffic.realCalls || []).some((c) => traffic.range && c.arrive >= localSeconds(traffic.range.min) && c.arrive <= localSeconds(traffic.range.max))); return true; })
       .catch((err) => { console.warn('No traffic data', err); trafficLoading = null; return false; });
   }
   return trafficLoading;

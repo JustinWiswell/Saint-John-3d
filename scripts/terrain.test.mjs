@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gridFor, fillRings, fitWater, encodeHeights, sampleGrid, maskRuns } from './terrain.mjs';
+import { gridFor, fillRings, fitWater, encodeHeights, encodeHeightsJson, sampleGrid, maskRuns } from './terrain.mjs';
 
 const flat = (pts) => pts.flatMap(([x, north]) => [x * 10, north * 10]);
 
@@ -73,6 +73,29 @@ test('fitRoads: grid points beside a street take its lidar height, a driveway gi
   assert.deepEqual(row(4), [10, 10, 10, 10, 10]); // the bridge doesn't touch the ground
 });
 
+test('fitRails: track fits the ground after the streets; a bridge only where the lidar ground is the track (filled in)', async () => {
+  const { fitRoads, fitRails } = await import('./terrain.mjs');
+  // 9 columns x 5 rows of 20 m cells, all at 10 m; row j is at north 80 - 20 j
+  const t = { x0: 0, z0: -80, cell: 20, nx: 9, nz: 5, h: new Float32Array(45).fill(10) };
+  // a street along north = 0 (row 4) at 10 m; the track along north = 40 (row 2) at 20 m. The
+  // track's bridge over x 80..160 crosses a valley in its east half (the lidar reads 0 m there)
+  // and a filled-in embankment in its west half (the lidar reads the track, 20 m).
+  const fine = (x, north) => (north < 10 ? 10 : x > 120 ? 0 : 20);
+  fitRoads(t, [{ p: [0, 0, 1600, 0], w: 8, k: 'residential' }], fine);
+  const rails = [{ p: [0, 400, 800, 400] }, { p: [800, 400, 1600, 400], b: 1 }];
+  const decks = [{ k: 'rail', p: [800, 400, 1600, 400], h: [200, 200] }];
+  const seabed = new Uint8Array(45);
+  seabed[2 * 9 + 0] = 1; // harbour floor: left alone
+  const moved = fitRails(t, rails, fine, decks, { seabed });
+  assert.ok(moved > 0);
+  const at = (i, j) => t.h[j * 9 + i];
+  assert.equal(at(0, 2), 10); // seabed point
+  assert.equal(at(2, 2), 20); // beside the track
+  assert.equal(at(5, 2), 20); // the filled-in end of the bridge
+  assert.equal(at(8, 2), 10); // over the valley the bridge leaves the ground alone
+  assert.equal(at(2, 4), 10); // the street keeps its own points
+});
+
 test('fitWater: tidal sea gets the seabed from soundings, gaps filled between them, none = floor', () => {
   const nx = 20;
   const t = { x0: 0, z0: -19, cell: 1, nx, nz: 20, h: new Float32Array(nx * 20).fill(-2.8) };
@@ -106,4 +129,11 @@ test('fitWater: tidal sea gets the seabed from soundings, gaps filled between th
 
 test('maskRuns lists runs of set points', () => {
   assert.deepEqual(maskRuns(Uint8Array.from([0, 1, 2, 0, 0, 1])), [1, 2, 5, 1]);
+});
+
+test('encodeHeightsJson wraps the same Int16 bytes as base64 text', () => {
+  const h = Float32Array.from([0, 12.34, -2.7, 300]);
+  const j = JSON.parse(encodeHeightsJson(h));
+  assert.equal(j.format, 'int16le-base64');
+  assert.deepEqual(Buffer.from(j.i16, 'base64'), encodeHeights(h));
 });
