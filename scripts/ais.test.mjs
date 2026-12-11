@@ -41,3 +41,17 @@ test('types and names', () => {
   assert.ok(sameName('CMA CGM SURABAYA', 'CGM SURABAYA'));
   assert.ok(!sameName('D6', 'D6'), 'too short to match safely');
 });
+
+test("the map site's copy fills in names and the day's track", () => {
+  const ais = new HarbourAis(origin);
+  const feat = (t, lat) => ({ type: 'Feature', id: 7, geometry: { type: 'Point', coordinates: [-66.06, lat] }, properties: { mmsi: 7, seen: new Date(t).toISOString(), sog: 3 } });
+  ais.absorbSnapshot({
+    list: { features: [feat(T0 + 120e3, 45.272)] },
+    details: [[7, { name: 'ATLANTIC BEAR', type: 52, length: 30 }]],
+    tracks: [[7, { type: 'Feature', geometry: { coordinates: [[-66.06, 45.27], [-66.06, 45.271]] }, properties: { times: [new Date(T0).toISOString(), new Date(T0 + 60e3).toISOString()], sog: [3, 3] } }]],
+  });
+  const v = ais.vessels.get(7);
+  assert.equal(v.name, 'ATLANTIC BEAR');
+  assert.equal(v.length, 30);
+  assert.equal(v.fixes.length, 3);
+});

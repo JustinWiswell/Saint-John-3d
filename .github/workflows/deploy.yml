@@ -172,8 +172,8 @@ env:
     fi
     touch pages/.nojekyll
     if [ "$TARGET" = "." ]; then
-      # main: replace the site but keep the open PR previews
-      find pages -mindepth 1 -maxdepth 1 ! -name .git ! -name pr-preview ! -name .nojekyll -exec rm -rf {} +
+      # main: replace the site but keep the open PR previews and the live/ data (live-ships.yml)
+      find pages -mindepth 1 -maxdepth 1 ! -name .git ! -name pr-preview ! -name live ! -name .nojekyll -exec rm -rf {} +
       cp -r site/. pages/
     elif [ -n "$REMOVE" ]; then
       rm -rf "pages/$TARGET"
@@ -188,4 +188,9 @@ env:
     git add -A
     if git diff --cached --quiet; then echo "Nothing to publish"; exit 0; fi
     git commit --quiet -m "Publish ${TARGET} from ${GITHUB_SHA::7}"
-    git push --quiet origin gh-pages
+    # retry if live-ships.yml pushed live/ data at the same moment
+    for i in 1 2 3 4; do
+      git push --quiet origin gh-pages && exit 0
+      sleep $((i * 5)); git pull --quiet --rebase origin gh-pages
+    done
+    exit 1

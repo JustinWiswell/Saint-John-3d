@@ -4,6 +4,7 @@
 // Every position comes from the clock (see traffic-sim.js), never from frame-by-frame nudging,
 // so movement stays smooth at any frame rate and at 10x or 60x.
 import { shipFacts, kindLabel, shipSize, flagOf, portName } from './ship-info.js';
+import { liveUrls, fetchFirst } from './live-data.js';
 import { HarbourAis, aisKind, sameName, STATION_PAGE } from './ais.js';
 import * as THREE from 'three';
 import {
@@ -22,17 +23,12 @@ import { TruckFleet } from './trucks.js';
 import { BusFleet } from './buses.js';
 
 // Live ship calls worked out from the free Open Waters AIS feed every 15 minutes by a GitHub
-// Action (scripts/live-ships.mjs), kept on the repo's live-data branch. Public data, no key.
-export const LIVE_URL = 'https://raw.githubusercontent.com/JustinWiswell/Saint-John-3d/live-data/ships.json';
+// Action (scripts/live-ships.mjs), served from the map's own site (see live-data.js). Public data, no key.
+export const LIVE_URL = liveUrls('ships.json');
 
 /** The live data, or null if it can't be had quickly (the layer then runs on simulation alone). */
-async function fetchLive(url) {
-  try {
-    const res = await fetch(url, { cache: 'no-cache', signal: AbortSignal.timeout(5000) });
-    return res.ok ? await res.json() : null;
-  } catch {
-    return null;
-  }
+function fetchLive(urls) {
+  return fetchFirst([].concat(urls), {}, 5000);
 }
 
 const TRACK_COLOR = 0x5d544c;

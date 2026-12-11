@@ -157,7 +157,7 @@ async function load() {
     if (done) break;
     chunks.push(value);
     got += value.length;
-    $('loading-label').textContent = `Downloading map… ${(got / 1e6).toFixed(1)} MB`;
+    $('loading-label').textContent = `Loading map… ${(got / 1e6).toFixed(1)} MB`;
     if (total) $('loading-bar').style.width = `${Math.min(30, (got / total) * 30)}%`;
   }
   const text = new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
@@ -197,7 +197,10 @@ async function load() {
 
 load().catch((err) => {
   console.error(err);
-  $('loading-label').textContent = `Could not load the map: ${err.message}`;
+  // Usually a strict work or school network turning the page's data away (nothing is saved to the
+  // phone, but some filters still refuse it), or no signal.
+  $('loading-label').textContent = 'The map couldn\u2019t load on this connection. Try again on another network (for example mobile data instead of work Wi\u2011Fi).';
+  $('loading-bar').style.width = '0%';
 });
 
 // ---------- map mode buttons ----------
