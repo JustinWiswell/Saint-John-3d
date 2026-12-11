@@ -1,6 +1,6 @@
 // Simulated rail and port traffic on real geometry: railway track from OpenStreetMap, freight
 // and container trains running along it, ships sailing water-only lanes to the port's terminals,
-// harbour tugs, and the Saint John - Digby ferry on its timetable.
+// and the Saint John - Digby ferry on its timetable.
 // Every position comes from the clock (see traffic-sim.js), never from frame-by-frame nudging,
 // so movement stays smooth at any frame rate and at 10x or 60x.
 import { shipFacts, kindLabel, shipSize, flagOf, portName } from './ship-info.js';
@@ -11,7 +11,7 @@ import {
 } from './traffic-geom.js';
 import {
   Path, trainPlan, ferryPlan, makeConsist, localSeconds, extendFlat,
-  trapezoid, timedTrip, berthSchedule, containerTrainPlan, rand, realSchedule, avoiding, latestOf,
+  trapezoid, berthSchedule, containerTrainPlan, rand, realSchedule, avoiding, latestOf,
   together, liveCallsFor, isLiveFresh, deckSlots, deckLoad, terminalPlan,
 } from './traffic-sim.js';
 import { YardSet } from './yards.js';
@@ -681,7 +681,7 @@ export class TrafficLayer {
       } else if (liveSched) schedules.set(b.id, liveSched);
       else if (liveFresh && type) schedules.set(b.id, realSchedule([], trip.T)); // no real calls: berth stays empty
       for (const sh of ships) this.addBerthShip(b, path, trip, sh);
-      if (b.tug && ships.length) this.addTugs(b, latestOf(ships.map((sh) => sh.sched)), ships[0].type);
+      // no made-up tugs: the real ones come from the harbour AIS receiver (Justin, Dec 11)
     });
     return { schedules, names };
   }
@@ -733,43 +733,6 @@ export class TrafficLayer {
       load: kind === 'container' ? ((work) => (c, t) => deckLoad(c, t, work))(terminalPlan(null, this.harbourCfg?.terminal || {}).work) : null,
     });
     this.vehicles.push(ship);
-  }
-
-  /** Two harbour tugs: out from the tug base to meet each ship at the berth, and back. */
-  addTugs(b, sched, type) {
-    const tugSpeed = 5;
-    const tpath = new Path(b.tug);
-    const ttrip = timedTrip(tpath.len, tpath.len / tugSpeed + 60, 60);
-    // jobs: [leave base, reach ship, leave ship]
-    const jobs = (c) => [
-      [c.arrive - 300 - ttrip.T, c.arrive - 300, c.arrive + 600],
-      [c.depart - 900 - ttrip.T, c.depart - 900, c.depart + 120],
-    ];
-    for (let k = 0; k < 2; k++) {
-      const lag = k * 45; // second tug a little behind the first
-      const s0 = Math.max(0, Math.max(0, tpath.len - type.length * 0.55 - 30) - lag); // wait just off the ship's bow
-      const tug = new Ship(this, {
-        name: 'Harbour tug', kind: 'tug', length: 30, beam: 11,
-        facts: () => [['Type', kindLabel('tug')], ['Base', 'Saint John tug base'], ['Job', `Berths ships at ${b.name}`]],
-        solve: (t) => {
-          const c = sched.latest(t + 1200 + ttrip.T);
-          if (!c) return null;
-          for (const [leaveBase, there, leaveShip] of jobs(c)) {
-            if (t >= leaveBase && t < there) return { path: tpath, s: Math.min(s0, ttrip.at(t - leaveBase)), dir: 1, job: 'going', c };
-            if (t >= there && t < leaveShip) return { path: tpath, s: s0, dir: 1, job: 'helping', c };
-            if (t >= leaveShip && t < leaveShip + ttrip.T) return { path: tpath, s: Math.max(0, s0 - ttrip.at(t - leaveShip)), dir: -1, job: 'back', c };
-          }
-          return null; // tied up at the tug base
-        },
-        describe: (st) => {
-          if (!st) return 'Tied up at the tug base';
-          if (st.job === 'back') return 'Heading back to the tug base';
-          return `Helping ${st.c.real ? `the ${st.c.ship}` : `the ${type.label.toLowerCase()}`} at ${b.name}`;
-        },
-      });
-      tug.simTug = true; // stands down while the harbour AIS receiver hears the real tugs
-      this.vehicles.push(tug);
-    }
   }
 
   buildFerry(f, cfg) {
@@ -868,17 +831,15 @@ export class TrafficLayer {
   }
 
   /**
-   * Real boats heard on AIS win over stand-ins: while the harbour receiver is hearing, the
-   * pretend tugs stay at their base (the real ones are drawn), and a listed ship that is also
-   * being heard is drawn once, where AIS puts it.
+   * Real boats heard on AIS win over the schedules: a listed ship that is also being heard is
+   * drawn once, where AIS puts it.
    */
   preferHeard() {
-    const real = this.ais.covers(this.now());
     const heard = [];
     for (const v of this.aisShips.values()) if (v.mesh.visible && v.v.name) heard.push(v.v.name);
     for (const v of this.vehicles) {
       if (!v.isShip || v.isAis) continue;
-      const hide = (v.simTug && real) || (heard.length && v.state?.c?.live && heard.some((n) => sameName(n, v.state.c.ship || v.name)));
+      const hide = (heard.length && v.state?.c?.live && heard.some((n) => sameName(n, v.state.c.ship || v.name)));
       if (hide && v.mesh.visible) {
         v.mesh.visible = false;
         v.pos.offMap = true;
