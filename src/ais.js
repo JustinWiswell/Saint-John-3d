@@ -86,6 +86,7 @@ export class HarbourAis {
     const work = async () => {
       while (ids.length) {
         const m = ids.shift();
+        await this.details(m);
         try { this.absorbTrack(m, await this.getJson(this.trackPath(m))); } catch { /* keep its latest report only */ }
       }
     };
@@ -93,6 +94,21 @@ export class HarbourAis {
     this.timer = setInterval(() => { if (!document.hidden) this.poll(); }, POLL_MS);
     document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - this.lastPoll > POLL_MS) this.poll(); });
     return true;
+  }
+
+  /**
+   * Name, type and size: the area list often leaves them out (AIS sends them in separate, rarer
+   * messages), but the vessel's own record has them. Asked once per vessel.
+   */
+  async details(mmsi) {
+    const v = this.vessels.get(mmsi);
+    if (!v || v.detailsAsked || (v.name && v.type && v.length)) return;
+    v.detailsAsked = true;
+    try {
+      const f = await this.getJson(`/v1/vessels/${mmsi}`);
+      this.vessel(mmsi, f.properties || {});
+      this.emit();
+    } catch { /* drawn from what the reports say */ }
   }
 
   trackPath(mmsi) {
@@ -109,7 +125,7 @@ export class HarbourAis {
       for (const f of list.features || []) { if (!this.vessels.has(f.properties?.mmsi || f.id)) fresh.push(f.properties?.mmsi || f.id); this.absorb(f); }
       this.ok = true;
       // a boat new to the harbour: fetch the rest of its day's track too
-      for (const m of fresh) this.getJson(this.trackPath(m)).then((t) => this.absorbTrack(m, t)).catch(() => {});
+      for (const m of fresh) this.details(m).then(() => this.getJson(this.trackPath(m))).then((t) => this.absorbTrack(m, t)).catch(() => {});
       if (fresh.length) this.emit();
     } catch {
       this.ok = false;

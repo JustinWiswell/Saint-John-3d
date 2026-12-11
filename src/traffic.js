@@ -350,29 +350,40 @@ const AIS_DEFAULT = { tug: [30, 11], boat: [16, 5], ferry: [100, 18], cargo: [15
  * size, at whatever time the clock shows; hidden while it isn't being heard.
  */
 class AisShip extends Ship {
-  constructor(layer, ais, v) {
+  /** Model, size and matching listed call, from what we know of the vessel so far. */
+  static look(layer, v) {
     const k = aisKind(v.type);
     // a ship that is also on the port's lists: same model as there (boxes on a container ship)
-    const call = (layer.liveCalls || []).find((c) => sameName(c.ship || c.name, v.name));
+    const call = (layer.liveCalls || []).find((c) => sameName(c.ship || c.name, v.name)) || null;
     const kind = call && ['container', 'bulk', 'tanker', 'cargo'].includes(call.kind) && k.kind !== 'tug' && k.kind !== 'boat' ? call.kind : k.kind;
     const [dl, db] = AIS_DEFAULT[k.kind] || AIS_DEFAULT.boat;
     const length = v.length || call?.size?.length || dl;
     const beam = v.beam || call?.size?.beam || db;
+    return { k, call, kind, length, beam, key: `${length}x${beam}x${kind}x${v.name || ''}` };
+  }
+
+  constructor(layer, ais, v) {
+    const o = AisShip.look(layer, v);
     super(layer, {
-      name: v.name || `${k.label} (MMSI ${v.mmsi})`, kind, length, beam, colour: k.colour,
-      load: kind === 'container' ? ((work) => (c, t) => deckLoad(c, t, work))(terminalPlan(null, layer.harbourCfg?.terminal || {}).work) : null,
+      name: v.name || `${o.k.label} (MMSI ${v.mmsi})`, kind: o.kind, length: o.length, beam: o.beam, colour: o.k.colour,
+      load: AisShip.loader(layer),
     });
-    Object.assign(this, { ais, v, k, call, isAis: true });
-    this.sizeKey = `${length}x${beam}x${kind}`;
+    Object.assign(this, { ais, v, k: o.k, call: o.call, isAis: true, lookKey: o.key });
+  }
+
+  static loader(layer) {
+    const work = terminalPlan(null, layer.harbourCfg?.terminal || {}).work;
+    return (c, t) => deckLoad(c, t, work);
   }
 
   update(t) {
-    // the real vessel's size can arrive after the first report (AIS sends it separately)
-    if (this.v.length && this.v.beam && `${this.v.length}x${this.v.beam}x${this.kind}` !== this.sizeKey) {
-      this.length = this.v.length; this.beam = this.v.beam;
-      this.sizeKey = `${this.length}x${this.beam}x${this.kind}`;
+    // name, type and size can arrive after the first report (AIS sends them separately)
+    const o = AisShip.look(this.layer, this.v);
+    if (o.key !== this.lookKey) {
+      this.lookKey = o.key;
+      Object.assign(this, { k: o.k, call: o.call, kind: o.kind, length: o.length, beam: o.beam });
       this.mesh.geometry.dispose();
-      this.mesh.geometry = shipGeometry(this.kind, this.length, this.beam, this.k.colour);
+      this.mesh.geometry = shipGeometry(o.kind, o.length, o.beam, o.k.colour);
     }
     if (this.v.name && this.name !== this.v.name) this.name = this.v.name;
     const ms = this.layer.now();
@@ -393,7 +404,7 @@ class AisShip extends Ship {
     this.mesh.matrix.makeRotationY(ang).setPosition(st.x, sea, st.z);
     this.mesh.matrixWorldNeedsUpdate = true;
     this.hull = { x: st.x, z: st.z, ang, length: this.length };
-    if (this.load && this.call) this.updateDeck({ c: this.call }, t, this.length, this.beam, 1);
+    if (this.kind === 'container' && this.call) this.updateDeck({ c: this.call }, t, this.length, this.beam, 1);
     else if (this.deck) this.deck.visible = false;
     if (this.highlight) {
       const k = pulse();
