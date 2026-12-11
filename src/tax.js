@@ -169,6 +169,7 @@ export class TaxLayer {
     const pos = []; const col = [];
     const owner = []; // place index for every triangle, for taps
     this.inside = []; // a point inside each place's lot, for taps
+    this.tops = []; // each place's raised outlines: [{ ring: [[x, z]...], top }], for the selection sparkle
     const LIGHT = new THREE.Vector2(0.6, 0.8);
     const put = (x, y, z, c, k) => { pos.push(x, y, z); col.push(c.r * k * 255, c.g * k * 255, c.b * k * 255); };
     const wall = (a, b, ya0, yb0, y1, c) => {
@@ -178,6 +179,8 @@ export class TaxLayer {
       put(a.x, ya0, a.y, c, k); put(b.x, y1, b.y, c, k); put(a.x, y1, a.y, c, k);
     };
     places.forEach((g, gi) => {
+      g.index = gi;
+      this.tops[gi] = [];
       const h = g.perM2 * HEAT_METRES_PER_DOLLAR;
       const hot = heatColour(g.perM2);
       let bestA = -1;
@@ -188,6 +191,7 @@ export class TaxLayer {
         if (n < 3) continue;
         const gy = s.map((v) => onLot(v.x, v.y) - 0.3);
         const ref = Math.max(...gy) + 0.3; // flat levels measured from the lot's highest corner
+        this.tops[gi].push({ ring: s.map((v) => [v.x, v.y]), top: ref + h });
         for (let i = 0; i < n; i++) wall(s[i], s[(i + 1) % n], gy[i], gy[(i + 1) % n], ref + h, hot);
         for (const [a, b, c] of tris) {
           for (const k of [a, c, b]) put(s[k].x, ref + h, s[k].y, hot, 1);
@@ -216,6 +220,15 @@ export class TaxLayer {
   }
 
   get visible() { return !!this.heat?.visible; }
+
+  /** The raised outline (biggest piece) of an account's lot, as { ring, top }, while the layer is on. */
+  barOf(pan) {
+    if (!this.visible) return null;
+    const g = this.byPan.get(pan);
+    const tops = g && this.tops?.[g.index];
+    if (!tops?.length) return null;
+    return tops.reduce((a, b) => (b.ring.length > a.ring.length ? b : a));
+  }
 
   /**
    * The lot a tapped ray hits first (its side or top), as { x, z, distance } with (x, z) a point

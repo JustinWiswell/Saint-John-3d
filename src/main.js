@@ -527,6 +527,9 @@ function showProperty(x, z, building = null, closer = Infinity) {
     return;
   }
   const p = hit.parcel;
+  // with the tax layer on, the lot stands raised (and buildings are hidden): sparkle its top instead
+  const bar = tax.barOf(p.n);
+  if (bar) building = bar;
   const rows = [
     [`Assessed value${p.y ? ` (${p.y})` : ''}`, money(p.v)],
     ['Property tax', p.x != null ? `${money2(p.x)} / year` : '—'],
