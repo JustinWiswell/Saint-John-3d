@@ -819,8 +819,9 @@ function frameSelection(pts, closer = Infinity) {
   flyCam.copy(camera);
   const hit = new THREE.Vector3();
   const v = new THREE.Vector3();
-  // zooming out is only to fit the selection: never more than 2.5 times further than now
-  const maxDist = Math.min(controls.maxDistance, Math.max(dist * 2.5, 120));
+  // zooming out is only to fit the selection, and gently: never more than 1.5 times further than
+  // now, and not at all with the tax layer on (its raised lots are tall; you'd have to zoom back in)
+  const maxDist = typeof closer === 'object' ? dist : tax.visible ? dist : Math.min(controls.maxDistance, Math.max(dist * 1.5, 120));
   for (let i = 0; i < 4; i++) {
     // pan so the middle of the selection lands in the middle of the open area
     flyCam.position.copy(target).addScaledVector(dir, dist);
