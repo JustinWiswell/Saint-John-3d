@@ -1,7 +1,7 @@
 // Tax revenue per m²: how much property tax each lot pays a year for every square metre of land,
-// split between the City of Saint John and the Province of New Brunswick. Drawn as a 3D bar chart:
-// one bar in the middle of each lot, its height the revenue per m² (square-root scale, so Uptown's
-// towers fit on screen), city part gold at the bottom, province part red on top.
+// split between the City of Saint John and the Province of New Brunswick. Drawn as a 3D bar chart
+// in the shape of each lot: the lot's outline raised to the revenue per m² (square-root scale, so
+// Uptown's towers fit on screen), city part gold at the bottom, province part red on top.
 //
 // The yearly tax is the real tax levy on each account (Service New Brunswick). The data has no
 // tax class, so scripts/tax-split.mjs works out each account's provincial share at build time from
@@ -10,14 +10,15 @@ import * as THREE from 'three';
 import { onLot, lotShape, pointIn } from './parcels.js';
 
 // Bar height: square-root scale, so $1/m² = 10 m, $4 = 20 m, $25 = 50 m, $100 = 100 m, $855 = 292 m.
-// (Linear made Uptown's biggest tower a 2.5 km spike and the houses flat.) Within a bar the gold and
+// (Linear made Uptown's biggest tower a 2.5 km spike and the houses flat.) Within a lot the gold and
 // red parts are split by their share of the tax, so their sizes compare honestly.
 export const BAR_SCALE = 10;
 export const barHeight = (perM2) => BAR_SCALE * Math.sqrt(perM2);
 const CITY_COLOUR = new THREE.Color(0xf2b52c); // gold: clear of magenta selection, orange vacant, blue water
 const PROV_COLOUR = new THREE.Color(0xd8281c); // red
 const UNKNOWN_COLOUR = new THREE.Color(0x9a958c); // grey: split not known
-const UNIT_CLUSTER = 60; // decimetres: condo units this close together are one building
+const UNIT_CLUSTER = 60;
+const HARBOUR_SIZE = 5e6; // m² // decimetres: condo units this close together are one building
 
 /** Area of a lot ring stored as flat decimetre x, y pairs, in m². */
 export function ringArea(p) {
@@ -106,8 +107,9 @@ export function taxPlaces(parcels, units, split, buildingUnder = () => null) {
     g.city = g.tax - g.prov;
     g.perM2 = g.area > 0 ? g.tax / g.area : 0;
   }
-  // only places that really pay tax, on land with a real size
-  return places.filter((g) => g.tax > 0 && g.area >= 20);
+  // only places that really pay tax, on land with a real size. Port and harbour accounts whose
+  // parcel is the whole harbour (7 km² of water) are left out: their tax isn't per m² of that.
+  return places.filter((g) => g.tax > 0 && g.area >= 20 && g.area < HARBOUR_SIZE);
 }
 
 export class TaxLayer {
@@ -161,41 +163,60 @@ export class TaxLayer {
     const known = places.reduce((t, g) => t + (g.known ? g.tax : 0), 0);
     const m = (v) => `$${(v / 1e6).toFixed(1)}M`;
     if (!known) return `${m(tot)} a year · city/province split not available`;
-    return `${m(known - prov)} city · ${m(prov)} province a year · bar height = $ per m² of land`;
+    return `${m(known - prov)} city · ${m(prov)} province a year · height = $ per m² of land`;
   }
 
   build() {
     const places = this.find();
     if (!places || this.mesh) return;
-    // one bar per place, standing in the middle of its lot: a gold block (city) with a red block
-    // (province) on top, or one grey block when the split isn't known
-    const segs = [];
+    // Each lot's own outline raised to its height, like a 3D bar chart in the shape of the lot:
+    // gold (city) from the ground, red (province) stacked on top, or grey when the split isn't
+    // known. Flat tops; the walls are shaded by which way they face (baked into the colours, so
+    // the mesh needs no normals and stays light).
+    const pos = []; const col = [];
+    const LIGHT = new THREE.Vector2(0.6, 0.8);
+    const put = (x, y, z, c, k) => { pos.push(x, y, z); col.push(c.r * k * 255, c.g * k * 255, c.b * k * 255); };
+    const wall = (a, b, ya0, yb0, y1, c) => {
+      const nx = b.y - a.y; const nz = a.x - b.x; const len = Math.hypot(nx, nz) || 1;
+      const k = 0.6 + 0.35 * Math.abs((nx * LIGHT.x + nz * LIGHT.y) / len);
+      put(a.x, ya0, a.y, c, k); put(b.x, yb0, b.y, c, k); put(b.x, y1, b.y, c, k);
+      put(a.x, ya0, a.y, c, k); put(b.x, y1, b.y, c, k); put(a.x, y1, a.y, c, k);
+    };
     for (const g of places) {
-      const at = middleOf(g.shapes);
-      if (!at) continue;
       const h = barHeight(g.perM2);
-      const w = Math.min(9, Math.max(3, Math.sqrt(g.area) * 0.18));
-      const y0 = onLot(at[0], at[1]) - 0.3;
-      if (!g.known) { segs.push([at, w, y0, h, UNKNOWN_COLOUR]); continue; }
-      const hc = h * (g.city / g.tax);
-      if (hc > 0.01) segs.push([at, w, y0, hc, CITY_COLOUR]);
-      if (h - hc > 0.01) segs.push([at, w, y0 + hc, h - hc, PROV_COLOUR]);
+      const hc = g.known ? h * (g.city / g.tax) : h;
+      for (const s of g.shapes) {
+        let tris;
+        try { tris = THREE.ShapeUtils.triangulateShape(s, []); } catch { continue; }
+        const n = s.length; // after triangulating: it drops a repeated closing point in place
+        if (n < 3) continue;
+        const gy = s.map((v) => onLot(v.x, v.y) - 0.3);
+        const ref = Math.max(...gy) + 0.3; // flat levels measured from the lot's highest corner
+        const parts = g.known ? [[hc, CITY_COLOUR], [h, PROV_COLOUR]] : [[h, UNKNOWN_COLOUR]];
+        let below = null; // previous part's top
+        for (const [top, c] of parts) {
+          if (below != null && top - below < 0.05) continue;
+          const y1 = ref + top;
+          for (let i = 0; i < n; i++) {
+            const j = (i + 1) % n;
+            const y0a = below == null ? gy[i] : ref + below;
+            const y0b = below == null ? gy[j] : ref + below;
+            wall(s[i], s[j], y0a, y0b, y1, c);
+          }
+          below = top;
+        }
+        // the top: gold to red by the province's share, so seen from above it still tells the split
+        const capC = g.known ? CITY_COLOUR.clone().lerp(PROV_COLOUR, g.prov / g.tax) : UNKNOWN_COLOUR;
+        for (const [a, b, c] of tris) for (const k of [a, c, b]) put(s[k].x, ref + h, s[k].y, capC, 1);
+      }
     }
-    const box = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x222222 });
-    this.mesh = new THREE.InstancedMesh(box, mat, segs.length);
-    const m = new THREE.Matrix4();
-    segs.forEach(([[x, z], w, y, h, colour], i) => {
-      m.makeScale(w, h, w).setPosition(x, y, z);
-      this.mesh.setMatrixAt(i, m);
-      this.mesh.setColorAt(i, colour);
-    });
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.mesh.instanceColor.needsUpdate = true;
-    this.mesh.computeBoundingSphere();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Uint8BufferAttribute(Uint8Array.from(col, (v) => Math.min(255, Math.round(v))), 3, true));
+    this.mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
     this.mesh.visible = false;
     this.scene.add(this.mesh);
-    this.count = segs.length;
+    this.count = pos.length / 9; // triangles
   }
 
   setVisible(on) {
@@ -204,18 +225,4 @@ export class TaxLayer {
   }
 
   get visible() { return !!this.mesh?.visible; }
-}
-
-/** A point well inside the lot (the middle of its biggest triangle), as [x, z]. */
-function middleOf(shapes) {
-  let best = null; let bestA = -1;
-  for (const s of shapes) {
-    let tris;
-    try { tris = THREE.ShapeUtils.triangulateShape(s, []); } catch { continue; }
-    for (const [a, b, c] of tris) {
-      const A = Math.abs((s[b].x - s[a].x) * (s[c].y - s[a].y) - (s[c].x - s[a].x) * (s[b].y - s[a].y));
-      if (A > bestA) { bestA = A; best = [(s[a].x + s[b].x + s[c].x) / 3, (s[a].y + s[b].y + s[c].y) / 3]; }
-    }
-  }
-  return best;
 }
