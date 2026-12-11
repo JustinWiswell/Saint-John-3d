@@ -34,3 +34,13 @@ test('no tax, or a changed value that matches no class: no split', () => {
 test('a changed value that matches a class exactly still counts', () => {
   assert.equal(provShare({ l26: (C.total * 5e5) / 100, v26: 5e5, l25: 100 }), Math.round(C.share * 1e4) / 1e4);
 });
+
+test('a tiny vacant lot bill, rounded to the cent, still reads as its class', () => {
+  assert.equal(provShare({ l26: 7.77, v26: 300, l25: 7.81 }, true), Math.round(V.share * 1e4) / 1e4);
+});
+
+test('an Uptown office paying the business improvement levy', async () => {
+  const { BIA } = await import('./tax-split.mjs');
+  assert.equal(BIA.total.toFixed(4), '4.6449');
+  assert.equal(provShare({ l26: 2680771.52, v26: 57714000, l25: 2680771.52 * 1.3 }), Math.round(BIA.share * 1e4) / 1e4);
+});

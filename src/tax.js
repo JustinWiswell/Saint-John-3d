@@ -9,10 +9,10 @@
 import * as THREE from 'three';
 import { onLot, lotShape, pointIn } from './parcels.js';
 
-export const METRES_PER_DOLLAR = 2; // flame height: 2 m for every $1 of tax per m² of land each year
+export const METRES_PER_DOLLAR = 3; // flame height: 3 m for every $1 of tax per m² of land each year
 const CITY_COLOUR = new THREE.Color(0xffc93c); // gold: clear of magenta selection, orange vacant, blue water
-const PROV_COLOUR = new THREE.Color(0xff3a2e); // red
-const MAX_PARTICLES = 140_000; // keeps the layer light on a phone
+const PROV_COLOUR = new THREE.Color(0xff2a1a); // red
+const MAX_PARTICLES = 200_000; // keeps the layer light on a phone
 const UNIT_CLUSTER = 60; // decimetres: condo units this close together are one building
 
 /** Area of a lot ring stored as flat decimetre x, y pairs, in m². */
@@ -106,7 +106,10 @@ export function taxPlaces(parcels, units, split, buildingUnder = () => null) {
   return places.filter((g) => g.tax > 0 && g.area >= 20);
 }
 
+// (the renderer uses a logarithmic depth buffer, so the shaders include three's log-depth chunks)
 const vertex = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
   uniform float uTime;
   uniform float uPx;
   attribute vec3 aBase;   // a point on the lot, on the ground
@@ -126,25 +129,28 @@ const vertex = /* glsl */ `
     float t = fract(uTime / rise + seed);
     float y = t * total;
     // taper in toward the middle of the lot as it rises, with a little flicker
-    vec2 xz = mix(aBase.xz, aMid, 0.55 * t);
-    float w = 0.6 + total * 0.004;
+    vec2 xz = mix(aBase.xz, aMid, 0.85 * pow(t, 0.7));
+    float w = 0.4 + total * 0.003;
     xz += w * vec2(sin(uTime * 7.0 + seed * 40.0), cos(uTime * 6.0 + seed * 31.0)) * t;
     vec4 mv = modelViewMatrix * vec4(xz.x, aBase.y + y, xz.y, 1.0);
     gl_Position = projectionMatrix * mv;
-    float size = (2.2 + total * 0.012) * (1.15 - 0.6 * t);
-    gl_PointSize = clamp(size * uPx / -mv.z, 1.5, 48.0);
+    #include <logdepthbuf_vertex>
+    float size = (2.8 + total * 0.01) * (1.25 - 0.75 * t);
+    gl_PointSize = clamp(size * uPx / -mv.z, 2.5, 64.0);
     vColour = city < 0.0 ? uUnknown : (y <= city ? mix(vec3(1.0, 0.97, 0.8), uCity, clamp(t * 3.0, 0.0, 1.0)) : uProv);
     vAlpha = smoothstep(0.0, 0.06, t) * pow(1.0 - t, 0.6);
   }
 `;
 const fragment = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
   varying vec3 vColour;
   varying float vAlpha;
   void main() {
+    #include <logdepthbuf_fragment>
     vec2 d = gl_PointCoord - 0.5;
     float r2 = dot(d, d) * 4.0;
     if (r2 > 1.0) discard;
-    gl_FragColor = vec4(vColour, vAlpha * exp(-r2 * 2.5) * 0.85);
+    gl_FragColor = vec4(vColour, vAlpha * exp(-r2 * 2.5) * 0.6);
   }
 `;
 
@@ -208,7 +214,7 @@ export class TaxLayer {
     // particles per place: more for tall flames and big lots, then scaled to fit the budget
     const want = places.map((g) => {
       const h = g.perM2 * METRES_PER_DOLLAR;
-      return 3 + h / 2.5 + Math.sqrt(g.area) / 8;
+      return Math.min(160, 10 + h / 4);
     });
     const sum = want.reduce((t, v) => t + v, 0);
     const k = Math.min(1, MAX_PARTICLES / sum);
@@ -216,7 +222,7 @@ export class TaxLayer {
     let rnd = 12345;
     const rand = () => { rnd = (rnd * 16807) % 2147483647; return rnd / 2147483647; };
     places.forEach((g, i) => {
-      const n = Math.max(3, Math.round(want[i] * k));
+      const n = Math.max(6, Math.round(want[i] * k));
       const total = g.perM2 * METRES_PER_DOLLAR;
       const city = g.known ? (g.city / g.area) * METRES_PER_DOLLAR : -1;
       // triangles of the lot, to scatter the flame's base over it
@@ -237,8 +243,8 @@ export class TaxLayer {
       let mx = 0; let mz = 0; let prev = 0;
       for (const [a, b, c, cum] of tris) { const A = cum - prev; prev = cum; mx += ((a.x + b.x + c.x) / 3) * A; mz += ((a.y + b.y + c.y) / 3) * A; }
       mx /= areaSum; mz /= areaSum;
-      // a huge lot (the harbour, rail yards) keeps its flame near its middle
-      const reach = Math.min(1, 45 / Math.sqrt(areaSum));
+      // a focused jet from the middle of the lot: its base is at most about half the lot across
+      const reach = Math.min(0.6, (3 + total * 0.03) / Math.sqrt(areaSum / Math.PI));
       for (let j = 0; j < n; j++) {
         const u = rand() * areaSum;
         const tri = tris.find((t) => t[3] >= u) || tris[tris.length - 1];

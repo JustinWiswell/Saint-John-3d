@@ -28,6 +28,12 @@ export const CLASSES = {
   V: { label: 'Residential other (e.g. vacant lot)', city: 1.535, prov: 1.0345 + 0.0194, total25: 1.55 + 1.0345 + 0.0194 },
   C: { label: 'Non-residential', city: 2.6095, prov: 1.856 + 0.0194, total25: 2.635 + 1.856 + 0.0194 },
 };
+// Uptown business improvement area: non-residential plus a local BIA levy of $0.16 (read from the
+// bills: 27 Uptown accounts at exactly 4.6449). The levy is local (collected by the City for the
+// BIA), so it counts as city money. Only matched exactly (its 2025 rate isn't known).
+export const BIA = { label: 'Non-residential, Uptown business improvement area', city: 2.6095 + 0.16, prov: 1.856 + 0.0194 };
+BIA.total = BIA.city + BIA.prov;
+BIA.share = BIA.prov / BIA.total;
 for (const c of Object.values(CLASSES)) {
   c.total = c.city + c.prov;
   c.k = c.total / c.total25; // this year's levy over last year's, for a frozen value
@@ -45,10 +51,13 @@ export function provShare({ l26, v26, l25 }, vacant = false) {
   const { O, N, V, C } = CLASSES;
   if (!(l26 > 0)) return null;
   const r = v26 > 0 ? (l26 / v26) * 100 : NaN;
+  const rTol = R_TOL + 0.5 / v26; // the levy is rounded to the cent
   // "other" class: vacant land or commercial (near the same k; r or the description tells them apart)
-  const other = Math.abs(r - V.total) < R_TOL || (r < V.total && vacant) ? V : C;
+  const other = Math.abs(r - V.total) < rTol || (r < V.total && vacant) ? V : C;
   const k = l25 > 0 ? l26 / l25 : NaN;
-  if (k > O.k - K_TOL && k < other.k + K_TOL) {
+  // small bills: rounding each levy to the cent moves k a little more
+  const tol = K_TOL + 0.006 * (1 / l25 + 1 / l26);
+  if (k > O.k - tol && k < other.k + tol) {
     // a mix of two classes on either side of k; weights are shares of the 2026 levy
     const pair = k <= N.k ? [O, N] : [N, other];
     const [a, b] = pair;
@@ -58,7 +67,7 @@ export function provShare({ l26, v26, l25 }, vacant = false) {
     return round((1 - wb) * a.share + wb * b.share);
   }
   // taxable value changed since last year (or no bill last year): only an exact class match counts
-  for (const c of [O, N, V, C]) if (Math.abs(r - c.total) < R_TOL) return round(c.share);
+  for (const c of [O, N, V, C, BIA]) if (Math.abs(r - c.total) < rTol) return round(c.share);
   return null;
 }
 
@@ -96,7 +105,7 @@ export function taxSplitFromEvan(files, parseTsv, isVacant, ta = '450') {
   return {
     v: 1,
     year: 2026,
-    rates: Object.fromEntries(Object.entries(CLASSES).map(([k, c]) => [k, { label: c.label, city: c.city, prov: round(c.prov) }])),
+    rates: Object.fromEntries(Object.entries({ ...CLASSES, B: BIA }).map(([k, c]) => [k, { label: c.label, city: c.city, prov: round(c.prov) }])),
     attribution: 'Tax levies: Service New Brunswick (GeoNB Open Data Licence). Split from City of Saint John and Real Property Tax Act rates.',
     stats,
     pans,

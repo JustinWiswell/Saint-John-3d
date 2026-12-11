@@ -284,6 +284,9 @@ if (parcelsMap) {
     // Tax revenue layer: the city / province split of each account's tax
     try {
       const split = taxSplitFromEvan(evan, parseTsv, isVacant);
+      // only the accounts on the map
+      const onMap = new Set([...parcels.parcels, ...parcels.units].map((p) => p.n));
+      split.pans = Object.fromEntries(Object.entries(split.pans).filter(([n]) => onMap.has(n)));
       await writeFile(join(root, 'public/data/tax.json'), JSON.stringify(split));
       console.log('Wrote tax.json:', JSON.stringify(split.stats));
     } catch (err) {
