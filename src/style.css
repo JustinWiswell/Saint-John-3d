@@ -198,5 +198,5 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 @media (min-width: 700px) { #veh-card.sheet { left: auto; width: 380px; right: 12px; } }
 @keyframes veh-sheet-up { from { transform: translateY(110%); } to { transform: none; } }
 #prop-body .tax-city::before, #prop-body .tax-prov::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
-#prop-body .tax-city::before { background: #ffc93c; }
-#prop-body .tax-prov::before { background: #ff3a2e; }
+#prop-body .tax-city::before { background: #f2b52c; }
+#prop-body .tax-prov::before { background: #d8281c; }

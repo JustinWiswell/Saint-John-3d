@@ -1072,7 +1072,6 @@ renderer.setAnimationLoop(() => {
     scene.fog.far = dist * 4 + 4000;
     chasePos.set(0, 0, 0);
     parcels.update(clock.getElapsed(), dist);
-    if (tax.visible) tax.update(clock.getElapsed(), renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)));
     if (!vehicleSparkle) vehicleSparkle = new VehicleSparkle(scene);
     vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
