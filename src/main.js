@@ -210,7 +210,6 @@ $('btn-drive').addEventListener('click', () => setMode('place'));
 // Basic / Detailed buildings (remembered on this phone; switched from 🗂 Layers)
 function setLook(look) {
   world.setLook(look);
-  tax.setLook(look);
   try { localStorage.setItem('look', look); } catch { /* private mode */ }
 }
 $('btn-place-cancel').addEventListener('click', () => setMode('map'));
@@ -686,7 +685,6 @@ const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), lis
 layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
 layers.add(new VacantLayer(scene, parcels));
 layers.add(bulk);
-tax.setLook(world.look);
 layers.add(tax);
 layers.add(new TransitLayer(traffic));
 $('btn-layers').addEventListener('click', () => { search.close(); showHint(false); });
@@ -944,6 +942,8 @@ canvas.addEventListener('pointerup', (e) => {
     if (mode === 'place') {
       const p = groundPoint(nx, ny);
       if (p) tryPlace(p.x, p.z);
+    } else if (propertyOn && parcels.loaded && tax.visible && tapTaxBar(nx, ny)) {
+      // tapped a lot raised by the tax layer (they stand in front of vehicles and buildings)
     } else if (tapVehicle(e.clientX - r.left, e.clientY - r.top, r)) {
       // tapped a ship, train, truck, bus or crane: follow it
       clearStreet();
@@ -951,12 +951,22 @@ canvas.addEventListener('pointerup', (e) => {
       // a tap on a roof means the lot under that roof
       raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
       const hits = raycaster.intersectObjects(world.buildingMeshes.filter((m) => m.visible), false);
+      // a tax bar (lot raised by the tax layer) in front of any building opens that lot's card
       const p = hits.length ? hits[0].point : groundPoint(nx, ny);
       if (p) showProperty(p.x, p.z, hits.length ? world.buildingAt(p.x, p.y, p.z) : null);
     }
   }
   down = null;
 });
+
+/** Open the card of the tax layer's raised lot under a tap, if there is one. */
+function tapTaxBar(nx, ny) {
+  raycaster.setFromCamera(new THREE.Vector2(nx, ny), camera);
+  const bar = tax.pick(raycaster);
+  if (!bar) return false;
+  showProperty(bar.x, bar.z, buildingOnLot(bar.x, bar.z));
+  return true;
+}
 
 // ---------- drive controls (touch + keyboard) ----------
 const held = new Set();
