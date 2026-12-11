@@ -1,0 +1,14 @@
+name: AIS probe (temporary)
+on:
+  push:
+    branches: [claude/project-thread-zqdq7o]
+    paths: [scripts/ais-probe.mjs, .github/workflows/ais-probe.yml]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: node scripts/ais-probe.mjs
