@@ -386,6 +386,15 @@ export function encodeHeights(h) {
 }
 
 /**
+ * The app's terrain.json: the same Int16 heights, written as text (base64) inside a plain JSON
+ * file. Strict work networks sometimes refuse files labelled "binary" (.bin is sent as
+ * application/octet-stream); a .json file is ordinary page data, like map.json.
+ */
+export function encodeHeightsJson(h) {
+  return JSON.stringify({ format: 'int16le-base64', i16: encodeHeights(h).toString('base64') });
+}
+
+/**
  * Bridge deck heights, measured: the lidar surface model (DSM, which keeps bridges, unlike the
  * bare-earth model) read along each bridge's centre line. lines: [{ pts: [[x, north], ...] metres,
  * kind, hw }]. Returns [{ k: kind, w: hw, p: [x, north, ...] decimetres every ~step m, h: [deck

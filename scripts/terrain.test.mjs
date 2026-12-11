@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gridFor, fillRings, fitWater, encodeHeights, sampleGrid, maskRuns } from './terrain.mjs';
+import { gridFor, fillRings, fitWater, encodeHeights, encodeHeightsJson, sampleGrid, maskRuns } from './terrain.mjs';
 
 const flat = (pts) => pts.flatMap(([x, north]) => [x * 10, north * 10]);
 
@@ -129,4 +129,11 @@ test('fitWater: tidal sea gets the seabed from soundings, gaps filled between th
 
 test('maskRuns lists runs of set points', () => {
   assert.deepEqual(maskRuns(Uint8Array.from([0, 1, 2, 0, 0, 1])), [1, 2, 5, 1]);
+});
+
+test('encodeHeightsJson wraps the same Int16 bytes as base64 text', () => {
+  const h = Float32Array.from([0, 12.34, -2.7, 300]);
+  const j = JSON.parse(encodeHeightsJson(h));
+  assert.equal(j.format, 'int16le-base64');
+  assert.deepEqual(Buffer.from(j.i16, 'base64'), encodeHeights(h));
 });

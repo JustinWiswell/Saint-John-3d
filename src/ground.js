@@ -1,4 +1,4 @@
-// The shape of the ground: real heights from lidar (public/data/terrain.bin, made at build time
+// The shape of the ground: real heights from lidar (public/data/terrain.json, made at build time
 // by scripts/terrain.mjs), shared by everything that stands on it.
 //
 // The heights are a regular grid. The ground mesh is drawn from the same grid split into the
@@ -13,6 +13,20 @@ import * as THREE from 'three';
 const DECK_CELL = 40;
 const RAMP = 0.07; // steepest climb onto a bridge (7 %)
 
+/**
+ * The Int16 height grid from a terrain file: terrain.json (base64 text inside JSON, so strict
+ * networks that turn away "binary" files still let it through) or an older terrain.bin.
+ */
+async function heightsFrom(res, url) {
+  if (!/\.json(\?|$)/.test(url)) return new Int16Array(await res.arrayBuffer());
+  const j = await res.json();
+  const s = atob(j.i16);
+  const bytes = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+  // little-endian Int16, as written by scripts/terrain.mjs (every phone is little-endian)
+  return new Int16Array(bytes.buffer);
+}
+
 export const ground = {
   ready: false,
   x0: 0, z0: 0, cell: 20, nx: 0, nz: 0,
@@ -25,8 +39,7 @@ export const ground = {
   async load(url, meta) {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`terrain ${res.status}`);
-    const buf = await res.arrayBuffer();
-    const raw = new Int16Array(buf);
+    const raw = await heightsFrom(res, url);
     if (raw.length !== meta.nx * meta.nz) throw new Error('terrain size mismatch');
     const h = new Float32Array(raw.length);
     const k = meta.scale || 0.1;
