@@ -678,9 +678,9 @@ export class TrafficLayer {
       // empty between them. Simulated ships only fill in when the feed is stale or missing.
       if (type && !b.liveOnly && !realKinds.has(b.ships) && !liveFresh) {
         const sched = avoiding(berthSchedule(index, type, trip.T), together(realSched, liveSched));
-        schedules.set(b.id, liveSched ? latestOf([sched, liveSched]) : sched);
+        schedules.set(b.id, this.heardOnly(liveSched ? latestOf([sched, liveSched]) : sched));
         ships.push({ sched, type, kind: b.ships });
-      } else if (liveSched) schedules.set(b.id, liveSched);
+      } else if (liveSched) schedules.set(b.id, this.heardOnly(liveSched));
       else if (liveFresh && type) schedules.set(b.id, realSchedule([], trip.T)); // no real calls: berth stays empty
       for (const sh of ships) this.addBerthShip(b, path, trip, sh);
       // no made-up tugs: the real ones come from the harbour AIS receiver (Justin, Dec 11)
@@ -910,6 +910,17 @@ export class TrafficLayer {
     const since = this.localToMs(c.arrive) - 12 * 3600e3;
     const until = Math.min(t, Date.now());
     if (until < since) return false;
+    // asked many times a frame (ships, cranes, trucks): remember answers for a few seconds
+    const key = `${name}|${c.arrive}|${Math.floor(until / 5000)}|${this.ais.vessels.size}`;
+    const memo = (this.heardMemo ||= new Map());
+    if (memo.has(key)) return memo.get(key);
+    if (memo.size > 2000) memo.clear();
+    const val = this.heardScan(name, since, until);
+    memo.set(key, val);
+    return val;
+  }
+
+  heardScan(name, since, until) {
     for (const v of this.ais.vessels.values()) {
       if (!v.name || !sameName(v.name, name)) continue;
       for (let i = v.fixes.length - 1; i >= 0; i--) {
@@ -918,6 +929,25 @@ export class TrafficLayer {
       }
     }
     return false;
+  }
+
+  /**
+   * A berth's schedule as the cranes, terminal tractors, trucks and container train see it: only
+   * calls whose ship is drawn (see preferHeard), so nothing works a ship that isn't there
+   * (Justin, Dec 11: cranes kept working an empty berth while MSC Zonda was still at sea).
+   */
+  heardOnly(sched) {
+    const ok = (c, t) => !c || !c.real || this.wouldShow(c, t);
+    return {
+      ...sched,
+      at(t) { const c = sched.at?.(t); return c && ok(c, t) ? c : null; },
+      latest(t) {
+        let c = sched.latest(t);
+        for (let k = 0; c && !ok(c, t) && k < 50; k++) c = sched.latest(c.start - 1);
+        return c && ok(c, t) ? c : null;
+      },
+      around(a, b) { return sched.around(a, b).filter((c) => ok(c, b)); },
+    };
   }
 
   /** Would this listed call be drawn at local time tSec (for the ship hops and the clock's reach)? */
