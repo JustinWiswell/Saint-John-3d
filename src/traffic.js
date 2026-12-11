@@ -359,7 +359,12 @@ class AisShip extends Ship {
     const k = aisKind(v.type);
     // a ship that is also on the port's lists: same model as there (boxes on a container ship)
     const call = (layer.liveCalls || []).find((c) => sameName(c.ship || c.name, v.name)) || null;
-    const kind = call && ['container', 'bulk', 'tanker', 'cargo'].includes(call.kind) && k.kind !== 'tug' && k.kind !== 'boat' ? call.kind : k.kind;
+    // AIS types only say "cargo" for a box ship: DP World's list (container ships only) or a
+    // pilot job to the container berth says it's a container ship (LIVORNO EXPRESS, Dec 11)
+    const ship = k.kind !== 'tug' && k.kind !== 'boat';
+    const kind = !ship ? k.kind
+      : call?.kind === 'container' || layer.onContainerList(v.name) ? 'container'
+        : call && ['bulk', 'tanker', 'cargo'].includes(call.kind) ? call.kind : k.kind;
     const [dl, db] = AIS_DEFAULT[k.kind] || AIS_DEFAULT.boat;
     const length = v.length || call?.size?.length || dl;
     const beam = v.beam || call?.size?.beam || db;
@@ -442,7 +447,8 @@ class AisShip extends Ship {
     const v = this.v;
     const rows = [];
     const flag = flagOf(v.mmsi);
-    rows.push(['Type', `${this.k.label}${flag ? ` · ${flag} flag` : ''}`]);
+    const label = this.kind === 'container' ? `${kindLabel('container')} (on DP World's schedule)` : this.k.label;
+    rows.push(['Type', `${label}${flag ? ` · ${flag} flag` : ''}`]);
     if (v.length && v.beam) rows.push(['Size', `${Math.round(v.length)} m long, ${Math.round(v.beam)} m wide`]);
     const to = portName(v.dest);
     // a port code is spelled out, with the code alongside; free text is shown as sent
@@ -873,6 +879,14 @@ export class TrafficLayer {
         if (v.deck) v.deck.visible = false;
       }
     }
+  }
+
+  /** True if this ship is on DP World's container schedule or the pilot board sends it to Berth 8. */
+  onContainerList(name) {
+    if (!name || !this.live) return false;
+    const rows = this.live.dpworld?.rows || [];
+    if (rows.slice(1).some((r) => sameName(r[0], name))) return true;
+    return (this.live.pilotJobs || []).some((j) => /\bBERTH 8\b|RODNEY|DP WORLD/i.test(j.where || '') && sameName(j.name, name));
   }
 
   /** True if the harbour receiver is hearing (as of the clock, or of now for a time ahead of now). */

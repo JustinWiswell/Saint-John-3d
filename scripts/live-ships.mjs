@@ -100,12 +100,14 @@ export function inferCall(v, now) {
  * Put calls at berths: tankers at a tanker berth, cargo at the first free cargo, bulk or
  * container berth. One ship per berth at a time (with a 2-hour gap); a call that fits nowhere is left out.
  */
-export function assignBerths(calls, berths) {
-  const order = { tanker: ['tanker'], cargo: ['cargo', 'bulk', 'container'], container: ['container', 'cargo', 'bulk'], bulk: ['bulk', 'cargo'] };
+export function assignBerths(calls, berths, heard = () => false) {
+  // a container ship only ever goes to the container terminal (it can't work cargo elsewhere)
+  const order = { tanker: ['tanker'], cargo: ['cargo', 'bulk', 'container'], container: ['container'], bulk: ['bulk', 'cargo'] };
   const taken = new Map();
   const out = [];
-  // calls with a known berth first (pilot jobs), then the rest by arrival time
-  const sorted = [...calls].sort((a, b) => (!a.berth - !b.berth) || a.arrive - b.arrive);
+  // ships heard in the harbour first (they're really here), then calls with a known berth
+  // (pilot jobs), then the rest, each by arrival time
+  const sorted = [...calls].sort((a, b) => (heard(b.name) - heard(a.name)) || (!a.berth - !b.berth) || a.arrive - b.arrive);
   for (const c of sorted) {
     if (c.berth === 'skip') continue; // outside the map (Canaport, anchorage)
     const ok = new Set(berths.filter((b) => b.ships && b.ships !== 'cruise').map((b) => b.id));
@@ -161,15 +163,23 @@ export function buildState(prev, features, berths, now, ok = true, pilot = {}, d
   // the port's daily report: who is in port and where (kept up to 12 h if a read fails)
   const portReport = report?.current ? report : prev.portReport || null;
   const reportFresh = portReport && now - Date.parse(portReport.fetched) < 12 * HOUR;
+  // every ship on DP World's list is a container ship (the terminal handles nothing else)
+  const boxNames = dpworld?.rows ? callsFromTable(dpworld.rows).map((c) => c.name) : [];
+  const isContainer = (n) => boxNames.some((b) => sameShip(b, n));
   const { calls: dpCalls, rest: pilotCalls } = mergeWithPilot(
     mergeReport(reportFresh ? callsFromReport(portReport, now, pilot.mapping || {}) : [], dpFresh ? callsFromTable(dpworld.rows) : []),
-    callsFromJobs(jobs, now, { mapping: pilot.mapping || {}, kinds }),
+    callsFromJobs(jobs, now, { mapping: pilot.mapping || {}, kinds, isContainer }),
     now,
   );
   const known = [...dpCalls, ...pilotCalls].map((c) => c.name);
   const aisCalls = Object.values(vessels).map((v) => inferCall(v, now))
     .filter((c) => c && !known.some((n) => sameShip(n, c.name)));
-  const calls = assignBerths([...dpCalls, ...pilotCalls, ...aisCalls], berths).map((c) => ({
+  // heard in the harbour (within 5 nmi of the port) in the last day: really here
+  const heardNames = Object.values(vessels)
+    .filter((v) => v.name && v.fixes.some(([t, lat, lon]) => t > now - 24 * HOUR && nm([lat, lon], PORT).d < 5))
+    .map((v) => v.name);
+  const heard = (n) => heardNames.some((h) => sameShip(h, n));
+  const calls = assignBerths([...dpCalls, ...pilotCalls, ...aisCalls], berths, heard).map((c) => ({
     ...c,
     arrive: new Date(c.arrive).toISOString(),
     depart: new Date(c.depart).toISOString(),
