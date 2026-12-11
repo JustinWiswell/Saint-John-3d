@@ -224,7 +224,7 @@ function startTraffic() {
     trafficLoading = Promise.all([traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`), tidesLoading])
       .then(() => {
         try { scene.add(buildLandmarkBridges(mapConfig.landmarkBridges?.list, mapOrigin, 'rail')); } catch (err) { console.warn('No rail bridge steelwork', err); }
-        traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', (traffic.realCalls || []).some((c) => traffic.range && c.arrive >= localSeconds(traffic.range.min) && c.arrive <= localSeconds(traffic.range.max))); return true; })
+        traffic.startAis(mapOrigin)?.then(() => updateTrafficClock()); traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', (traffic.realCalls || []).some((c) => traffic.range && c.arrive >= localSeconds(traffic.range.min) && c.arrive <= localSeconds(traffic.range.max))); return true; })
       .catch((err) => { console.warn('No traffic data', err); trafficLoading = null; return false; });
   }
   return trafficLoading;

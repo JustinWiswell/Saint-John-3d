@@ -56,8 +56,22 @@ export function carGeometry(type, len) {
 }
 
 /** Simple low-poly ships, bow towards +x. */
-export function shipGeometry(kind, L, B) {
+export function shipGeometry(kind, L, B, colour) {
   const p = [];
+  if (kind === 'boat') {
+    // A small harbour boat (pilot boat, launch, workboat) heard on AIS: a hull in its trade's
+    // colour, a white cabin with dark windows a little forward of midships.
+    const h = Math.max(1.2, Math.min(3, L * 0.08));
+    const c = colour ?? 0x6b6f76;
+    p.push(box(L * 0.8, h, B, -L * 0.08, 0, c));
+    p.push(box(L * 0.14, h, B * 0.6, L * 0.39, 0, c));
+    p.push(box(L * 0.82, 0.25, B * 1.04, -L * 0.08, h - 0.25, 0x1f1f1f)); // rubbing strake
+    const ch = Math.max(1.6, Math.min(3, B * 0.35));
+    p.push(box(L * 0.32, ch, B * 0.7, L * 0.06, h, 0xf2f2f0));
+    p.push(box(L * 0.325, ch * 0.35, B * 0.71, L * 0.06, h + ch * 0.5, 0x1b2430));
+    p.push(box(L * 0.34, 0.25, B * 0.74, L * 0.06, h + ch, 0x3a3d42));
+    return mergeGeometries(p);
+  }
   const bow = (h, color, y = 0) => {
     // a narrower block at the bow, so the hull reads as a ship from above
     p.push(box(L * 0.12, h, B * 0.62, L / 2 - L * 0.06, y, color));
