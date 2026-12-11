@@ -210,6 +210,7 @@ $('btn-drive').addEventListener('click', () => setMode('place'));
 // Basic / Detailed buildings (remembered on this phone; switched from 🗂 Layers)
 function setLook(look) {
   world.setLook(look);
+  tax.setLook(look);
   try { localStorage.setItem('look', look); } catch { /* private mode */ }
 }
 $('btn-place-cancel').addEventListener('click', () => setMode('map'));
@@ -685,6 +686,7 @@ const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), lis
 layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
 layers.add(new VacantLayer(scene, parcels));
 layers.add(bulk);
+tax.setLook(world.look);
 layers.add(tax);
 layers.add(new TransitLayer(traffic));
 $('btn-layers').addEventListener('click', () => { search.close(); showHint(false); });

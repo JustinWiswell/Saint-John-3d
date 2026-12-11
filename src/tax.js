@@ -1,7 +1,8 @@
 // Tax revenue per m²: how much property tax each lot pays a year for every square metre of land,
 // split between the City of Saint John and the Province of New Brunswick. Drawn as a 3D bar chart
 // in the shape of each lot: the lot's outline raised to the revenue per m² (square-root scale, so
-// Uptown's towers fit on screen), city part gold at the bottom, province part red on top.
+// Uptown's towers fit on screen), city part gold at the bottom, province part red on top. With
+// Basic buildings it is drawn like a heat-map bar chart instead: true linear height, pale to deep red.
 //
 // The yearly tax is the real tax levy on each account (Service New Brunswick). The data has no
 // tax class, so scripts/tax-split.mjs works out each account's provincial share at build time from
@@ -126,6 +127,9 @@ export class TaxLayer {
     this.failed = false;
     this.places = null;
     this.mesh = null;
+    this.heat = null;
+    this.look = 'detailed';
+    this.on = false;
     this.byPan = new Map();
   }
 
@@ -166,9 +170,11 @@ export class TaxLayer {
     return `${m(known - prov)} city · ${m(prov)} province a year · height = $ per m² of land`;
   }
 
-  build() {
+  /** Lot shapes raised to their tax per m². mode 'split' (Detailed view) or 'heat' (Basic view). */
+  build(mode = 'split') {
     const places = this.find();
-    if (!places || this.mesh) return;
+    const key = mode === 'heat' ? 'heat' : 'mesh';
+    if (!places || this[key]) return;
     // Each lot's own outline raised to its height, like a 3D bar chart in the shape of the lot:
     // gold (city) from the ground, red (province) stacked on top, or grey when the split isn't
     // known. Flat tops; the walls are shaded by which way they face (baked into the colours, so
@@ -182,9 +188,11 @@ export class TaxLayer {
       put(a.x, ya0, a.y, c, k); put(b.x, yb0, b.y, c, k); put(b.x, y1, b.y, c, k);
       put(a.x, ya0, a.y, c, k); put(b.x, y1, b.y, c, k); put(a.x, y1, a.y, c, k);
     };
+    const heat = mode === 'heat';
     for (const g of places) {
-      const h = barHeight(g.perM2);
+      const h = heat ? g.perM2 * HEAT_METRES_PER_DOLLAR : barHeight(g.perM2);
       const hc = g.known ? h * (g.city / g.tax) : h;
+      const hot = heat ? heatColour(g.perM2) : null;
       for (const s of g.shapes) {
         let tris;
         try { tris = THREE.ShapeUtils.triangulateShape(s, []); } catch { continue; }
@@ -192,7 +200,7 @@ export class TaxLayer {
         if (n < 3) continue;
         const gy = s.map((v) => onLot(v.x, v.y) - 0.3);
         const ref = Math.max(...gy) + 0.3; // flat levels measured from the lot's highest corner
-        const parts = g.known ? [[hc, CITY_COLOUR], [h, PROV_COLOUR]] : [[h, UNKNOWN_COLOUR]];
+        const parts = heat ? [[h, hot]] : g.known ? [[hc, CITY_COLOUR], [h, PROV_COLOUR]] : [[h, UNKNOWN_COLOUR]];
         let below = null; // previous part's top
         for (const [top, c] of parts) {
           if (below != null && top - below < 0.05) continue;
@@ -206,23 +214,43 @@ export class TaxLayer {
           below = top;
         }
         // the top: gold to red by the province's share, so seen from above it still tells the split
-        const capC = g.known ? CITY_COLOUR.clone().lerp(PROV_COLOUR, g.prov / g.tax) : UNKNOWN_COLOUR;
+        const capC = heat ? hot : g.known ? CITY_COLOUR.clone().lerp(PROV_COLOUR, g.prov / g.tax) : UNKNOWN_COLOUR;
         for (const [a, b, c] of tris) for (const k of [a, c, b]) put(s[k].x, ref + h, s[k].y, capC, 1);
       }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.Uint8BufferAttribute(Uint8Array.from(col, (v) => Math.min(255, Math.round(v))), 3, true));
-    this.mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
-    this.mesh.visible = false;
-    this.scene.add(this.mesh);
+    this[key] = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    this[key].visible = false;
+    this.scene.add(this[key]);
     this.count = pos.length / 9; // triangles
   }
 
-  setVisible(on) {
-    if (on) this.build();
-    if (this.mesh) this.mesh.visible = on;
+  /** Which view to show: the red heat view with plain (Basic) buildings, the city/province split with Detailed. */
+  setLook(look) {
+    this.look = look;
+    if (this.on) this.setVisible(true);
   }
 
-  get visible() { return !!this.mesh?.visible; }
+  setVisible(on) {
+    this.on = on;
+    const basic = this.look === 'basic';
+    if (on) this.build(basic ? 'heat' : 'split');
+    if (this.mesh) this.mesh.visible = on && !basic;
+    if (this.heat) this.heat.visible = on && basic;
+  }
+
+  get visible() { return !!(this.mesh?.visible || this.heat?.visible); }
+}
+
+// Basic buildings view: true linear height (no squashing), 1 m for every $1 of tax per m² of land a
+// year, coloured pale blush (low) -> red -> deep red (high) by that height, like a heat-map bar chart.
+export const HEAT_METRES_PER_DOLLAR = 1;
+const HEAT_FULL = 150; // $/m² at which the colour reaches the deepest red
+const HEAT_STOPS = [new THREE.Color(0xf2d8cc), new THREE.Color(0xe0786a), new THREE.Color(0xc8202a), new THREE.Color(0x7d0a12)];
+export function heatColour(perM2, out = new THREE.Color()) {
+  const x = Math.min(0.9999, Math.sqrt(Math.max(0, perM2) / HEAT_FULL)) * (HEAT_STOPS.length - 1);
+  const i = Math.floor(x);
+  return out.copy(HEAT_STOPS[i]).lerp(HEAT_STOPS[i + 1], x - i);
 }
