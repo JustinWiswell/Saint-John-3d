@@ -121,14 +121,17 @@ export async function downloadTerrain(bbox, cell, { log = console.log } = {}) {
  * roads: map.json roads ({ p: [x, north, ...] dm, w, f }). Changes terrain.h in place; returns
  * the number of grid points moved.
  */
-export function fitRoads(terrain, roads, fine, { step = 4, full = 0.75 * terrain.cell, fade = 1.25 * terrain.cell } = {}) {
+export function fitRoads(terrain, roads, fine, { step = 4, full = 0.75 * terrain.cell, fade = 1.25 * terrain.cell, dist = null, keep = null, skip = null } = {}) {
   const { nx, nz, cell, x0, z0, h } = terrain;
   const target = new Float32Array(h.length).fill(NaN);
   const weight = new Float32Array(h.length);
-  const dist = new Float32Array(h.length).fill(Infinity);
+  // how far each grid point is from the street it was fitted to (a later call with this keeps
+  // those points for whichever line is nearer, see fitRails)
+  if (!dist) dist = new Float32Array(h.length).fill(Infinity);
+  terrain.fitDist = dist;
   for (const r of roads) {
     const f = r.f || 0;
-    if (f & (2 | 4 | 8) || r.p.length < 4) continue;
+    if ((f & (2 | 4 | 8) && !keep) || r.p.length < 4) continue;
     // points every `step` m along the street, with their lidar heights
     const pts = [];
     for (let i = 0; i < r.p.length; i += 2) {
@@ -140,7 +143,9 @@ export function fitRoads(terrain, roads, fine, { step = 4, full = 0.75 * terrain
       }
       pts.push(q);
     }
-    const raw = pts.map(([x, y]) => fine(x, y));
+    let raw = pts.map(([x, y]) => fine(x, y));
+    // only the points that pass `keep` (see fitRails)
+    if (keep) raw = raw.map((y, k) => (keep(r, pts[k][0], pts[k][1], y) ? y : NaN));
     // a running median of 5 (20 m) along the street: a culvert, a parked truck's shadow or the
     // edge of a retaining wall is not the street
     const ys = raw.map((_, i) => {
@@ -153,7 +158,7 @@ export function fitRoads(terrain, roads, fine, { step = 4, full = 0.75 * terrain
     const minor = r.k === 'service' || r.k === 'track' ? cell : 0;
     for (let k = 0; k < pts.length; k++) {
       const y = ys[k];
-      if (Number.isNaN(y)) continue;
+      if (Number.isNaN(y) || Number.isNaN(raw[k])) continue;
       const x = pts[k][0]; const z = -pts[k][1];
       const i0 = Math.max(0, Math.ceil((x - reach - x0) / cell)); const i1 = Math.min(nx - 1, Math.floor((x + reach - x0) / cell));
       const j0 = Math.max(0, Math.ceil((z - reach - z0) / cell)); const j1 = Math.min(nz - 1, Math.floor((z + reach - z0) / cell));
@@ -162,6 +167,7 @@ export function fitRoads(terrain, roads, fine, { step = 4, full = 0.75 * terrain
           const d = Math.hypot(x0 + i * cell - x, z0 + j * cell - z);
           if (d > reach) continue;
           const o = j * nx + i;
+          if (skip?.[o]) continue;
           const w = d <= hw + full ? 1 : (reach - d) / (fade - full);
           // the nearest street wins (between two at different heights, each keeps its side)
           if (d + minor < dist[o]) { dist[o] = d + minor; target[o] = y; weight[o] = w; }
@@ -177,6 +183,43 @@ export function fitRoads(terrain, roads, fine, { step = 4, full = 0.75 * terrain
     h[o] += d;
   }
   return moved;
+}
+
+/**
+ * Fit the ground to the railway track too, after the streets (fitRoads) and the water: the 20 m
+ * grid reads a track on a ledge or an embankment metres too low or high (at the Reversing Falls
+ * the track west of the truss read 4 to 16 m low), so the trains ran into the ground or floated.
+ * A grid point stays with a street that is nearer than the track, and the harbour floor is left
+ * alone. A railway bridge counts only where the lidar's bare earth is the track itself (an old
+ * trestle since filled in, like the approach at the Reversing Falls, rebuilt as an earth embankment
+ * in 2022): there the ground is raised to it; over a river or a street it is left alone.
+ * rails: traffic.json rail ({ p: [x, north, ...] dm, b: bridge }); decks: sampled rail decks
+ * (traffic.json decks, see sampleDecks). Changes terrain.h in place; returns grid points moved.
+ */
+export function fitRails(terrain, rails, fine, decks = [], { seabed = null } = {}) {
+  const deckY = (x, north) => {
+    let best = null; let bd = 6;
+    for (const d of decks) {
+      for (let i = 2; i < d.p.length; i += 2) {
+        const ax = d.p[i - 2] / 10; const ay = d.p[i - 1] / 10; const bx = d.p[i] / 10; const by = d.p[i + 1] / 10;
+        const dx = bx - ax; const dy = by - ay; const l2 = dx * dx + dy * dy || 1e-9;
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (north - ay) * dy) / l2));
+        const dd = Math.hypot(x - ax - dx * t, north - ay - dy * t);
+        if (dd < bd) { bd = dd; best = (d.h[i / 2 - 1] + (d.h[i / 2] - d.h[i / 2 - 1]) * t) / 10; }
+      }
+    }
+    return best;
+  };
+  const lines = rails.map((r) => ({ p: r.p, w: 4, k: r.s ? 'service' : 'rail', f: r.b ? 2 : 0 }));
+  return fitRoads(terrain, lines, fine, {
+    dist: terrain.fitDist,
+    skip: seabed,
+    keep: (r, x, north, y) => {
+      if (!r.f) return true;
+      const d = deckY(x, north);
+      return d != null && Math.abs(d - y) < 1.5;
+    },
+  });
 }
 
 /** Even-odd scanline fill of polygons on the grid. rings: arrays of [x, worldZ]. Calls fn(index). */
@@ -411,6 +454,25 @@ export async function sampleDecks(bbox, lines, terrain, { step = 8, log = consol
       const w = hs.slice(Math.max(0, i - 2), i + 3).sort((p, q) => p - q);
       return w[w.length >> 1];
     });
+    // A railway is never humped: its deck runs straight between the track heights at its ends.
+    // (Over a through truss, like the Reversing Falls rail bridge, the surface model reads the
+    // top of the truss, 7 m above the rails.) Each end takes the bare-earth height of the track
+    // just beyond the bridge; an end in mid-air (OSM splits a bridge) keeps its deck reading.
+    if (line.kind === 'rail' && terrain.fine && pts.length > 1) {
+      const endY = (k, dir) => {
+        const p = pts[k]; const q = pts[k - dir];
+        const l = Math.hypot(p[0] - q[0], p[1] - q[1]) || 1;
+        const v = [6, 10, 14, 18].map((d) => terrain.fine(p[0] + ((p[0] - q[0]) * d) / l, p[1] + ((p[1] - q[1]) * d) / l)).filter((y) => !Number.isNaN(y)).sort((a, b) => a - b);
+        const y = v.length ? v[v.length >> 1] : NaN;
+        const meas = Number.isNaN(hs[k]) ? sm[k] : hs[k];
+        return Number.isNaN(y) || y < meas - 3 ? meas : y;
+      };
+      const n = pts.length;
+      const y0 = endY(0, -1); const y1 = endY(n - 1, 1);
+      const cum = [0];
+      for (let i = 1; i < n; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+      for (let i = 0; i < n; i++) sm[i] = y0 + ((y1 - y0) * cum[i]) / (cum[n - 1] || 1);
+    }
     out.push({
       k: line.kind, w: Math.round(line.hw * 10) / 10,
       p: pts.flatMap(([x, y]) => [Math.round(x * 10), Math.round(y * 10)]),
