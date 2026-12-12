@@ -204,3 +204,10 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #prop-body .tax-city::before, #prop-body .tax-prov::before { content: ''; display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
 #prop-body .tax-city::before { background: #f2b52c; }
 #prop-body .tax-prov::before { background: #d8281c; }
+/* development projects (📍 pins from the shared projects list) */
+#prop-body .project .kicker { font-size: 12px; font-weight: 700; color: #8a6d00; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 2px; }
+#prop-body .project h3 { margin-bottom: 8px; }
+#prop-body .tag-status { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; color: #fff; font-size: 12px; font-weight: 700; vertical-align: 2px; text-shadow: 0 1px 1px rgba(0,0,0,.25); }
+#prop-body .project .where { margin-top: 8px; font-size: 13px; color: #667; }
+#prop-body .project a { color: #1a5fd0; }
+#prop-body .project.on-lot { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid #e3e8ef; }

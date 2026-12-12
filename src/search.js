@@ -47,12 +47,13 @@ export class Search {
    * @param {(v) => string} o.statusOf    a vehicle's one-line status
    * @param {(item) => void} o.onPick      go to a result
    */
-  constructor({ parcels, world, vehicles, statusOf, onPick }) {
+  constructor({ parcels, world, vehicles, statusOf, onPick, projects = () => [] }) {
     this.parcels = parcels;
     this.world = world;
     this.vehicles = vehicles;
     this.statusOf = statusOf;
     this.onPick = onPick;
+    this.projects = projects;
     this.addresses = null;
     this.streets = null;
     this.el = document.getElementById('search');
@@ -92,37 +93,8 @@ export class Search {
 
   /** Addresses and streets are indexed the first time the search opens (a few ms). */
   index() {
-    if (!this.addresses && this.parcels.loaded) {
-      const seen = new Set();
-      this.addresses = [];
-      const add = (a, d, x, z, num) => {
-        const key = `${a}|${Math.round(x / 5)}|${Math.round(z / 5)}`;
-        if (!a || seen.has(key)) return;
-        seen.add(key);
-        const w = words(a);
-        this.addresses.push({ type: 'address', label: titleCase(a), sub: titleCase(d), x, z, w, num, street: w.filter((s) => !/^\d/.test(s)).join(' ') });
-      };
-      const lots = new Set(this.parcels.data.parcels.map((p) => p.a));
-      for (const p of this.parcels.data.parcels) {
-        const c = insidePoint(p.p);
-        add(p.a, p.d, c[0] / 10, -c[1] / 10, parseInt(p.a, 10));
-      }
-      for (const u of this.parcels.data.units) if (!lots.has(u.a)) add(u.a, u.d, u.c[0] / 10, -u.c[1] / 10, parseInt(u.a, 10));
-    }
-    if (!this.streets && this.world.data) {
-      const by = new Map();
-      for (const r of this.world.data.roads) {
-        if (r.n == null) continue;
-        const name = this.world.names[r.n];
-        if (!name || /^\d+$/.test(name)) continue;
-        let s = by.get(name);
-        if (!s) { s = { type: 'street', label: name, w: words(name), roads: [], len: 0 }; by.set(name, s); }
-        s.roads.push(r);
-        for (let k = 2; k < r.p.length; k += 2) s.len += Math.hypot(r.p[k] - r.p[k - 2], r.p[k + 1] - r.p[k - 1]) / 10;
-      }
-      this.streets = [...by.values()];
-      for (const s of this.streets) s.sub = s.len >= 1000 ? `Street · ${(s.len / 1000).toFixed(1)} km` : 'Street';
-    }
+    if (!this.addresses && this.parcels.loaded) this.addresses = addressList(this.parcels.data);
+    if (!this.streets && this.world.data) this.streets = streetList(this.world.data.roads, this.world.names);
   }
 
   run() {
@@ -142,7 +114,8 @@ export class Search {
       addrs.sort((a, b) => (num ? (a.w.includes(num) ? 0 : 1) - (b.w.includes(num) ? 0 : 1) : 0)
         || a.street.localeCompare(b.street) || (a.num || 1e9) - (b.num || 1e9) || a.label.localeCompare(b.label));
       addrs = addrs.slice(0, 40);
-      out.push(...vehicles.slice(0, 12), ...streets.slice(0, 6), ...addrs);
+      const projects = this.projects().filter((p) => matches(qw, p.w)).slice(0, 12);
+      out.push(...vehicles.slice(0, 12), ...projects, ...streets.slice(0, 6), ...addrs);
     }
     this.results = out;
     this.render(q, qw);
@@ -171,9 +144,9 @@ export class Search {
 
   render(q, qw) {
     const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-    const icon = (it) => (it.type === 'address' ? '🏠' : it.type === 'street' ? '🛣' : it.v.isShip ? (it.v.kind === 'tug' ? '⚓' : '🚢') : it.v.isGull ? '🐦' : it.v.isUgwug ? '🦭' : it.v.isBus ? '🚌' : it.v.isCrane ? '🏗' : /train/i.test(it.v.name) ? '🚆' : it.v.isTruck ? '🚚' : '🏗');
+    const icon = (it) => (it.type === 'project' ? '📍' : it.type === 'address' ? '🏠' : it.type === 'street' ? '🛣' : it.v.isShip ? (it.v.kind === 'tug' ? '⚓' : '🚢') : it.v.isGull ? '🐦' : it.v.isUgwug ? '🦭' : it.v.isBus ? '🚌' : it.v.isCrane ? '🏗' : /train/i.test(it.v.name) ? '🚆' : it.v.isTruck ? '🚚' : '🏗');
     let html = '';
-    if (!qw.length) html += `<li class="note">Type an address or street, or a ship, train or bus${this.results.length ? '. Moving now:' : '.'}</li>`;
+    if (!qw.length) html += `<li class="note">Type an address, street or project, or a ship, train or bus${this.results.length ? '. Moving now:' : '.'}</li>`;
     this.results.forEach((it, i) => {
       let sub = it.sub || '';
       if (it.type === 'vehicle') { try { sub = this.statusOf(it.v); } catch { sub = ''; } }
@@ -226,4 +199,41 @@ function centreOf(pts) {
   }
   if (Math.abs(a) < 1e-9) return [mx / n, my / n];
   return [cx / (3 * a), cy / (3 * a)];
+}
+
+/** Every lot's and condo unit's address, as search items (x, z in map metres). */
+export function addressList(data) {
+  const seen = new Set();
+  const out = [];
+  const add = (a, d, x, z, num) => {
+    const key = `${a}|${Math.round(x / 5)}|${Math.round(z / 5)}`;
+    if (!a || seen.has(key)) return;
+    seen.add(key);
+    const w = words(a);
+    out.push({ type: 'address', label: titleCase(a), sub: titleCase(d), x, z, w, num, street: w.filter((s) => !/^\d/.test(s)).join(' ') });
+  };
+  const lots = new Set(data.parcels.map((p) => p.a));
+  for (const p of data.parcels) {
+    const c = insidePoint(p.p);
+    add(p.a, p.d, c[0] / 10, -c[1] / 10, parseInt(p.a, 10));
+  }
+  for (const u of data.units) if (!lots.has(u.a)) add(u.a, u.d, u.c[0] / 10, -u.c[1] / 10, parseInt(u.a, 10));
+  return out;
+}
+
+/** Every named street (all its pieces of road together), as search items. */
+export function streetList(roads, names) {
+  const by = new Map();
+  for (const r of roads) {
+    if (r.n == null) continue;
+    const name = names[r.n];
+    if (!name || /^\d+$/.test(name)) continue;
+    let s = by.get(name);
+    if (!s) { s = { type: 'street', label: name, w: words(name), roads: [], len: 0 }; by.set(name, s); }
+    s.roads.push(r);
+    for (let k = 2; k < r.p.length; k += 2) s.len += Math.hypot(r.p[k] - r.p[k - 2], r.p[k + 1] - r.p[k - 1]) / 10;
+  }
+  const out = [...by.values()];
+  for (const s of out) s.sub = s.len >= 1000 ? `Street · ${(s.len / 1000).toFixed(1)} km` : 'Street';
+  return out;
 }

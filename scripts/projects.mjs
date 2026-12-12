@@ -33,9 +33,10 @@ export function parseCsv(text) {
   return rows;
 }
 
-// The sheet's columns, by header name (any case/spacing). Other columns a friend adds are kept
+// The sheet's columns, by header name (any case/spacing). An "Address" column, if a friend adds
+// one, is used to place a project on the map instead of reading the address from its name. Other columns a friend adds are kept
 // under "more" with their own header, so they still show on the card.
-const KNOWN = { neighbourhood: 'nb', neighborhood: 'nb', project: 'name', status: 'status', units: 'units', 'first listed': 'listed', notes: 'notes' };
+const KNOWN = { neighbourhood: 'nb', neighborhood: 'nb', project: 'name', address: 'addr', status: 'status', units: 'units', 'first listed': 'listed', notes: 'notes' };
 
 /** The sheet's rows as projects. */
 export function toProjects(rows) {
