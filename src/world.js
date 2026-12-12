@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { ground, onGround, decksFromData, onOtherLine, shadeSlope } from './ground.js';
 import { joinBridgeWays } from './road-join.js';
+import { blocks, lattice } from './terrain-tiers.js';
 import { addKitBuilding, kitMaterial, orientedBox } from './building-kit.js';
 import { addHouseDetails } from './building-details.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
@@ -49,6 +50,8 @@ const DRAPE_AREA = 40;
 const AREA = new Set(['land', 'park', 'wood', 'scrub', 'pitch', 'water', 'tide']);
 // the seabed, where the tide uncovers it: wet mud and stones, as a tint of the ground colour
 const MUD = [0.78, 0.6, 0.6];
+// ground outside the city limits: times the green ground colour, a plain grey
+const OUTSIDE = [0.86, 0.76, 0.98];
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
 const RAISE = { bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
 
@@ -273,23 +276,34 @@ export class World {
         }
       }
     }
-    for (let bj = 0; bj < nz - 1; bj += B) {
-      for (let bi = 0; bi < nx - 1; bi += B) {
-        const i1 = Math.min(nx - 1, bi + B);
-        const j1 = Math.min(nz - 1, bj + B);
-        const w = i1 - bi + 1;
-        const h = j1 - bj + 1;
+    // tiered ground (src/terrain-tiers.js): each block is drawn on its own kept points only
+    const list = ground.steps ? blocks(nx, nz, ground.block) : blocks(nx, nz, B);
+    for (const blk of list) {
+      {
+        const { bi, bj, i1, j1 } = blk;
+        const s = ground.steps ? ground.steps[blk.k] : 1;
+        const gi = lattice(bi, i1, s); // grid columns and rows of this block's points
+        const gj = lattice(bj, j1, s);
+        const w = gi.length;
+        const h = gj.length;
         const pos = [];
         const col = [];
-        for (let j = bj; j <= j1; j++) {
-          for (let i = bi; i <= i1; i++) {
+        for (const j of gj) {
+          for (const i of gi) {
             pos.push(x0 + i * cell, ground.at(i, j), z0 + j * cell);
-            const s = Math.round(Math.min(255, (255 * ground.shadeVertex(i, j)) / 1.25));
-            if (mud[j * nx + i]) col.push(Math.round(s * MUD[0]), Math.round(s * MUD[1]), Math.round(s * MUD[2]));
-            else col.push(s, s, s);
+            const o = j * nx + i;
+            const sh = ground.shadeVertex(i, j, s);
+            const v = Math.round(Math.min(255, (255 * sh) / 1.25));
+            if (ground.outside?.[o]) {
+              // outside the city limits: grey and pale, so the city's own ground stands out
+              col.push(Math.round(v * OUTSIDE[0]), Math.round(v * OUTSIDE[1]), Math.round(v * OUTSIDE[2]));
+            } else if (mud[o]) col.push(Math.round(v * MUD[0]), Math.round(v * MUD[1]), Math.round(v * MUD[2]));
+            else col.push(v, v, v);
           }
         }
-        // skirt: a copy of the edge points, 12 m lower
+        // skirt: a copy of the edge points, hanging down (further where blocks of different
+        // detail meet on steep ground)
+        const drop = s > 1 ? 30 : 12;
         const edge = [];
         for (let i = 0; i < w; i++) edge.push([i, 0]);
         for (let j = 1; j < h; j++) edge.push([w - 1, j]);
@@ -298,7 +312,7 @@ export class World {
         const skirt0 = pos.length / 3;
         for (const [i, j] of edge) {
           const o = (j * w + i) * 3;
-          pos.push(pos[o], pos[o + 1] - 12, pos[o + 2]);
+          pos.push(pos[o], pos[o + 1] - drop, pos[o + 2]);
           col.push(col[o], col[o + 1], col[o + 2]);
         }
         const index = (step) => {
@@ -317,7 +331,7 @@ export class World {
               const d = rows[r + 1] * w + cols[c];
               const e = rows[r + 1] * w + cols[c + 1];
               // shore cells split the other way (ground.flip), for the full detail mesh
-              if (step === 1 && ground.flip?.[(bj + rows[r]) * nx + bi + cols[c]]) idx.push(a, b, d, b, e, d);
+              if (step === 1 && s === 1 && ground.flip?.[gj[rows[r]] * nx + gi[cols[c]]]) idx.push(a, b, d, b, e, d);
               else idx.push(a, b, e, a, e, d);
             }
           }
@@ -344,7 +358,7 @@ export class World {
         far.setAttribute('color', geo.attributes.color);
         far.setIndex(index(2));
         far.boundingSphere = geo.boundingSphere;
-        const block = { cx: x0 + ((bi + i1) / 2) * cell, cz: z0 + ((bj + j1) / 2) * cell, meshes: [] };
+        const block = { cx: x0 + ((bi + i1) / 2) * cell, cz: z0 + ((bj + j1) / 2) * cell, r: ((i1 - bi) * cell) / 2, meshes: [] };
         for (const g of [geo, far]) {
           const m = new THREE.Mesh(g, mat);
           m.renderOrder = LAYERS.terrain.order;

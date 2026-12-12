@@ -413,6 +413,25 @@ export function encodeHeightsJson(h) {
 }
 
 /**
+ * The same, packed smaller (Dec 12, the whole city): each height as the change from the one
+ * before it, low bytes first then high bytes (most high bytes are 0 or 255), so the file
+ * compresses to about 80 % of the plain one on the way to the phone.
+ */
+export function encodeHeightsDeltaJson(h) {
+  const n = h.length;
+  const out = Buffer.alloc(n * 2);
+  let prev = 0;
+  for (let k = 0; k < n; k++) {
+    const v = Math.max(-32000, Math.min(32000, Math.round(h[k] * 10)));
+    const d = (v - prev) & 0xffff;
+    prev = v;
+    out[k] = d & 0xff;
+    out[n + k] = d >> 8;
+  }
+  return JSON.stringify({ format: 'int16-delta-split-base64', i16: out.toString('base64') });
+}
+
+/**
  * Bridge deck heights, measured: the lidar surface model (DSM, which keeps bridges, unlike the
  * bare-earth model) read along each bridge's centre line. lines: [{ pts: [[x, north], ...] metres,
  * kind, hw }]. Returns [{ k: kind, w: hw, p: [x, north, ...] decimetres every ~step m, h: [deck

@@ -21,4 +21,18 @@ export const NEIGHBOURHOODS = [
   { name: 'Red Head', lat: 45.2520, lon: -66.0090, rank: 2 },
   { name: 'Rockwood Park', lat: 45.2960, lon: -66.0560, rank: 2, park: true },
   { name: 'Partridge Island', lat: 45.2393, lon: -66.0563, rank: 3, park: true },
+  // Dec 12: the map grew to the whole city (places from OpenStreetMap inside the city limits)
+  { name: 'Lorneville', lat: 45.1829, lon: -66.1556, rank: 1 },
+  { name: 'Spruce Lake Industrial Park', lat: 45.2150, lon: -66.1700, rank: 2 },
+  { name: 'Ketepec', lat: 45.2790, lon: -66.1560, rank: 2 },
+  { name: 'South Bay', lat: 45.2551, lon: -66.1448, rank: 3 },
+  { name: 'Morna Heights', lat: 45.2880, lon: -66.1643, rank: 3 },
+  { name: 'Seaview', lat: 45.1608, lon: -66.1917, rank: 3 },
+  { name: 'Black Beach', lat: 45.1527, lon: -66.2253, rank: 3 },
+  { name: 'Drury Cove', lat: 45.3336, lon: -66.0341, rank: 3 },
+  { name: 'Glen Falls', lat: 45.3245, lon: -66.0127, rank: 3 },
+  { name: 'Lakewood', lat: 45.3120, lon: -65.9690, rank: 2 },
+  { name: 'Latimer Lake', lat: 45.3057, lon: -65.9269, rank: 3 },
+  { name: 'Golden Grove', lat: 45.3528, lon: -65.9646, rank: 3 },
+  { name: 'Ben Lomond', lat: 45.3354, lon: -65.8816, rank: 3 },
 ];

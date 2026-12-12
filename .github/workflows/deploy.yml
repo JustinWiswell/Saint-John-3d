@@ -51,9 +51,9 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .osm-cache
-          key: osm-${{ hashFiles('map.config.json', 'scripts/osm-query.overpassql', 'scripts/geonb-buildings.mjs', 'scripts/parcels.mjs') }}-${{ steps.stamp.outputs.month }}
+          key: osm-${{ hashFiles('map.config.json', 'city-boundary.json', 'scripts/osm-query.overpassql', 'scripts/geonb-buildings.mjs', 'scripts/parcels.mjs') }}-${{ steps.stamp.outputs.month }}
           restore-keys: |
-            osm-${{ hashFiles('map.config.json', 'scripts/osm-query.overpassql', 'scripts/geonb-buildings.mjs', 'scripts/parcels.mjs') }}-
+            osm-${{ hashFiles('map.config.json', 'city-boundary.json', 'scripts/osm-query.overpassql', 'scripts/geonb-buildings.mjs', 'scripts/parcels.mjs') }}-
 
       # Railway track and ferry route for the traffic layer, cached separately the same way.
       - uses: actions/cache@v4

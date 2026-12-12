@@ -4,6 +4,7 @@
 //
 // Usage: node scripts/fetch-osm.mjs [--refresh]
 import { readFile, writeFile, mkdir, stat } from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { processOverpass, makeProjection } from './osm-process.mjs';
@@ -20,9 +21,11 @@ import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
 import { streetGraph, snapShape } from './bus-snap.mjs';
 import { joinBridgeWays } from '../src/road-join.js';
-import { downloadTerrain, fitRoads, fitRails, fitWater, encodeHeightsJson, sampleDecks, maskRuns, TERRAIN_ATTRIBUTION } from './terrain.mjs';
+import { downloadTerrain, fitRoads, fitRails, fitWater, encodeHeightsDeltaJson, sampleDecks, maskRuns, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadNonna, bedOnGrid, BATHY_ATTRIBUTION } from './bathymetry.mjs';
 import { makeTides, TIDES_ATTRIBUTION } from './tides.mjs';
+import { readBoundary, cityLimits, clipMapToCity, outsideMask } from './city-limits.mjs';
+import { BLOCK, blocks, fillCoarse, eachStored, storedCount } from '../src/terrain-tiers.js';
 import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, removeBuildings, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -125,6 +128,13 @@ if (config.removedBuildings?.length) {
   console.log(`Removed ${removed} torn-down buildings (${config.removedBuildings.length} listed)` +
     (unmatched.length ? `; no building found for: ${unmatched.join(', ')}` : ''));
 }
+// Only what is inside the city limits (Justin, Dec 12: the map's footprint is the city's tax base)
+const limits = cityLimits(await readBoundary(join(root, config.boundary)), makeProjection(config.bbox).project);
+{
+  const c = clipMapToCity(map, limits);
+  console.log(`Inside the city limits: roads ${c.roads}, buildings ${c.buildings}, green areas ${c.green}`);
+  map.boundary = limits.ring.flatMap(([x, y]) => [Math.round(x * 10), Math.round(y * 10)]);
+}
 await mkdir(dirname(outFile), { recursive: true });
 
 // Real ground heights from lidar (a small binary grid next to map.json). Read straight from the
@@ -138,6 +148,15 @@ function insideRing(ring, x, y) {
     if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
   }
   return inside;
+}
+/** terrain.json: the kept heights of each ground block (coarse blocks filled flat in between). */
+function writeTerrain() {
+  const { nx, nz, steps } = terrain;
+  const h = Float32Array.from(terrain.h);
+  fillCoarse(h, nx, nz, steps);
+  const kept = new Float32Array(storedCount(nx, nz, steps));
+  eachStored(nx, nz, steps, (g, f) => { kept[f] = h[g]; });
+  writeFileSync(join(root, 'public/data/terrain.json'), encodeHeightsDeltaJson(kept));
 }
 const bridgeLines = (items, kind, hw) => items.map((r) => {
   const pts = [];
@@ -194,8 +213,26 @@ try {
     const q = (f) => deep[Math.floor(f * (deep.length - 1))]?.toFixed(1);
     console.log(`Seabed heights (m from mean water): min ${q(0)}, 10% ${q(0.1)}, median ${q(0.5)}, 90% ${q(0.9)}, max ${q(1)}`);
   }
-  await writeFile(join(root, 'public/data/terrain.json'), encodeHeightsJson(terrain.h));
-  map.terrain = { file: 'terrain.json', x0: terrain.x0, z0: terrain.z0, cell, nx: terrain.nx, nz: terrain.nz, scale: 0.1, seabed: maskRuns(w.seabed), seabedFilled: maskRuns(w.seabed.map((v) => (v === 2 ? 1 : 0))) };
+  // Tiers (src/terrain-tiers.js): 20 m over the old city (config.core), 40 m over the rest of
+  // the city, 80 m outside the limits; the ground outside the limits is greyed in the app
+  const outside = outsideMask(terrain, limits);
+  const core = makeProjection(config.bbox).project;
+  const [cx0, cy0] = core(config.core.south, config.core.west);
+  const [cx1, cy1] = core(config.core.north, config.core.east);
+  const steps = new Uint8Array(blocks(terrain.nx, terrain.nz).length);
+  for (const b of blocks(terrain.nx, terrain.nz)) {
+    const x0 = terrain.x0 + b.bi * cell; const x1 = terrain.x0 + b.i1 * cell;
+    const n1 = -(terrain.z0 + b.bj * cell); const n0 = -(terrain.z0 + b.j1 * cell);
+    if (x1 > cx0 && x0 < cx1 && n1 > cy0 && n0 < cy1) { steps[b.k] = 1; continue; }
+    let city = false;
+    for (let j = b.bj; j <= b.j1 && !city; j++) for (let i = b.bi; i <= b.i1; i++) if (!outside[j * terrain.nx + i]) { city = true; break; }
+    steps[b.k] = city ? 2 : 4;
+  }
+  terrain.steps = steps;
+  writeTerrain();
+  const tally = [1, 2, 4].map((s) => `${steps.filter((v) => v === s).length} at ${s * cell} m`).join(', ');
+  console.log(`Ground blocks (${BLOCK} cells): ${tally}; ${storedCount(terrain.nx, terrain.nz, steps)} heights stored of ${terrain.nx * terrain.nz}`);
+  map.terrain = { file: 'terrain.json', x0: terrain.x0, z0: terrain.z0, cell, nx: terrain.nx, nz: terrain.nz, scale: 0.1, block: BLOCK, steps: Buffer.from(steps).toString('base64'), outside: maskRuns(outside), seabed: maskRuns(w.seabed), seabedFilled: maskRuns(w.seabed.map((v) => (v === 2 ? 1 : 0))) };
   map.attribution = `${map.attribution}; ${TERRAIN_ATTRIBUTION}`;
   if (bed) map.attribution = `${map.attribution}; ${BATHY_ATTRIBUTION}`;
   map.sources.push('hrdem');
@@ -339,7 +376,7 @@ try {
     // the ground along the track takes the lidar's track heights (terrain.json is written again)
     try {
       const moved = fitRails(terrain, traffic.rail, terrain.fine, traffic.decks || [], { seabed: terrain.seabed });
-      await writeFile(join(root, 'public/data/terrain.json'), encodeHeightsJson(terrain.h));
+      writeTerrain();
       console.log(`Ground fitted to the railway track's lidar heights: ${moved} grid points moved`);
     } catch (err) {
       console.warn(`Ground not fitted to the railway track: ${err.message}`);
