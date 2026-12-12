@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { onGround } from './ground.js';
+import { smallCraftGeometry } from './boat-geom.js';
 
 export const GLOW = 0xff1fcf; // same magenta as a selected lot
 
@@ -56,22 +57,10 @@ export function carGeometry(type, len) {
 }
 
 /** Simple low-poly ships, bow towards +x. */
-export function shipGeometry(kind, L, B, colour) {
+export function shipGeometry(kind, L, B, colour, style) {
   const p = [];
-  if (kind === 'boat') {
-    // A small harbour boat (pilot boat, launch, workboat) heard on AIS: a hull in its trade's
-    // colour, a white cabin with dark windows a little forward of midships.
-    const h = Math.max(1.2, Math.min(3, L * 0.08));
-    const c = colour ?? 0x6b6f76;
-    p.push(box(L * 0.8, h, B, -L * 0.08, 0, c));
-    p.push(box(L * 0.14, h, B * 0.6, L * 0.39, 0, c));
-    p.push(box(L * 0.82, 0.25, B * 1.04, -L * 0.08, h - 0.25, 0x1f1f1f)); // rubbing strake
-    const ch = Math.max(1.6, Math.min(3, B * 0.35));
-    p.push(box(L * 0.32, ch, B * 0.7, L * 0.06, h, 0xf2f2f0));
-    p.push(box(L * 0.325, ch * 0.35, B * 0.71, L * 0.06, h + ch * 0.5, 0x1b2430));
-    p.push(box(L * 0.34, 0.25, B * 0.74, L * 0.06, h + ch, 0x3a3d42));
-    return mergeGeometries(p);
-  }
+  // tugs and small craft heard on AIS: real hull shapes, see boat-geom.js
+  if (kind === 'boat' || kind === 'tug') return smallCraftGeometry(kind, L, B, colour, style);
   const bow = (h, color, y = 0) => {
     // a narrower block at the bow, so the hull reads as a ship from above
     p.push(box(L * 0.12, h, B * 0.62, L / 2 - L * 0.06, y, color));
@@ -82,28 +71,6 @@ export function shipGeometry(kind, L, B, colour) {
     p.push(box(L * 0.58, 7, B * 0.9, -L * 0.11, 8, 0xf4f4f2));
     p.push(box(L * 0.13, 3.5, B, L * 0.13, 15, 0xe9e9e6), box(L * 0.126, 1.1, B * 0.98, L * 0.131, 16.4, 0x1b2430));
     p.push(box(6, 7, 5, -L * 0.23, 15, 0x34373c));
-    return mergeGeometries(p);
-  }
-  if (kind === 'tug') {
-    // A harbour ASD tug like Saint John's (about 30 m x 11 m): black hull with a red sheer
-    // strake and a thick black fender all round, a two-level white house forward of midships
-    // with the wheelhouse on top (windows all round), a mast, twin exhausts and a bow winch.
-    const red = 0xb3261e;
-    p.push(box(L * 0.8, 2.6, B, -L * 0.08, 0, 0x1f1f1f)); // hull
-    p.push(box(L * 0.16, 2.6, B * 0.72, L * 0.38, 0, 0x1f1f1f)); // bow shoulders
-    p.push(box(L * 0.08, 2.6, B * 0.4, L * 0.47, 0, 0x1f1f1f)); // round bow
-    p.push(box(L * 0.8, 1.1, B * 1.04, -L * 0.08, 2.6, red)); // sheer strake / bulwark
-    p.push(box(L * 0.16, 1.1, B * 0.76, L * 0.38, 2.6, red));
-    p.push(box(L * 0.82, 0.9, B * 1.1, -L * 0.08, 1.6, 0x111111)); // fender band
-    p.push(box(L * 0.17, 1.6, B * 0.8, L * 0.4, 1.4, 0x111111)); // bow fender
-    p.push(box(L * 0.4, 2.6, B * 0.72, L * 0.04, 3.7, 0xf2f2f0)); // lower house
-    p.push(box(L * 0.24, 2.4, B * 0.62, L * 0.08, 6.3, 0xf2f2f0)); // wheelhouse
-    p.push(box(L * 0.245, 0.9, B * 0.63, L * 0.08, 7.3, 0x1b2430)); // windows all round
-    p.push(box(L * 0.26, 0.35, B * 0.66, L * 0.08, 8.7, 0x3a3d42)); // roof
-    p.push(box(0.5, 4.2, 0.5, L * 0.06, 9, 0xe9e9e6)); // mast
-    for (const z of [-B * 0.18, B * 0.18]) p.push(box(1.1, 3.4, 1.1, -L * 0.12, 6.3, red, z)); // exhausts
-    p.push(box(L * 0.08, 1.4, B * 0.36, L * 0.3, 3.7, 0x6b6f76)); // bow winch
-    p.push(box(L * 0.14, 0.8, B * 0.5, -L * 0.38, 3.7, 0x6b6f76)); // aft deck gear
     return mergeGeometries(p);
   }
   if (kind === 'cruise') {
