@@ -14,6 +14,7 @@ jobs:
             echo "IMG $1 $W $H $(stat -c%s $1.jpg)"
             echo "BEGIN-$1"; gzip -c $1.jpg | base64 -w0; echo; echo "END-$1"
           }
-          grab wide 45.2660 -66.0700 45.2760 -66.0560 0.8
-          grab lot 45.2700 -66.0660 45.2735 -66.0605 0.25
+          grab west 45.2712 -66.0705 45.2745 -66.0655 0.3
+          grab south 45.2658 -66.0630 45.2692 -66.0560 0.3
+          grab mid 45.2683 -66.0630 45.2712 -66.0590 0.3
           curl -sf "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/identify?geometry=-66.063,45.2715&geometryType=esriGeometryPoint&sr=4326&layers=all&tolerance=1&mapExtent=-66.07,45.26,-66.05,45.28&imageDisplay=400,400,96&returnGeometry=false&f=json" | head -c 3000 || true
