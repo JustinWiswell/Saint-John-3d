@@ -1,0 +1,19 @@
+name: tmp imagery
+on:
+  push:
+    branches: [claude/project-thread-47htva]
+jobs:
+  grab:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Esri World Imagery exports
+        run: |
+          grab() { # name s w n e res
+            W=$(python3 -c "print(round(($5-($3))*78476/$6))"); H=$(python3 -c "print(round(($4-$2)*111137/$6))")
+            curl -sf "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/export?bbox=$3,$2,$5,$4&bboxSR=4326&imageSR=4326&size=$W,$H&format=jpg&f=image" -o $1.jpg || echo "FAIL $1"
+            echo "IMG $1 $W $H $(stat -c%s $1.jpg)"
+            echo "BEGIN-$1"; gzip -c $1.jpg | base64 -w0; echo; echo "END-$1"
+          }
+          grab wide 45.2660 -66.0700 45.2760 -66.0560 0.8
+          grab lot 45.2700 -66.0660 45.2735 -66.0605 0.25
+          curl -sf "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/identify?geometry=-66.063,45.2715&geometryType=esriGeometryPoint&sr=4326&layers=all&tolerance=1&mapExtent=-66.07,45.26,-66.05,45.28&imageDisplay=400,400,96&returnGeometry=false&f=json" | head -c 3000 || true
