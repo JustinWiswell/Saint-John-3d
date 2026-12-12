@@ -30,8 +30,10 @@ const BUILDING_HEIGHT = {
 const DEFAULT_HEIGHT = 8;
 
 export function makeProjection(bbox) {
-  const lat0 = (bbox.south + bbox.north) / 2;
-  const lon0 = (bbox.west + bbox.east) / 2;
+  // the map's 0,0: bbox.origin if given (so growing the area doesn't move everything placed in
+  // map metres), else the middle of the area
+  const lat0 = bbox.origin ? bbox.origin[0] : (bbox.south + bbox.north) / 2;
+  const lon0 = bbox.origin ? bbox.origin[1] : (bbox.west + bbox.east) / 2;
   const rad = (lat0 * Math.PI) / 180;
   // Metres per degree at this latitude (WGS84 series approximation).
   const mLat = 111132.92 - 559.82 * Math.cos(2 * rad) + 1.175 * Math.cos(4 * rad);

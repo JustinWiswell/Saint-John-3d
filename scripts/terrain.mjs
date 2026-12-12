@@ -61,7 +61,25 @@ export async function downloadTerrain(bbox, cell, { log = console.log } = {}) {
   const res = Math.max(2, cell / 4);
   const W = Math.ceil((ex1 - ex0) / res);
   const H = Math.ceil((ey1 - ey0) / res);
-  const [band] = await tiff.readRasters({ bbox: [ex0, ey0, ex1, ey1], width: W, height: H, resampleMethod: 'nearest', fillValue: NODATA });
+  ex1 = ex0 + W * res; ey0 = ey1 - H * res;
+  // read in pieces of at most TILE x TILE readings (the whole city at once is ~50 M readings)
+  const band = new Float32Array(W * H);
+  const TILE = 2400;
+  for (let r0 = 0; r0 < H; r0 += TILE) {
+    for (let c0 = 0; c0 < W; c0 += TILE) {
+      const w = Math.min(TILE, W - c0); const hh = Math.min(TILE, H - r0);
+      const bb = [ex0 + c0 * res, ey1 - (r0 + hh) * res, ex0 + (c0 + w) * res, ey1 - r0 * res];
+      let part;
+      for (let attempt = 1; ; attempt++) {
+        try { [part] = await tiff.readRasters({ bbox: bb, width: w, height: hh, resampleMethod: 'nearest', fillValue: NODATA }); break; } catch (err) {
+          if (attempt >= 4) throw err;
+          log(`  lidar piece failed (${err.message}), retrying (${attempt})`);
+          await new Promise((r) => setTimeout(r, 4000 * attempt));
+        }
+      }
+      for (let b = 0; b < hh; b++) band.set(part.subarray(b * w, b * w + w), (r0 + b) * W + c0);
+    }
+  }
 
   const h = new Float32Array(grid.nx * grid.nz);
   const r = Math.max(1, Math.round(cell / 2 / res));
