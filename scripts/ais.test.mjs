@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { HarbourAis, aisKind, sameName } from '../src/ais.js';
 
 const origin = { lat: 45.27, lon: -66.06, mLat: 111000, mLon: 78500 };
-const T0 = Date.parse('2026-12-11T16:00:00Z');
+// an hour ago, so the reports are always inside the app's last-day window (a fixed date went stale)
+const T0 = Math.floor((Date.now() - 3600e3) / 60e3) * 60e3;
 
 function boat(fixes) {
   const ais = new HarbourAis(origin);

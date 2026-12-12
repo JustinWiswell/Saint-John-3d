@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { prefetch } from './prefetch.js';
+import { unpack } from './packed.js';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
 import { ground, onGround } from './ground.js';
@@ -150,6 +152,8 @@ function setMode(m) {
 async function load() {
   const url = `${import.meta.env.BASE_URL}data/map.json`;
   const res = await fetch(url);
+  // the ground heights are needed as soon as the map is read: fetch them alongside
+  prefetch(`${import.meta.env.BASE_URL}data/terrain.json`);
   if (!res.ok) throw new Error(`Map data not found (${res.status})`);
   const total = Number(res.headers.get('content-length')) || 0;
   const reader = res.body.getReader();
@@ -163,10 +167,14 @@ async function load() {
     $('loading-label').textContent = `Loading map… ${(got / 1e6).toFixed(1)} MB`;
     if (total) $('loading-bar').style.width = `${Math.min(30, (got / total) * 30)}%`;
   }
+  // The map is in. While the phone spends the next several seconds building it, fetch what comes
+  // next (property lines, traffic, buses, layer data) instead of waiting until the map is done.
+  for (const f of ['parcels.json', 'bulk.json', 'tax.json']) prefetch(`${import.meta.env.BASE_URL}data/${f}`);
+  for (const f of ['traffic.json', 'transit.json']) prefetch(`${import.meta.env.BASE_URL}data/${f}`, { cache: 'no-cache' });
   const text = new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
   $('loading-label').textContent = 'Reading map…';
   await new Promise((r) => setTimeout(r, 0));
-  const data = JSON.parse(text);
+  const data = unpack(JSON.parse(text));
   if (data.terrain) {
     // real ground heights (a small binary file); without them the ground is simply flat
     $('loading-label').textContent = 'Shaping the hills…';

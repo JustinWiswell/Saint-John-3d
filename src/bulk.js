@@ -2,6 +2,7 @@
 // (one deal recorded against each property account). Found at build time by
 // scripts/bulk-sales.mjs from the Service New Brunswick sales history; drawn here with
 // each deal in its own colour.
+import { fetchOnce } from './prefetch.js';
 import * as THREE from 'three';
 import { onGround } from './ground.js';
 import { lotShape, lotFill, onLot, pointIn } from './parcels.js';
@@ -44,7 +45,7 @@ export class BulkLayer {
 
   async load(url) {
     try {
-      const res = await fetch(url);
+      const res = await fetchOnce(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       this.data = await res.json();
       this.data.deals.forEach((d, i) => {

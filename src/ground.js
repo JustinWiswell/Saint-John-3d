@@ -8,6 +8,7 @@
 // Bridges: the ground model is bare earth (bridges removed). Deck heights come with the data,
 // measured from the lidar surface model (see sampleDecks in scripts/terrain.mjs); without them
 // a deck runs straight from one end to the other. deckAt() finds a road or rail deck under a point.
+import { fetchOnce } from './prefetch.js';
 import * as THREE from 'three';
 
 const DECK_CELL = 40;
@@ -37,7 +38,7 @@ export const ground = {
 
   /** Load the height grid described by meta = map.json "terrain". */
   async load(url, meta) {
-    const res = await fetch(url);
+    const res = await fetchOnce(url);
     if (!res.ok) throw new Error(`terrain ${res.status}`);
     const raw = await heightsFrom(res, url);
     if (raw.length !== meta.nx * meta.nz) throw new Error('terrain size mismatch');

@@ -6,6 +6,7 @@
 // The yearly tax is the real tax levy on each account (Service New Brunswick). The data has no
 // tax class, so scripts/tax-split.mjs works out each account's provincial share at build time from
 // the official rates (see that file); accounts it can't work out are left out of the split.
+import { fetchOnce } from './prefetch.js';
 import * as THREE from 'three';
 import { onLot, lotShape, pointIn } from './parcels.js';
 
@@ -124,7 +125,7 @@ export class TaxLayer {
 
   async load(url) {
     try {
-      const res = await fetch(url);
+      const res = await fetchOnce(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       this.data = await res.json();
     } catch (err) {
