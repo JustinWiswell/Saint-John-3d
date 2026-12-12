@@ -21,6 +21,7 @@ import { joinLines } from './world.js';
 import { Terminal } from './terminal.js';
 import { TruckFleet } from './trucks.js';
 import { BusFleet } from './buses.js';
+import { CONTAINER_DECK_Y } from './boat-geom.js';
 
 // Live ship calls worked out from the free Open Waters AIS feed every 15 minutes by a GitHub
 // Action (scripts/live-ships.mjs), served from the map's own site (see live-data.js). Public data, no key.
@@ -332,7 +333,7 @@ class Ship {
       this.deckSlots = slots.length;
     }
     // on the hatch covers (top of the hull model, scaled with it)
-    this.deck.matrix.makeRotationY(this.ang).setPosition(this.hull.x, 10 * sy + (this.layer.seaY || 0), this.hull.z);
+    this.deck.matrix.makeRotationY(this.ang).setPosition(this.hull.x, CONTAINER_DECK_Y * sy + (this.layer.seaY || 0), this.hull.z);
     this.deck.matrixWorldNeedsUpdate = true;
     this.deck.count = Math.round(this.load(st.c, t) * this.deckSlots);
     this.deck.visible = this.mesh.visible;
@@ -920,8 +921,12 @@ export class TrafficLayer {
     for (const v of this.aisShips.values()) if (v.mesh.visible && v.v.name) heard.push(v.v.name);
     const t = this.now();
     const working = this.aisWorking();
+    // the timetable Digby ferry and the real one heard on AIS (FUNDY ROSE) were drawn on top of
+    // each other, two hulls in one place flickering: while a ferry is heard, it's the only one
+    const aisFerry = [...this.aisShips.values()].some((v) => v.mesh.visible && v.kind === 'ferry');
     for (const v of this.vehicles) {
       if (!v.isShip || v.isAis) continue;
+      if (v.kind === 'ferry' && aisFerry && v.mesh.visible) { v.mesh.visible = false; v.pos.offMap = true; continue; }
       const c = v.state?.c;
       if (!c?.real) continue;
       const hide = (working && !this.heardFor(c, t)) || (heard.length && heard.some((n) => sameName(n, c.ship || v.name)));
