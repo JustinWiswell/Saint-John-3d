@@ -99,5 +99,13 @@
         "posts": [9, 19, 181, 190]
       }
     ]
+  },
+  "ugwug": {
+    "comment": "Dec 12: Justin: \"We gotta get the ug wug under reversing falls\". The Ugwug is a Saint John tall tale (written down in the 1950s at the Reversing Falls trading post): a friendly creature, half salmon and half seal, about 30 m long, with big red eyes, living in caves under the falls and coming out in the basin below the whirlpools on the ebb tide. src/ugwug.js draws our own take on it. cave = [lat, lon] where it dozes (just downstream of the bridges, in the tidal water); basin = [lat, lon] the middle of the laps it swims while the tide falls; laps = [across, along] half-sizes of the lap in metres, lapAngle = the lap's long side in degrees from south. All of it must stay in tidal water deeper than 10 m (the gorge above the bridges is drawn at a fixed level).",
+    "name": "The Ugwug",
+    "cave": [45.259068, -66.085486],
+    "basin": [45.258393, -66.084313],
+    "laps": [33, 68],
+    "lapAngle": 0
   }
 }

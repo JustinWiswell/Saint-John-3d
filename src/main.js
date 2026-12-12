@@ -12,6 +12,7 @@ import { createTelegraph } from './telegraph.js';
 import { localSeconds } from './traffic-sim.js';
 import { NeighbourhoodLabels } from './labels.js';
 import { Gulls } from './gulls.js';
+import { Ugwug } from './ugwug.js';
 import { buildLandmarkBridges } from './landmark-bridges.js';
 import { Search } from './search.js';
 import { DetailedBuildingsLayer, LayersMenu, TransitLayer, VacantLayer } from './layers.js';
@@ -63,6 +64,7 @@ const tidesLoading = tides.load(`${import.meta.env.BASE_URL}data/tides.json`).th
   return ok;
 });
 const gulls = new Gulls(scene);
+const ugwug = new Ugwug(scene); // the friendly monster under the Reversing Falls
 let following = false; // camera follows the train
 const lastFollow = new THREE.Vector3();
 
@@ -176,6 +178,7 @@ async function load() {
   });
   if (data.origin) labels = new NeighbourhoodLabels(canvas, data.origin);
   try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
+  try { ugwug.build(mapConfig.ugwug, data.origin); } catch (err) { console.warn('No Ugwug', err); }
   // the steel arch under the Reversing Falls road bridge (the rail truss comes with the railway decks)
   mapOrigin = data.origin;
   try { scene.add(buildLandmarkBridges(mapConfig.landmarkBridges?.list, data.origin, 'road')); } catch (err) { console.warn('No bridge steelwork', err); }
@@ -655,7 +658,9 @@ function goToPan(pan) {
 const VEHICLE_TAP_PX = 24;
 function tapVehicle(x, y, r) {
   if (!traffic.loaded) return false;
-  const v = traffic.pick(camera, x, y, r.width, r.height, VEHICLE_TAP_PX);
+  let v = traffic.pick(camera, x, y, r.width, r.height, VEHICLE_TAP_PX);
+  // the Ugwug is big: a tap anywhere along its back counts
+  if (!v && ugwug.item && ugwug.tapDistance(camera, x, y, r.width, r.height) < VEHICLE_TAP_PX + 16) v = ugwug.item;
   if (!v) return false;
   closeCard();
   follow(v, true);
@@ -669,13 +674,15 @@ const search = new Search({
   vehicles: () => {
     if (!traffic.loaded) return [];
     const extra = [...(traffic.trucks?.visibleTrucks() || []), ...(traffic.terminal?.tractors?.visibleTrucks() || []), ...(traffic.buses?.visibleBuses() || [])];
-    return [...traffic.vehicles, ...extra, ...(gulls.gary ? [gulls.gary] : [])].filter((v) => v.visible && v.name && !v.position().offMap);
+    return [...traffic.vehicles, ...extra, ...(gulls.gary ? [gulls.gary] : []), ...(ugwug.item ? [ugwug.item] : [])].filter((v) => v.visible && v.name && !v.position().offMap);
   },
   statusOf: (v) => traffic.statusOf(v),
   onPick: (it) => {
     if (it.type === 'vehicle') {
       clearStreet(); closeCard(); follow(it.v, true);
       // Gary is small: come in close, in front of him (so his tie shows) and high enough that he sits below the card
+      // the Ugwug: from beside and a little ahead, so its face and red eyes show
+      if (it.v.isUgwug) { const h = it.v.heading() + 0.9; camera.position.copy(controls.target).add(new THREE.Vector3(Math.sin(h) * 75, 45, Math.cos(h) * 75)); controls.update(); }
       if (it.v.isGull) { const h = it.v.heading?.() ?? 0; camera.position.copy(controls.target).add(new THREE.Vector3(Math.sin(h) * 40, 57, Math.cos(h) * 40)); controls.update(); }
       return;
     }
@@ -1120,6 +1127,7 @@ renderer.setAnimationLoop(() => {
   const sea = Math.round(tides.levelAt(traffic.loaded ? traffic.now() : Date.now()) * 100) / 100;
   if (sea !== traffic.seaY) { traffic.seaY = sea; world.setTide(sea); }
   traffic.update(); // always running (does nothing until loaded)
+  ugwug.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target), traffic.loaded ? traffic.now() : Date.now(), traffic.seaY || 0, tides);
   if (traffic.loaded) {
     if (frame % (scrub ? 3 : 10) === 0) { updateTrafficClock(); updateHops(); }
   }
@@ -1128,4 +1136,4 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, tides, THREE, follow };
+window.__app = { tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow };
