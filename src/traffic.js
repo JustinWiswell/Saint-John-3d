@@ -225,11 +225,11 @@ export function clearOfLand(owner, x, z, ang, L, B, sea) {
 
 class Ship {
   /** load(c, t) -> 0..1: how full the deck is (container ships; boxes drawn one by one). */
-  constructor(layer, { name, kind, length, beam, solve, describe, facts, load, colour }) {
+  constructor(layer, { name, kind, length, beam, solve, describe, facts, load, colour, style }) {
     Object.assign(this, { layer, name, kind, solve, describe, facts, length, beam, load });
     this.isShip = true;
     this.mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
-    this.mesh = new THREE.Mesh(shipGeometry(kind, length, beam, colour), this.mat);
+    this.mesh = new THREE.Mesh(shipGeometry(kind, length, beam, colour, style), this.mat);
     this.mesh.matrixAutoUpdate = false;
     this.mesh.visible = false;
     layer.group.add(this.mesh);
@@ -412,15 +412,19 @@ class AisShip extends Ship {
       : call?.kind === 'container' || layer.onContainerList(v.name) ? 'container'
         : call && ['bulk', 'tanker', 'cargo'].includes(call.kind) ? call.kind : k.kind;
     const [dl, db] = AIS_DEFAULT[k.kind] || AIS_DEFAULT.boat;
-    const length = v.length || call?.size?.length || dl;
-    const beam = v.beam || call?.size?.beam || db;
-    return { k, call, kind, length, beam, key: `${length}x${beam}x${kind}x${v.name || ''}` };
+    let length = v.length || call?.size?.length || dl;
+    let beam = v.beam || call?.size?.beam || db;
+    // some transponders have length and beam swapped (ATLANTIC TAMARACK "12 m long, 20 m wide")
+    if (beam > length) [length, beam] = [beam, length];
+    // a small passenger boat (BAY LINER, 12 m) is a launch, not a car ferry
+    if (kind === 'ferry' && length < 40) return { k: { ...k, style: 'launch', colour: 0x1d2c4a }, call, kind: 'boat', length, beam, key: `${length}x${beam}xlaunchx${v.name || ''}` };
+    return { k, call, kind, length, beam, key: `${length}x${beam}x${kind}x${k.style || ''}x${v.name || ''}` };
   }
 
   constructor(layer, ais, v) {
     const o = AisShip.look(layer, v);
     super(layer, {
-      name: v.name || `${o.k.label} (MMSI ${v.mmsi})`, kind: o.kind, length: o.length, beam: o.beam, colour: o.k.colour,
+      name: v.name || `${o.k.label} (MMSI ${v.mmsi})`, kind: o.kind, length: o.length, beam: o.beam, colour: o.k.colour, style: o.k.style,
       load: AisShip.loader(layer),
     });
     Object.assign(this, { ais, v, k: o.k, call: o.call, isAis: true, lookKey: o.key });
@@ -438,7 +442,7 @@ class AisShip extends Ship {
       this.lookKey = o.key;
       Object.assign(this, { k: o.k, call: o.call, kind: o.kind, length: o.length, beam: o.beam });
       this.mesh.geometry.dispose();
-      this.mesh.geometry = shipGeometry(o.kind, o.length, o.beam, o.k.colour);
+      this.mesh.geometry = shipGeometry(o.kind, o.length, o.beam, o.k.colour, o.k.style);
     }
     if (this.v.name && this.name !== this.v.name) this.name = this.v.name;
     const ms = this.layer.now();

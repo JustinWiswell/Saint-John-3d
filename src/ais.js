@@ -26,18 +26,18 @@ const MIN = 60e3;
 export function aisKind(type) {
   const n = Number(type) || 0;
   if (n === 31 || n === 32 || n === 52) return { kind: 'tug', label: 'Tug' };
-  if (n === 50) return { kind: 'boat', label: 'Pilot boat', colour: 0xe0662a };
-  if (n === 51) return { kind: 'boat', label: 'Search and rescue', colour: 0xc62828 };
-  if (n === 53) return { kind: 'boat', label: 'Port tender', colour: 0x2b4c7e };
-  if (n === 54) return { kind: 'boat', label: 'Anti-pollution vessel', colour: 0x2e7d32 };
-  if (n === 55) return { kind: 'boat', label: 'Law enforcement', colour: 0x263238 };
-  if (n === 33) return { kind: 'boat', label: 'Dredger', colour: 0x8d6e63 };
-  if (n === 30) return { kind: 'boat', label: 'Fishing boat', colour: 0x546e7a };
-  if (n === 36 || n === 37) return { kind: 'boat', label: n === 36 ? 'Sailboat' : 'Pleasure craft', colour: 0xf2f2f0 };
+  if (n === 50) return { kind: 'boat', label: 'Pilot boat', style: 'pilot', colour: 0xe0662a };
+  if (n === 51) return { kind: 'boat', label: 'Search and rescue', style: 'patrol', colour: 0xc62828 };
+  if (n === 53) return { kind: 'boat', label: 'Port tender', style: 'launch', colour: 0x2b4c7e };
+  if (n === 54) return { kind: 'boat', label: 'Anti-pollution vessel', style: 'work', colour: 0x2e7d32 };
+  if (n === 55) return { kind: 'boat', label: 'Law enforcement', style: 'patrol', colour: 0x263238 };
+  if (n === 33) return { kind: 'boat', label: 'Dredger', style: 'work', colour: 0x8d6e63 };
+  if (n === 30) return { kind: 'boat', label: 'Fishing boat', style: 'fishing', colour: 0x546e7a };
+  if (n === 36 || n === 37) return { kind: 'boat', label: n === 36 ? 'Sailboat' : 'Pleasure craft', style: n === 36 ? 'sail' : 'pleasure', colour: 0xf2f2f0 };
   if (n >= 60 && n <= 69) return { kind: 'ferry', label: 'Passenger ship' };
   if (n >= 70 && n <= 79) return { kind: 'cargo', label: 'Cargo ship' };
   if (n >= 80 && n <= 89) return { kind: 'tanker', label: 'Tanker' };
-  return { kind: 'boat', label: 'Vessel', colour: 0x6b6f76 };
+  return { kind: 'boat', label: 'Vessel', style: 'work', colour: 0x6b6f76 };
 }
 
 const num = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
