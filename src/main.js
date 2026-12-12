@@ -20,6 +20,7 @@ import { BulkLayer } from './bulk.js';
 import { TaxLayer } from './tax.js';
 import { isVacant } from './vacant.js';
 import { BusStopsPanel } from './bus-card.js';
+import { ProjectsLayer } from './projects.js';
 import mapConfig from '../map.config.json';
 
 const $ = (id) => document.getElementById(id);
@@ -496,6 +497,8 @@ const niceDate = (t) => new Date(`${t}T12:00:00`).toLocaleDateString('en-CA', { 
 const titleCase = (t) => String(t || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
 const bulk = new BulkLayer(scene, parcels, world); // 🗂 Bulk transactions layer + the deals on the property card
 const tax = new TaxLayer(scene, parcels, world); // 🗂 Tax revenue per m² (city / province) + the split on the property card
+const projects = new ProjectsLayer(scene, world); // 🗂 Development projects: the shared list, copied in daily
+const projectsLoading = projects.load();
 
 async function startProperty() {
   const hint = $('prop-hint');
@@ -508,7 +511,8 @@ async function startProperty() {
     showHint(false);
     return;
   }
-  await Promise.all([bulk.load(`${import.meta.env.BASE_URL}data/bulk.json`), tax.load(`${import.meta.env.BASE_URL}data/tax.json`)]);
+  await Promise.all([bulk.load(`${import.meta.env.BASE_URL}data/bulk.json`), tax.load(`${import.meta.env.BASE_URL}data/tax.json`), projectsLoading]);
+  projects.place(search);
   propertyOn = true;
   parcels.setVisible(true);
   layers.start();
@@ -522,7 +526,7 @@ function closeCard() {
   bulk.showDeal(null);
 }
 
-function showProperty(x, z, building = null, closer = Infinity) {
+function showProperty(x, z, building = null, closer = Infinity, project = null) {
   clearStreet();
   const hit = parcels.pick(x, z);
   if (!hit) {
@@ -541,7 +545,12 @@ function showProperty(x, z, building = null, closer = Infinity) {
     ['Last sale', p.s ? `${money(p.s)}${p.t ? ` on ${niceDate(p.t)}` : ''}` : '—'],
     ['Account (PAN)', esc(p.n)],
   ];
-  let html = `<h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
+  // development projects on this lot (the one tapped or searched for first)
+  const onLot = projects.onLot(p.p);
+  if (project && !onLot.includes(project)) onLot.unshift(project);
+  if (project) onLot.sort((a, b) => (b === project) - (a === project));
+  let html = onLot.map((pr) => projectHtml(pr, true)).join('');
+  html += `<h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
   if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}${isVacant(p.d) ? ' <span class="tag-vacant">Vacant land</span>' : ''}</div>`;
   html += mapButtons(p, x, z);
   html += `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
@@ -581,6 +590,49 @@ function showProperty(x, z, building = null, closer = Infinity) {
   }
   if (following) setFollowing(false);
   frameSelection(pts, closer);
+}
+
+// ---------- development projects (🗂 Layers > Development projects, and 🔍 Search) ----------
+/** A project's box: name, status, what the list says, and where it was placed from. */
+function projectHtml(pr, onLotCard = false) {
+  const rows = [];
+  if (pr.nb) rows.push(['Area', esc(pr.nb)]);
+  if (pr.units != null) rows.push(['Units', esc(typeof pr.units === 'number' ? pr.units.toLocaleString('en-CA') : pr.units)]);
+  if (pr.listed) rows.push(['First listed', /^\d{4}-\d\d-\d\d$/.test(pr.listed) ? niceDate(pr.listed) : esc(pr.listed)]);
+  if (pr.notes) rows.push(['Notes', esc(pr.notes).replace(/\n/g, '<br>')]);
+  for (const [k, v] of pr.more || []) rows.push([esc(k), esc(v)]);
+  const pl = pr.place;
+  let where = '';
+  if (pl?.how === 'near') where = `Pinned at ${esc(pl.match)}, the nearest address in the property roll`;
+  else if (pl?.how === 'street') where = `Pinned on ${esc(pl.match)} (the list gives the street, not a number)`;
+  else if (pl?.how === 'crossing') where = `Pinned where ${esc(pl.match)} meet`;
+  else if (!pl) where = 'Not on the map: the list gives no street address in the map area';
+  const status = pr.status ? `<span class="tag-status" style="background:${pr.st.colour}">${esc(pr.status)}</span>` : '';
+  let html = `<div class="project${onLotCard ? ' on-lot' : ''}"><div class="kicker">📍 Development project</div><h3>${esc(pr.title)}${status}</h3>`;
+  if (rows.length) html += `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+  if (where) html += `<div class="where">${where}</div>`;
+  const date = projects.data?.generated ? `, copied ${niceDate(projects.data.generated.slice(0, 10))}` : '';
+  html += `<div class="src">From the shared <a href="${esc(projects.data?.source || '#')}" target="_blank" rel="noopener">Saint John projects list</a>${date}.</div></div>`;
+  return html;
+}
+
+/** Open a project: its lot's card when it has an address, else its own card at its pin. */
+function showProject(pr, fromSearch = false) {
+  clearStreet();
+  const pl = pr.place;
+  const view = fromSearch ? ADDRESS_VIEW : Infinity;
+  if (pl && (pl.how === 'address' || pl.how === 'near') && parcels.loaded && parcels.pick(pl.x, pl.z)) {
+    showProperty(pl.x, pl.z, buildingOnLot(pl.x, pl.z), view, pr);
+    return;
+  }
+  closeCard();
+  $('prop-body').innerHTML = projectHtml(pr);
+  show('prop-card', true);
+  $('prop-card').scrollTop = 0;
+  if (pl) {
+    if (following) setFollowing(false);
+    frameSelection([new THREE.Vector3(pl.x, ground.heightAt(pl.x, pl.z), pl.z)], fromSearch ? { dist: 260, tilt: ADDRESS_VIEW.tilt } : Infinity);
+  }
 }
 
 // ---------- tax split (city / province) and tax per m² on the property card ----------
@@ -677,7 +729,9 @@ const search = new Search({
     return [...traffic.vehicles, ...extra, ...(gulls.gary ? [gulls.gary] : []), ...(ugwug.item ? [ugwug.item] : [])].filter((v) => v.visible && v.name && !v.position().offMap);
   },
   statusOf: (v) => traffic.statusOf(v),
+  projects: () => projects.searchItems(),
   onPick: (it) => {
+    if (it.type === 'project') { if (!projects.visible) layers.turnOn(projects); closeCard(); showProject(it.p, true); return; }
     if (it.type === 'vehicle') {
       clearStreet(); closeCard(); follow(it.v, true);
       // Gary is small: come in close, in front of him (so his tie shows) and high enough that he sits below the card
@@ -699,6 +753,7 @@ $('btn-search').addEventListener('click', () => { layers.close(); if (search.ope
 // ---------- 🗂 Layers: extra things drawn on the map, switched on and off ----------
 const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), list: $('layers-list') });
 layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
+layers.add(projects);
 layers.add(new VacantLayer(scene, parcels));
 layers.add(bulk);
 layers.add(tax);
@@ -966,6 +1021,8 @@ canvas.addEventListener('pointerup', (e) => {
       if (p) tryPlace(p.x, p.z);
     } else if (propertyOn && parcels.loaded && tax.visible && tapTaxBar(nx, ny)) {
       // tapped a lot raised by the tax layer (they stand in front of vehicles and buildings)
+    } else if (projects.visible && tapProject(e.clientX - r.left, e.clientY - r.top, r)) {
+      // tapped a project's pin
     } else if (tapVehicle(e.clientX - r.left, e.clientY - r.top, r)) {
       // tapped a ship, train, truck, bus or crane: follow it
       clearStreet();
@@ -980,6 +1037,14 @@ canvas.addEventListener('pointerup', (e) => {
   }
   down = null;
 });
+
+/** Open the project whose pin is under a tap, if there is one. */
+function tapProject(x, y, r) {
+  const pr = projects.pick(camera, x, y, r.width, r.height);
+  if (!pr) return false;
+  showProject(pr);
+  return true;
+}
 
 /** Open the card of the tax layer's raised lot under a tap, if there is one. */
 function tapTaxBar(nx, ny) {
@@ -1116,6 +1181,7 @@ renderer.setAnimationLoop(() => {
     scene.fog.far = dist * 4 + 4000;
     chasePos.set(0, 0, 0);
     parcels.update(clock.getElapsed(), dist);
+    projects.update(camera, canvas.clientHeight);
     if (!vehicleSparkle) vehicleSparkle = new VehicleSparkle(scene);
     vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
