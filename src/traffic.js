@@ -446,8 +446,13 @@ class AisShip extends Ship {
     }
     if (this.v.name && this.name !== this.v.name) this.name = this.v.name;
     const ms = this.layer.now();
-    // nothing is known about the future: a boat is only drawn up to now, never guessed ahead
-    const st = ms > Date.now() + 60e3 ? null : this.ais.stateAt(this.v, ms);
+    // Ships are only drawn up to now (their schedules cover the future). Tugs and small boats
+    // stay where they were last heard, also when they go quiet and in the future, where the card
+    // says it's simulated (Justin, Dec 12).
+    const small = this.kind === 'tug' || this.kind === 'boat';
+    const future = ms > Date.now() + 60e3;
+    let st = future && !small ? null : this.ais.stateAt(this.v, future ? Date.now() : ms, { hold: small });
+    if (st && future) st = { ...st, sog: 0, quiet: false, future: true };
     this.state = st;
     const hide = () => { this.mesh.visible = false; this.pos.offMap = true; if (this.deck) this.deck.visible = false; };
     if (!st) return hide();
@@ -489,6 +494,8 @@ class AisShip extends Ship {
   status(t, fmt) {
     const st = this.state;
     if (!st) return 'Not being heard right now';
+    if (st.future) return 'Simulated · where it was last heard';
+    if (st.quiet) return `Quiet on the radio · shown where it was last heard`;
     if (st.sog >= 0.6) return `Under way · ${st.sog.toFixed(1)} knots, heading ${compass(st.hdg)}`;
     const c = this.call;
     if (c && c.depart > t && !c.open && c.depart - t < 86400 * 2) return `Stopped · due to sail ${fmt(c.depart)}`;
@@ -505,7 +512,9 @@ class AisShip extends Ship {
     const to = portName(v.dest);
     // a port code is spelled out, with the code alongside; free text is shown as sent
     if (to) rows.push(['To', /^[A-Z]{2} ?[A-Z]{3}$/.test(v.dest) && to !== v.dest ? `${to} (its AIS says "${v.dest}")` : to]);
-    if (this.state?.heard) rows.push(['Heard', `${fmtMs(this.state.heard)} (${ago(this.layer.now() - this.state.heard)}) by the harbour AIS receiver`]);
+    if (this.state?.heard) rows.push(['Heard', `${fmtMs(this.state.heard)} (${ago(Math.min(this.layer.now(), Date.now()) - this.state.heard)}) by the harbour AIS receiver`]);
+    if (this.state?.future) rows.push(['Simulated', 'This time is in the future, so nothing has been heard yet. The boat is shown where it was last heard; it may well have moved.']);
+    else if (this.state?.quiet) rows.push(['Position', 'Not heard since then (gone quiet on the radio or out of range), so it is shown where it was last heard.']);
     rows.push(['MMSI', String(v.mmsi)]);
     rows.push(['Source', [{ text: 'Open Waters AIS · Uptown Saint John receiver', href: STATION_PAGE }]]);
     return rows;
