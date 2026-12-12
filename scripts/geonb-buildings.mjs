@@ -176,6 +176,48 @@ export function clearAreas(buildings, areas, proj) {
   return { buildings: kept, cleared: buildings.length - kept.length };
 }
 
+/**
+ * Drop single buildings that are gone today (map.config.json removedBuildings:
+ * [{ name, at: [lat, lon], note }]). Each entry is one point on the building's roof: every
+ * outline that contains it goes. If no outline contains it (a point dropped a little off the
+ * edge), the building whose edge is nearest, within 10 m, goes instead. Coordinates are
+ * decimetres, as in the map file. Returns which entries matched nothing, so stale ones show in the log.
+ */
+export function removeBuildings(buildings, entries, proj) {
+  const drop = new Set();
+  const unmatched = [];
+  for (const e of entries || []) {
+    const [x, y] = proj.project(e.at[0], e.at[1]).map((v) => v * 10);
+    const hits = [];
+    buildings.forEach((b, i) => { if (pointInFlat(x, y, b.p)) hits.push(i); });
+    if (!hits.length) {
+      let best = -1; let bestD = 100; // 10 m in decimetres
+      buildings.forEach((b, i) => {
+        const d = edgeDistance(x, y, b.p);
+        if (d < bestD) { bestD = d; best = i; }
+      });
+      if (best >= 0) hits.push(best);
+    }
+    if (!hits.length) unmatched.push(e.name);
+    hits.forEach((i) => drop.add(i));
+  }
+  return { buildings: buildings.filter((_, i) => !drop.has(i)), removed: drop.size, unmatched };
+}
+
+function edgeDistance(x, y, pts) {
+  let best = Infinity;
+  const n = pts.length / 2;
+  for (let i = 0; i < n; i++) {
+    const ax = pts[i * 2]; const ay = pts[i * 2 + 1];
+    const bx = pts[((i + 1) % n) * 2]; const by = pts[((i + 1) % n) * 2 + 1];
+    const dx = bx - ax; const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0;
+    best = Math.min(best, Math.hypot(x - ax - t * dx, y - ay - t * dy));
+  }
+  return best;
+}
+
 function pointInFlat(x, y, pts) {
   let inside = false;
   const n = pts.length / 2;

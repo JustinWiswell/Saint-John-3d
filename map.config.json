@@ -65,6 +65,22 @@
       "polygon": [[45.263719, -66.069533], [45.264992, -66.066439], [45.262045, -66.062999], [45.26038, -66.062457], [45.259468, -66.065809], [45.260713, -66.067894]]
     }
   ],
+  "removedBuildingsComment": "Buildings torn down since the GeoNB lidar (2015-2018), one point on each roof (lat, lon). Every outline under the point is dropped at build time (or the nearest one within 10 m). Checked against the SNB 29 Sept 2025 aerial photo (0.15 m, via Esri World Imagery). Add a line to remove another.",
+  "removedBuildings": [
+    {"name": "Water St, Fundy Quay site (Marine Wharf lot)", "at": [45.271457, -66.063036], "note": "Justin, Dec 11: \"This building doesn't exist right now\". Lidar outline of the old building; the 2025 photo shows the Fundy Quay construction site here. The new Fundy Quay building next to it (from OpenStreetMap) stays."},
+    {"name": "Long Wharf, south lot by the white tent", "at": [45.273007, -66.069244], "note": "Open pavement in the 2025 photo."},
+    {"name": "Long Wharf, middle parking lot", "at": [45.273345, -66.068883], "note": "Open parking in the 2025 photo."},
+    {"name": "Long Wharf, west end", "at": [45.273794, -66.069772], "note": "Open pavement in the 2025 photo."},
+    {"name": "Long Wharf, parking by the rail line", "at": [45.273991, -66.069348], "note": "Parked cars in the 2025 photo."},
+    {"name": "Long Wharf, by the harbour path", "at": [45.274152, -66.06879], "note": "Trees and the path in the 2025 photo."},
+    {"name": "Pugsley lot, east end", "at": [45.266286, -66.056714], "note": "Open pavement in the 2025 photo."},
+    {"name": "Pugsley lot, north side", "at": [45.266392, -66.059094], "note": "Open pavement in the 2025 photo."},
+    {"name": "South End rail yard, west", "at": [45.266032, -66.059486], "note": "Open gravel in the 2025 photo."},
+    {"name": "South End rail yard, west corner", "at": [45.265881, -66.059615], "note": "Open gravel in the 2025 photo."},
+    {"name": "Water St, west end of the cruise parking", "at": [45.2667, -66.05986], "note": "Road edge and parking in the 2025 photo."},
+    {"name": "Water St, cruise parking", "at": [45.266774, -66.05964], "note": "Road edge and parking in the 2025 photo."},
+    {"name": "St James St at Water St, sidewalk", "at": [45.266689, -66.056892], "note": "Sidewalk in the 2025 photo."}
+  ],
   "landmarkBridges": {
     "comment": "Dec 11: Justin asked for a proper train bridge at the Reversing Falls and columns like the real ones (his photos: the road bridge from the river, the rail truss from NB-100). Both are drawn from these numbers (src/landmark-bridges.js): from/to = [lat, lon] of the ends of the steelwork, other positions = metres along it from 'from', heights in metres above mean sea level (the decks themselves come from the lidar). Rail: green through truss 7 m tall (the lidar reads its top 7 m over the rails) on a curved cantilever chord across the 145 m main span, between a concrete pier in the river and a stone pier on the east bank, with stone piers on the rock at each end. The 172 m plate-girder approach west of it was filled in as an earth embankment in 2022 (J.D. Irving), so that part is ground. Road: the 1915 braced steel arch, ribs springing from the rock just above the water on each bank, spandrel columns with one diagonal per panel, braced columns beyond each end of the arch.",
     "list": [

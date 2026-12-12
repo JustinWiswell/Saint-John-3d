@@ -72,3 +72,25 @@ test('clear areas drop the buildings whose middle is inside, and keep the rest',
   assert.equal(clearAreas([inside], [{ ...area, maxArea: 50 }], proj).cleared, 0);
   assert.equal(clearAreas([inside], [{ ...area, maxArea: 300 }], proj).cleared, 1);
 });
+
+import { removeBuildings } from './geonb-buildings.mjs';
+
+test('removed buildings: the outline under the point goes, or the nearest within 10 m', () => {
+  const proj = makeProjection({ south: 45, west: -66.1, north: 45.1, east: -66 });
+  const sq = (lat, lon) => {
+    const [x, y] = proj.project(lat, lon).map((v) => Math.round(v * 10));
+    return { p: [x, y, x + 200, y, x + 200, y + 200, x, y + 200] }; // 20 m square, corner at the point
+  };
+  const a = sq(45.05, -66.05);
+  const b = sq(45.08, -66.02);
+  const on = { name: 'on roof', at: [45.05 + 10 / proj.mLat, -66.05 + 10 / proj.mLon] };
+  let r = removeBuildings([a, b], [on], proj);
+  assert.deepEqual(r.buildings, [b]);
+  assert.equal(r.removed, 1);
+  const near = { name: 'just off', at: [45.05 + 10 / proj.mLat, -66.05 - 5 / proj.mLon] }; // 5 m west of the wall
+  assert.deepEqual(removeBuildings([a, b], [near], proj).buildings, [b]);
+  const far = { name: 'far', at: [45.06, -66.06] };
+  r = removeBuildings([a, b], [far], proj);
+  assert.equal(r.removed, 0);
+  assert.deepEqual(r.unmatched, ['far']);
+});

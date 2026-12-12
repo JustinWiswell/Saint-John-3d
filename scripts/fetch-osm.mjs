@@ -23,7 +23,7 @@ import { joinBridgeWays } from '../src/road-join.js';
 import { downloadTerrain, fitRoads, fitRails, fitWater, encodeHeightsJson, sampleDecks, maskRuns, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadNonna, bedOnGrid, BATHY_ATTRIBUTION } from './bathymetry.mjs';
 import { makeTides, TIDES_ATTRIBUTION } from './tides.mjs';
-import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
+import { downloadGeonbBuildings, geonbToBuildings, mergeBuildings, liftOverRoads, clearAreas, removeBuildings, GEONB_ATTRIBUTION } from './geonb-buildings.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const config = JSON.parse(await readFile(join(root, 'map.config.json'), 'utf8'));
@@ -117,6 +117,13 @@ if (config.clearAreas?.length) {
   const { buildings, cleared } = clearAreas(map.buildings, config.clearAreas, makeProjection(config.bbox));
   map.buildings = buildings;
   console.log(`Cleared ${cleared} out-of-date buildings from ${config.clearAreas.map((a) => a.name).join(', ')}`);
+}
+// Single buildings that have been torn down since the lidar (2015-2018), one roof point each
+if (config.removedBuildings?.length) {
+  const { buildings, removed, unmatched } = removeBuildings(map.buildings, config.removedBuildings, makeProjection(config.bbox));
+  map.buildings = buildings;
+  console.log(`Removed ${removed} torn-down buildings (${config.removedBuildings.length} listed)` +
+    (unmatched.length ? `; no building found for: ${unmatched.join(', ')}` : ''));
 }
 await mkdir(dirname(outFile), { recursive: true });
 
