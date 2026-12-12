@@ -139,6 +139,30 @@ function flipper(side) {
   return g.toNonIndexed();
 }
 
+/**
+ * Gary's briefcase (Justin, Dec 12: "a funnier bit for him"): Gary the seagull keeps saying he
+ * forgot his briefcase. The Ugwug found it, and carries it about balanced on its head (its
+ * mouth is at the waterline, so anything held there would be under water).
+ */
+function briefcase() {
+  const LEATHER = new THREE.Color(0x5a3318);
+  const BRASS = new THREE.Color(0xd8b24a);
+  const paint = (g, c) => {
+    g.deleteAttribute('uv');
+    const n = g.attributes.position.count;
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return g.toNonIndexed();
+  };
+  // standing on end on top of its head, just behind the eyes, handle up
+  const Y = 3.3; const Z = 10.6;
+  const box = paint(new THREE.BoxGeometry(1.1, 2.8, 4.0).translate(0, Y + 1.4, Z), LEATHER);
+  const handle = paint(new THREE.TorusGeometry(0.6, 0.16, 6, 12, Math.PI).rotateY(Math.PI / 2).translate(0, Y + 2.8, Z), LEATHER);
+  const clasps = [-1.1, 1.1].map((dz) => paint(new THREE.BoxGeometry(1.2, 0.35, 0.4).translate(0, Y + 2.55, Z + dz), BRASS));
+  return [box, handle, ...clasps];
+}
+
 function ugwugGeometry() {
   const tail = finGeometry([
     // forked salmon tail, standing upright
@@ -155,7 +179,7 @@ function ugwugGeometry() {
     [[-1.4, -2.6, -6.5], [-2.4, -4.2, -8], [-1.2, -2.2, -8.5]],
   ], FIN);
   const nose = sphere(0.45, 0, 1.25, 15.15, new THREE.Color(0x1a1a1a), 1.3, 0.9, 0.8);
-  return mergeGeometries([bodyGeometry(), tail, flipper(1), flipper(-1), nose]);
+  return mergeGeometries([bodyGeometry(), tail, flipper(1), flipper(-1), nose, ...briefcase()]);
 }
 
 /** The bits that glow: big red eyes (with a pupil and a glint) and pale whiskers. */
@@ -274,7 +298,7 @@ export class Ugwug {
 
   statusText() {
     if (this.leap >= 0) return 'Leaping in the basin below the falls';
-    if (this.ebb) return this.out > 0.9 ? 'Out on the ebb tide, chasing shad' : 'Swimming out of its cave';
+    if (this.ebb) return this.out > 0.9 ? 'Asking around about a briefcase' : 'Swimming out of its cave';
     return this.out < 0.1 ? 'Dozing in its cave under the falls' : 'Heading home to its cave';
   }
 
@@ -285,6 +309,7 @@ export class Ugwug {
       ['Lives', 'In caves under the Reversing Falls'],
     ];
     if (next) rows.push(this.ebb ? ['Heads home', `At low tide, ${fmt(next.ms)}`] : ['Comes out', `On the ebb tide, after ${fmt(next.ms)}`]);
+    rows.push(['Holding', "A briefcase. Not its own"]);
     rows.push(['Friendly', 'Yes, by every account']);
     rows.push(['Story', 'Told at the Reversing Falls since the 1950s']);
     return rows;
@@ -389,7 +414,7 @@ export class Ugwug {
   updateBubble(camera, zoom) {
     let show = zoom < 600 && (this.time % 16) > 11;
     if (show) {
-      this.bubble.textContent = this.leap >= 0 ? 'Wheee!' : this.ebb ? 'Any shad out here?' : 'Zzz… wake me on the ebb';
+      this.bubble.textContent = this.leap >= 0 ? 'Wheee!' : this.ebb ? 'Anyone lose a briefcase?' : 'Zzz… finders keepers…';
       _p.set(0, 4.5, 12).applyMatrix4(_m.compose(this.pos, this.group.quaternion, this.group.scale)).project(camera);
       show = _p.z < 1 && Math.abs(_p.x) < 0.95 && Math.abs(_p.y) < 0.95;
       if (show) {

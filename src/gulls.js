@@ -321,7 +321,7 @@ export class Gulls {
       height: () => g.pos.y + 0.3 * this.scale.value * g.size,
       setHighlight() {},
       status: () => 'Looking for his briefcase',
-      details: () => [['Where', g.state === 'roost' ? cfg.where || 'On a port warehouse roof by the Harbour Bridge' : 'Flying over the harbour'], ['Wearing', 'A red tie']],
+      details: () => [['Where', g.state === 'roost' ? cfg.where || 'On a port warehouse roof by the Harbour Bridge' : 'Flying over the harbour'], ['Wearing', 'A red tie'], ['Briefcase', 'Last seen under the Reversing Falls']],
     };
     g.every = cfg.every || 12;
     g.showFor = cfg.showFor || 4.5;
