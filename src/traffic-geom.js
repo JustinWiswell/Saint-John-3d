@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { onGround } from './ground.js';
-import { smallCraftGeometry } from './boat-geom.js';
+import { smallCraftGeometry, bigShipGeometry } from './boat-geom.js';
 
 export const GLOW = 0xff1fcf; // same magenta as a selected lot
 
@@ -56,49 +56,12 @@ export function carGeometry(type, len) {
   return mergeGeometries(parts);
 }
 
-/** Simple low-poly ships, bow towards +x. */
+/** Ships, bow towards +x, waterline at y = 0: real hull shapes, see boat-geom.js. */
 export function shipGeometry(kind, L, B, colour, style) {
-  const p = [];
-  // tugs and small craft heard on AIS: real hull shapes, see boat-geom.js
   if (kind === 'boat' || kind === 'tug') return smallCraftGeometry(kind, L, B, colour, style);
-  const bow = (h, color, y = 0) => {
-    // a narrower block at the bow, so the hull reads as a ship from above
-    p.push(box(L * 0.12, h, B * 0.62, L / 2 - L * 0.06, y, color));
-  };
-  if (kind === 'ferry') {
-    p.push(box(L * 0.88, 4, B, -L * 0.06, 0, 0x1d2c4a), box(L * 0.86, 4, B, -L * 0.07, 4, 0xf2f2f0));
-    bow(8, 0xf2f2f0);
-    p.push(box(L * 0.58, 7, B * 0.9, -L * 0.11, 8, 0xf4f4f2));
-    p.push(box(L * 0.13, 3.5, B, L * 0.13, 15, 0xe9e9e6), box(L * 0.126, 1.1, B * 0.98, L * 0.131, 16.4, 0x1b2430));
-    p.push(box(6, 7, 5, -L * 0.23, 15, 0x34373c));
-    return mergeGeometries(p);
-  }
-  if (kind === 'cruise') {
-    p.push(box(L * 0.88, 6, B, -L * 0.06, 0, 0x1d2c4a), box(L * 0.88, 8, B, -L * 0.06, 6, 0xf7f7f5));
-    bow(12, 0xf7f7f5);
-    for (let d = 0; d < 4; d++) p.push(box(L * (0.72 - d * 0.08), 4, B * (0.92 - d * 0.06), -L * 0.08, 14 + d * 4, d % 2 ? 0xeaeaea : 0xffffff));
-    p.push(box(L * 0.7, 1, B * 0.95, -L * 0.08, 16, 0x2f4b6e)); // windows band
-    p.push(box(12, 8, 8, -L * 0.3, 30, 0xb3261e));
-    return mergeGeometries(p);
-  }
-  const hull = { container: 0x23395b, bulk: 0x6b2622, tanker: 0x7a2420, cargo: 0x2e5a43 }[kind] || 0x333333;
-  p.push(box(L * 0.88, 8, B, -L * 0.06, 0, hull), box(L * 0.88, 1.4, B, -L * 0.06, 8, 0x2b2b2b));
-  bow(9.4, hull);
-  // bridge and funnel at the stern
-  p.push(box(L * 0.09, 14, B * 0.92, -L * 0.42, 9.4, 0xf2f2f0), box(L * 0.092, 1.4, B * 0.94, -L * 0.42, 20, 0x1b2430));
-  p.push(box(5, 6, 5, -L * 0.47, 23.4, 0x3a3d42));
-  if (kind === 'container') {
-    // grey hatch covers; the boxes on top are their own instanced mesh (see Ship in traffic.js)
-    p.push(box(L * 0.73, 0.6, B * 0.86, (-L * 0.36 + 1 + L * 0.37) / 2, 9.4, 0x5c6168));
-  } else if (kind === 'bulk' || kind === 'cargo') {
-    const n = kind === 'bulk' ? 7 : 4;
-    for (let i = 0; i < n; i++) p.push(box(L * 0.06, 1.6, B * 0.6, -L * 0.3 + i * (L * 0.68) / n + 8, 9.4, 0x8a8f96));
-    if (kind === 'cargo') for (let i = 0; i < 3; i++) p.push(box(2, 14, 2, -L * 0.22 + i * L * 0.2, 9.4, 0xe0b43a));
-  } else if (kind === 'tanker') {
-    p.push(box(L * 0.7, 1.2, 2, -L * 0.02, 9.4, 0x8a8f96)); // pipe deck
-    p.push(box(L * 0.05, 6, 3, L * 0.05, 9.4, 0x8a8f96)); // manifold crane
-  }
-  return mergeGeometries(p);
+  // a barge or small coaster the receiver calls "cargo" or "tanker" (IRVING HAZELNUT, 19 m): a workboat
+  if (kind !== 'ferry' && kind !== 'cruise' && L < 50) return smallCraftGeometry('boat', L, B, colour, 'work');
+  return bigShipGeometry(kind, L, B);
 }
 
 let glowTex = null;

@@ -3,7 +3,7 @@
 // and scrapes" on the old box boats).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { smallCraftGeometry } from '../src/boat-geom.js';
+import { smallCraftGeometry, bigShipGeometry } from '../src/boat-geom.js';
 
 const CASES = [
   ['tug', 30, 11], ['tug', 24, 10], ['tug', 12, 7],
@@ -60,5 +60,25 @@ for (const c of CASES) {
     const { hits, tris } = fightingPairs(smallCraftGeometry(c[0], c[1], c[2], c[3], c[4]));
     assert.equal(hits, 0);
     assert.ok(tris < 1200, `${tris} triangles`);
+  });
+}
+
+// big ships: the sizes that call at Saint John (berth defaults, real callers, small and huge)
+const BIG = [
+  ['container', 200, 30], ['container', 172, 27], ['container', 320, 42], ['container', 120, 20],
+  ['bulk', 190, 32], ['bulk', 120, 20], ['tanker', 180, 32], ['tanker', 250, 44], ['tanker', 90, 15],
+  ['cargo', 140, 22], ['cargo', 85, 13], ['cruise', 290, 36], ['cruise', 340, 41], ['cruise', 180, 26],
+  ['ferry', 124, 21], ['ferry', 60, 14], ['ferry', 200, 30],
+];
+for (const [kind, L, B] of BIG) {
+  test(`${kind} ${L} m: no z-fighting faces, light on phones`, () => {
+    const g = bigShipGeometry(kind, L, B);
+    const { hits, tris } = fightingPairs(g);
+    assert.equal(hits, 0);
+    assert.ok(tris < 5000, `${tris} triangles`);
+    // nothing below the waterline, nothing wider than the ship
+    g.computeBoundingBox();
+    assert.ok(g.boundingBox.min.y > -0.01);
+    assert.ok(g.boundingBox.max.z <= B / 2 + 0.5 && g.boundingBox.max.x <= L / 2 + 0.5, JSON.stringify(g.boundingBox));
   });
 }
