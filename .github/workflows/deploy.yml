@@ -89,6 +89,10 @@ jobs:
 
       - run: npm run build
 
+      # Smaller published map files: shape coordinates as steps between points (src/packed.js;
+      # the app adds them back up, nothing lost). map.json about 37% smaller over the wire.
+      - run: node scripts/pack-data.mjs dist/data
+
       - uses: actions/upload-artifact@v4
         with:
           name: site

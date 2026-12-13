@@ -8,6 +8,7 @@
 // Bridges: the ground model is bare earth (bridges removed). Deck heights come with the data,
 // measured from the lidar surface model (see sampleDecks in scripts/terrain.mjs); without them
 // a deck runs straight from one end to the other. deckAt() finds a road or rail deck under a point.
+import { fetchOnce } from './prefetch.js';
 import * as THREE from 'three';
 import { blocks, eachStored, fillCoarse, storedCount } from './terrain-tiers.js';
 
@@ -46,7 +47,7 @@ export const ground = {
 
   /** Load the height grid described by meta = map.json "terrain". */
   async load(url, meta) {
-    const res = await fetch(url);
+    const res = await fetchOnce(url);
     if (!res.ok) throw new Error(`terrain ${res.status}`);
     const raw = await heightsFrom(res, url);
     const { nx, nz } = meta;
@@ -196,6 +197,11 @@ export const ground = {
     for (const a of this.levels) {
       const b = a.box;
       if (x < b[0] || x > b[2] || z < b[1] || z > b[3]) continue;
+      // most points are well inside or outside: a lookup, and the full test only near the edge
+      const m = a.mask || (a.mask = levelMask(a.pts, b));
+      const k = m.c[Math.floor((z - b[1]) / m.s) * m.nx + Math.floor((x - b[0]) / m.s)];
+      if (k === 2) return a.y;
+      if (k === 0) continue;
       if (pointInRing(a.pts, x, z)) return a.y;
     }
     return null;
@@ -429,6 +435,44 @@ export function pointInRing(ring, x, z) {
     if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) c = !c;
   }
   return c;
+}
+
+/**
+ * A coarse grid over a ring's box: 2 = square wholly inside, 0 = wholly outside, 1 = the edge
+ * passes near (test exactly). Gives the same answers as pointInRing, much faster.
+ */
+export function levelMask(ring, box, s = 8) {
+  const nx = Math.floor((box[2] - box[0]) / s) + 1;
+  const nz = Math.floor((box[3] - box[1]) / s) + 1;
+  const c = new Uint8Array(nx * nz);
+  const e = 1e-6;
+  const cl = (v, n) => (v < 0 ? 0 : v >= n ? n - 1 : v);
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xa, za] = ring[i];
+    const [xb, zb] = ring[j];
+    // every square the edge could touch (all of its box: generous, never misses)
+    const i0 = cl(Math.floor((Math.min(xa, xb) - e - box[0]) / s), nx); const i1 = cl(Math.floor((Math.max(xa, xb) + e - box[0]) / s), nx);
+    const j0 = cl(Math.floor((Math.min(za, zb) - e - box[1]) / s), nz); const j1 = cl(Math.floor((Math.max(za, zb) + e - box[1]) / s), nz);
+    const len = Math.hypot(xb - xa, zb - za);
+    for (let q = j0; q <= j1; q++) {
+      for (let p = i0; p <= i1; p++) {
+        if (len > s) {
+          // a long slanting edge: skip squares well away from its line
+          const mx = box[0] + (p + 0.5) * s; const mz = box[1] + (q + 0.5) * s;
+          const d = Math.abs((xb - xa) * (za - mz) - (xa - mx) * (zb - za)) / len;
+          if (d > s * 0.75) continue; // half the square's diagonal is 0.71 s
+        }
+        c[q * nx + p] = 1;
+      }
+    }
+  }
+  for (let q = 0; q < nz; q++) {
+    for (let p = 0; p < nx; p++) {
+      const o = q * nx + p;
+      if (!c[o]) c[o] = pointInRing(ring, box[0] + (p + 0.5) * s, box[1] + (q + 0.5) * s) ? 2 : 0;
+    }
+  }
+  return { c, nx, s };
 }
 
 /** Distance from (x, z) to the edge of the ring. */

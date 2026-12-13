@@ -276,7 +276,8 @@ export class ProjectsLayer {
   }
 
   build() {
-    if (this.group || !this.placed) return;
+    // pins stand on roofs: wait for the buildings, which fill in just after startup
+    if (this.group || !this.placed || this.world.buildingsLoading) return;
     this.group = new THREE.Group();
     const mats = new Map();
     const ray = new THREE.Raycaster(); const down = new THREE.Vector3(0, -1, 0);

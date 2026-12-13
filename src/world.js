@@ -517,7 +517,7 @@ export class World {
     await tick();
     for (const w of data.water || []) this.addArea(w.t ? 'tide' : 'water', w);
     for (const w of data.land || []) this.addArea('land', w);
-    for (const w of data.green || []) this.addArea(w.c && LAYERS[w.c] ? w.c : 'park', w);
+    // parks, woods and fields come in with the buildings, after the map is on screen
 
     onProgress(0.15, 'Roads');
     await tick();
@@ -532,37 +532,94 @@ export class World {
     // older map files have no kit style per building: guess it from size, height and area
     const o = data.origin;
     this.coreAreas = o ? coreAreas((lat, lon) => [(lon - o.lon) * o.mLon, (lat - o.lat) * o.mLat]) : [];
-    for (let i = 0; i < blds.length; i++) {
-      const pre = this.prepareBuilding(blds[i]);
-      if (pre) this.addBuilding(blds[i], i, pre);
-      if (i % 4000 === 3999) {
-        onProgress(0.3 + 0.6 * (i / blds.length), `Buildings ${i + 1} of ${blds.length}`);
-        await tick();
-      }
-    }
+    // the buildings themselves come after the map is on screen: see streamBuildings()
+    this.buildingsLoading = blds.length > 0;
 
-    onProgress(0.92, 'Uploading to graphics');
+    onProgress(0.6, 'Uploading to graphics');
     await tick();
-    const bMat = kitMaterial(this.renderer);
 
-    for (const c of this.chunks.values()) {
-      for (const [layer, b] of Object.entries(c.builders)) {
-        if (b.empty) continue;
-        if (ground.ready && RAISE[layer] != null) b.raiseAbove((x, z) => ground.heightAt(x, z), RAISE[layer]);
-        const mesh = new THREE.Mesh(b.toGeometry(), layer === 'buildings' ? bMat : this.material(layer));
-        if (layer !== 'buildings') mesh.renderOrder = LAYERS[layer].order;
-        mesh.matrixAutoUpdate = false;
-        mesh.updateMatrixWorld(true);
-        if (layer === 'buildings') { this.buildingMeshes.push(mesh); mesh.userData.look = 'detailed'; }
-        if (layer === 'tide') (this.tideMeshes ||= []).push(mesh);
-        this.scene.add(mesh);
-        c.meshes.push(mesh);
-      }
-      c.builders = null;
-    }
+    for (const c of this.chunks.values()) this.flushChunk(c);
     // the tide may have been set before the water existed
     if (this.tideY) { const y = this.tideY; this.tideY = null; this.setTide(y); }
     onProgress(1, 'Ready');
+  }
+
+  /** Turn a chunk's finished geometry into meshes (anything added later gets meshes of its own). */
+  flushChunk(c) {
+    for (const [layer, b] of Object.entries(c.builders)) {
+      if (b.empty) continue;
+      if (ground.ready && RAISE[layer] != null) b.raiseAbove((x, z) => ground.heightAt(x, z), RAISE[layer]);
+      const bld = layer === 'buildings';
+      const mesh = new THREE.Mesh(b.toGeometry(), bld ? kitMaterial(this.renderer) : this.material(layer));
+      if (!bld) mesh.renderOrder = LAYERS[layer].order;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrixWorld(true);
+      if (bld) {
+        mesh.userData.look = 'detailed';
+        mesh.visible = this.look === 'detailed' && !this.buildingsHidden;
+        this.buildingMeshes.push(mesh);
+      }
+      if (layer === 'tide') (this.tideMeshes ||= []).push(mesh);
+      this.scene.add(mesh);
+      c.meshes.push(mesh);
+    }
+    c.builders = {};
+  }
+
+  /**
+   * The parks, woods and buildings, once the map is already on screen: block by block (500 m chunks), nearest to
+   * focus() first, in short bursts between frames, so the view fills in outward from where you're
+   * looking while the map stays usable. Building them all before showing anything used to be the
+   * longest part of the wait on a phone.
+   */
+  async streamBuildings(focus = () => ({ x: 0, z: 0 }), onDone = () => {}) {
+    const blds = this.blds || [];
+    const buckets = new Map(); // chunk key (as builder() files it) -> { areas, blds }
+    const put = (k) => { if (!buckets.has(k)) buckets.set(k, { areas: [], blds: [] }); return buckets.get(k); };
+    for (const w of this.data?.green || []) {
+      const outer = toXZ(w.p);
+      if (outer.length < 3) continue;
+      let cx = 0; let cz = 0; let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
+      for (const [x, z] of outer) {
+        cx += x; cz += z;
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+      }
+      const big = maxX - minX > CHUNK || maxZ - minZ > CHUNK; // the same test as addArea
+      put(big ? 'global' : chunkKey(cx / outer.length, cz / outer.length)).areas.push(w);
+    }
+    for (let i = 0; i < blds.length; i++) {
+      const outer = toXZ(blds[i].p);
+      if (!outer.length) continue;
+      let cx = 0; let cz = 0;
+      for (const [x, z] of outer) { cx += x; cz += z; }
+      put(chunkKey(cx / outer.length, cz / outer.length)).blds.push(i);
+    }
+    const f = focus();
+    const centre = (k) => {
+      if (k === 'global') return -1; // the big woods first: they reach across many blocks
+      const [i, j] = k.split(',').map(Number);
+      return Math.hypot((i + 0.5) * CHUNK - f.x, (j + 0.5) * CHUNK - f.z);
+    };
+    const order = [...buckets.keys()].sort((a, b) => centre(a) - centre(b));
+    // short bursts of work, handing back in between so frames and taps go through
+    const yieldNow = () => new Promise((res) => requestAnimationFrame(() => res()));
+    let t0 = performance.now();
+    const pause = async () => { if (performance.now() - t0 > 40) { await yieldNow(); t0 = performance.now(); } };
+    for (const k of order) {
+      const { areas, blds: list } = buckets.get(k);
+      for (const w of areas) { this.addArea(w.c && LAYERS[w.c] ? w.c : 'park', w); await pause(); }
+      for (const i of list) {
+        const pre = this.prepareBuilding(blds[i]);
+        if (pre) this.addBuilding(blds[i], i, pre);
+        await pause();
+      }
+      const c = this.chunks.get(k);
+      if (c) this.flushChunk(c);
+    }
+    for (const c of this.chunks.values()) this.flushChunk(c); // any that landed in a block already done
+    this.buildingsLoading = false;
+    this.lastVis = null;
+    onDone();
   }
 
   addArea(layer, item) {
@@ -1073,6 +1130,7 @@ export class World {
    * (zoomed out too far to see them).
    */
   updateDetails(x, z, show) {
+    if (this.buildingsLoading) return; // a block's doors and porches once all its houses are in
     show = show && this.look !== 'basic' && !this.buildingsHidden;
     const want = [];
     for (const c of this.chunks.values()) {

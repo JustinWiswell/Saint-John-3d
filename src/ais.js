@@ -255,7 +255,7 @@ export class HarbourAis {
    * lying still is held for up to 2 hours between reports). After the last report a moving boat
    * carries on along its course for up to a minute, a still one stays put for up to 2 hours.
    */
-  stateAt(v, t) {
+  stateAt(v, t, { hold = false } = {}) {
     const a = v.fixes;
     if (!a.length || t < a[0].t - 30e3) return null;
     // the report at or before t
@@ -264,7 +264,7 @@ export class HarbourAis {
     const p = a[lo];
     const q = a[lo + 1];
     const still = (f) => (f.sog ?? 0) < 0.6;
-    let x; let z; let hdg; let sog = p.sog;
+    let x; let z; let hdg; let sog = p.sog; let quiet = false;
     const dir = (f, g) => f.hdg ?? (g && Math.hypot(g.x - f.x, g.z - f.z) > 3 ? (Math.atan2(g.x - f.x, -(g.z - f.z)) * 180) / Math.PI : f.cog);
     if (t < p.t) { x = p.x; z = p.z; hdg = dir(p, q); }
     else if (q && q.t - p.t < (still(p) && still(q) ? 120 : 20) * MIN) {
@@ -277,10 +277,14 @@ export class HarbourAis {
       sog = p.sog != null && q.sog != null ? p.sog + (q.sog - p.sog) * u : p.sog;
     } else {
       const dt = t - p.t;
-      if (still(p) ? dt > 120 * MIN : dt > 3 * MIN) return null; // not heard since: gone quiet or out of range
+      const lost = still(p) ? dt > 120 * MIN : dt > 3 * MIN; // not heard since: gone quiet or out of range
+      // a tug or small boat stays where it was last heard (Justin, Dec 12: "keep them where they
+      // are at"); a ship disappears and its schedule takes over
+      if (lost && !hold) return null;
+      if (lost) quiet = true;
       x = p.x; z = p.z;
       hdg = p.hdg ?? p.cog ?? (lo > 0 ? dir(a[lo - 1], p) : null);
-      if (!still(p) && p.cog != null && p.sog != null) {
+      if (!quiet && !still(p) && p.cog != null && p.sog != null) {
         const s = Math.min(dt, 60e3) / 1000 * p.sog * 0.5144; // knots -> m/s, at most a minute ahead
         const r = (p.cog * Math.PI) / 180;
         x += Math.sin(r) * s;
@@ -295,7 +299,8 @@ export class HarbourAis {
       x += Math.sin(r) * (v.ahead || 0) + Math.cos(r) * (v.right || 0);
       z += -Math.cos(r) * (v.ahead || 0) + Math.sin(r) * (v.right || 0);
     }
-    return { x, z, hdg: hdg ?? 0, sog: sog ?? 0, heard: p.t };
+    // quiet: not heard lately, held at the last report (sog 0: we don't know it's moving)
+    return { x, z, hdg: hdg ?? 0, sog: quiet ? 0 : sog ?? 0, heard: p.t, quiet };
   }
 }
 
