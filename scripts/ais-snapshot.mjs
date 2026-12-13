@@ -15,16 +15,28 @@ const API = 'https://ais.openwaters.io';
 const HARBOUR = [45.15, -66.25, 45.32, -65.95];
 const HISTORY_H = 24;
 
-async function get(path) {
-  const res = await fetch(API + path, {
-    headers: { 'User-Agent': 'Saint-John-3d-map (personal, non-commercial; reads every 15 min)' },
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
-  return res.json();
-}
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Open Waters answers at most 120 requests a minute and refuses the rest (429): with two
+// requests per boat 600 ms apart, about half the tracks were refused (Dec 13). One request
+// every 700 ms, and a refused one asked again after a pause.
+const GAP_MS = 700;
+let nextAt = 0;
+
+async function get(path, tries = 4) {
+  for (let k = 0; ; k++) {
+    const wait = nextAt - Date.now();
+    nextAt = Math.max(Date.now(), nextAt) + GAP_MS;
+    if (wait > 0) await sleep(wait);
+    const res = await fetch(API + path, {
+      headers: { 'User-Agent': 'Saint-John-3d-map (personal, non-commercial; reads every 15 min)' },
+      signal: AbortSignal.timeout(30000),
+    });
+    if (res.ok) return res.json();
+    if (res.status !== 429 || k >= tries - 1) throw new Error(`${path}: HTTP ${res.status}`);
+    const after = Number(res.headers.get('retry-after'));
+    nextAt = Math.max(nextAt, Date.now() + (after > 0 ? after * 1000 : 5000 * 2 ** k));
+  }
+}
 
 export async function snapshot() {
   const list = await get(`/v1/vessels?bbox=${HARBOUR.join(',')}&max_age=${HISTORY_H}h`);
@@ -37,7 +49,6 @@ export async function snapshot() {
     if (!mmsi) continue;
     try { details.push([mmsi, (await get(`/v1/vessels/${mmsi}`)).properties || {}]); } catch (err) { console.warn(err.message); }
     try { tracks.push([mmsi, await get(`/v1/vessels/${mmsi}/track?from=${from.toISOString()}&to=${to.toISOString()}&interval=0&limit=1000`)]); } catch (err) { console.warn(err.message); }
-    await sleep(600); // well under Open Waters' 120 requests a minute
   }
   return { at: to.toISOString(), list, details, tracks };
 }
