@@ -346,6 +346,32 @@ export function restSpot(a, i) {
   return f.rest;
 }
 
+/**
+ * When a ship really tied up and left, from its reports between fromMs and toMs: the longest
+ * stretch it lay still (at least an hour), and the first report after that more than `away`
+ * metres from where it lay. { stopped, left, x, z } (ms; left null if it hasn't left yet), or null.
+ */
+export function berthStay(a, fromMs, toMs, away = 20) {
+  const still = (g) => (g.sog ?? 0) < 0.6;
+  let best = null;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].t < fromMs || a[i].t > toMs || !still(a[i])) continue;
+    let j = i;
+    while (j + 1 < a.length && still(a[j + 1]) && a[j + 1].t - a[j].t < 120 * MIN) j++;
+    if (!best || a[j].t - a[i].t > best.t1 - best.t0) best = { i, j, t0: a[i].t, t1: a[j].t };
+    i = j;
+  }
+  if (!best || best.t1 - best.t0 < 60 * MIN) return null;
+  const spot = restSpot(a, Math.floor((best.i + best.j) / 2));
+  let left = null;
+  for (let k = best.j + 1; k < a.length; k++) {
+    // a moving report that far off, or two in a row (one stray GPS fix isn't a departure)
+    const off = (g) => g && Math.hypot(g.x - spot.x, g.z - spot.z) > away;
+    if (off(a[k]) && (!still(a[k]) || off(a[k + 1]))) { left = a[k].t; break; }
+  }
+  return { stopped: best.t0, left, x: spot.x, z: spot.z };
+}
+
 /** Names as the schedules write them: "CMA CGM SURABAYA" vs "CGM SURABAYA 0MX4N". */
 export function sameName(a, b) {
   const n = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();

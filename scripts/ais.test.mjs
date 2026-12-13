@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HarbourAis, aisKind, sameName } from '../src/ais.js';
+import { HarbourAis, aisKind, sameName, berthStay } from '../src/ais.js';
 
 const origin = { lat: 45.27, lon: -66.06, mLat: 111000, mLon: 78500 };
 // a couple of hours ago: the feed forgets reports older than a day, so a fixed date would go stale
@@ -83,4 +83,19 @@ test('a boat drifting slowly still follows its drift', () => {
   const a = ais.stateAt(v, T0 + 600e3); const b = ais.stateAt(v, T0 + 3000e3);
   const truth = (fixes[50][1] - fixes[10][1]) * origin.mLat;
   assert.ok(Math.abs((a.z - b.z) - truth) < truth * 0.2, `moved ${(a.z - b.z).toFixed(0)} m of ${truth.toFixed(0)}`);
+});
+
+test('berthStay: when a ship tied up and when it pulled away (one stray GPS fix is not a departure)', () => {
+  const fixes = [];
+  for (let i = 0; i < 60; i++) fixes.push([i * 180, 45.2668, -66.0683, 0, 0, 310]);
+  fixes[30][1] += 0.0005; // one stray report ~55 m off
+  // pulls away: 25 m, then 60 m, then 150 m north-west at a knot or two
+  fixes.push([60 * 180, 45.26695, -66.06855, 0.8, 310, 310], [60 * 180 + 60, 45.2671, -66.0689, 1.5, 310, 310], [60 * 180 + 120, 45.2676, -66.0698, 2.5, 310, 310]);
+  const { v } = boat(fixes);
+  const s = berthStay(v.fixes, T0 - 3600e3, T0 + 6 * 3600e3);
+  assert.equal(s.stopped, T0);
+  assert.equal(s.left, T0 + 60 * 180 * 1000);
+  // still alongside: not left
+  const { v: w } = boat(fixes.slice(0, 60));
+  assert.equal(berthStay(w.fixes, T0 - 3600e3, T0 + 6 * 3600e3).left, null);
 });
