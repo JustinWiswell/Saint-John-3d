@@ -138,7 +138,8 @@ export class TaxLayer {
   provShare(pan) { return this.data?.pans?.[pan]; }
 
   find() {
-    if (!this.places && this.parcels.loaded && (this.data || this.failed)) {
+    // (the buildings, for each lot's floor area, may still be filling in just after startup)
+    if (!this.places && this.parcels.loaded && (this.data || this.failed) && !this.world?.buildingsLoading) {
       const d = this.parcels.data;
       this.places = taxPlaces(d.parcels, d.units, (n) => this.provShare(n), (x, z) => this.world?.buildingUnder(x, z));
       for (const g of this.places) for (const n of g.pans) this.byPan.set(n, g);

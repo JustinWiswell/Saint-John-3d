@@ -185,7 +185,6 @@ async function load() {
     $('loading-label').textContent = label;
   });
   if (data.origin) labels = new NeighbourhoodLabels(canvas, data.origin);
-  try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
   try { ugwug.build(mapConfig.ugwug, data.origin); } catch (err) { console.warn('No Ugwug', err); }
   // the steel arch under the Reversing Falls road bridge (the rail truss comes with the railway decks)
   mapOrigin = data.origin;
@@ -205,6 +204,11 @@ async function load() {
   // The property finder is the main view: switch it on straight away.
   startProperty();
   startTraffic();
+  // the buildings fill in from where you're looking, outward (the gulls sit on their roofs)
+  world.streamBuildings(() => controls.target, () => {
+    try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
+    if (tax.on) tax.setVisible(true); // switched on while the buildings were still coming in
+  });
 }
 
 load().catch((err) => {
