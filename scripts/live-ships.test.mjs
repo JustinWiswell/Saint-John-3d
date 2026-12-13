@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { destination, kindOf, inferCall, assignBerths, buildState, nm, PORT } from './live-ships.mjs';
+import { destination, kindOf, inferCall, assignBerths, mooredAt, buildState, nm, PORT } from './live-ships.mjs';
 
 const H = 3600e3;
 const now = Date.parse('2026-12-06T18:00:00Z');
@@ -163,4 +163,24 @@ test('tugs on the port report are not berth calls (ATLANTIC LARCH "Towing Barge"
   const { isServiceType } = await import('./live-ships.mjs');
   assert.ok(isServiceType(52) && isServiceType(31) && isServiceType(50));
   assert.ok(!isServiceType(70) && !isServiceType(80) && !isServiceType(60));
+});
+
+test('a ship AIS heard lying at a berth gets that berth, before last run\'s pick (CMA CGM HOMERE, Dec 13)', () => {
+  const berths = [
+    { id: 'rodney', ships: 'container', lat: 45.266445, lon: -66.067419 },
+    { id: 'rodney2', ships: 'container', lat: 45.26371, lon: -66.064549 },
+  ];
+  const fixes = [];
+  for (let i = 0; i < 10; i++) fixes.push([1000 + i * 60000, 45.266752, -66.068318, 0.1, 0]);
+  assert.equal(mooredAt({ fixes }, berths, 0, 1e12), 'rodney');
+  // still reports far from any berth (at anchor out in the bay): none
+  assert.equal(mooredAt({ fixes: fixes.map(([t]) => [t, 45.2, -66.05, 0, 0]) }, berths, 0, 1e12), null);
+  // moving reports don't count
+  assert.equal(mooredAt({ fixes: fixes.map(([t, a, b]) => [t, a, b, 8, 0]) }, berths, 0, 1e12), null);
+  const calls = [
+    { name: 'OTHER', kind: 'container', berth: 'rodney', arrive: 0, depart: 1e7 },
+    { name: 'CMA CGM HOMERE', kind: 'container', berth: 'rodney', arrive: 0, depart: 1e7 },
+  ];
+  const out = assignBerths(calls, berths, () => false, (c) => (c.name === 'OTHER' ? 'rodney' : 'rodney2'), (c) => (c.name === 'CMA CGM HOMERE' ? 'rodney' : null));
+  assert.deepEqual(out.map((c) => `${c.name}:${c.berth}`).sort(), ['CMA CGM HOMERE:rodney', 'OTHER:rodney2']);
 });

@@ -125,7 +125,7 @@ export function joinVisits(calls, same = sameShip) {
  * wasAt(call) = the berth this visit had last time (the job runs every 15 minutes): a ship
  * keeps it for the whole stay instead of being re-placed each run.
  */
-export function assignBerths(calls, berths, heard = () => false, wasAt = () => null) {
+export function assignBerths(calls, berths, heard = () => false, wasAt = () => null, aisAt = () => null) {
   // a container ship only ever goes to the container terminal (it can't work cargo elsewhere)
   const order = { tanker: ['tanker'], cargo: ['cargo', 'bulk', 'container'], container: ['container'], bulk: ['bulk', 'cargo'] };
   const taken = new Map();
@@ -134,7 +134,9 @@ export function assignBerths(calls, berths, heard = () => false, wasAt = () => n
   // (pilot jobs), then the rest, each by arrival time
   // (ships already given a berth on an earlier run keep it, so they go first of all)
   const was = new Map(calls.map((c) => [c, wasAt(c)]));
-  const sorted = [...calls].sort((a, b) => (!was.get(a) - !was.get(b)) || (heard(b.name) - heard(a.name)) || (!a.berth - !b.berth) || a.arrive - b.arrive);
+  // (ships AIS heard lying at a berth go before all of those: that's where they really are)
+  const moored = new Map(calls.map((c) => [c, aisAt(c)]));
+  const sorted = [...calls].sort((a, b) => (!moored.get(a) - !moored.get(b)) || (!was.get(a) - !was.get(b)) || (heard(b.name) - heard(a.name)) || (!a.berth - !b.berth) || a.arrive - b.arrive);
   for (const c of sorted) {
     if (c.berth === 'skip') continue; // outside the map (Canaport, anchorage)
     const ok = new Set(berths.filter((b) => b.ships && b.ships !== 'cruise').map((b) => b.id));
@@ -144,7 +146,11 @@ export function assignBerths(calls, berths, heard = () => false, wasAt = () => n
     // (the board says only "Berth 8" for both container berths)
     const prevId = was.get(c);
     const keep = prevId && ok.has(prevId) && (!c.berth || kindOfBerth(prevId) === kindOfBerth(c.berth)) ? [prevId] : [];
-    const ids = [...keep, ...(c.berth ? [c.berth] : []), ...(order[c.kind] || order.cargo).flatMap((k) => berths.filter((b) => b.ships === k).map((b) => b.id))];
+    // where AIS heard the ship lying still (Dec 13: CMA CGM HOMERE lay at the north container berth
+    // while "Berth 8" and the last run's pick had it at the south one): that berth comes first
+    const seen = moored.get(c);
+    const here = seen && ok.has(seen) && (!c.berth || kindOfBerth(seen) === kindOfBerth(c.berth)) ? [seen] : [];
+    const ids = [...here, ...keep, ...(c.berth ? [c.berth] : []), ...(order[c.kind] || order.cargo).flatMap((k) => berths.filter((b) => b.ships === k).map((b) => b.id))];
     const gap = 2 * HOUR;
     const id = ids.find((b) => !(taken.get(b) || []).some((o) => c.arrive < o.depart + gap && o.arrive < c.depart + gap));
     if (!id) continue;
@@ -153,6 +159,24 @@ export function assignBerths(calls, berths, heard = () => false, wasAt = () => n
     out.push({ ...c, berth: id });
   }
   return out;
+}
+
+/**
+ * The berth a vessel lay at between from and to (ms): the one nearest the middle of its still
+ * reports (sog under 0.6 kn, at least 3 of them), if within within metres; else null.
+ */
+export function mooredAt(v, berths, from, to, within = 250) {
+  const still = (v.fixes || []).filter(([t, , , sog]) => t >= from && t <= to && sog != null && sog < 0.6);
+  if (still.length < 3) return null;
+  const med = (k) => { const o = still.map((f) => f[k]).sort((a, b) => a - b); return o[o.length >> 1]; };
+  const lat = med(1); const lon = med(2);
+  let best = null;
+  for (const b of berths) {
+    if (!b.ships || b.lat == null) continue;
+    const d = Math.hypot((b.lat - lat) * 111132, (b.lon - lon) * 111320 * Math.cos((lat * Math.PI) / 180));
+    if (d < within && (!best || d < best.d)) best = { id: b.id, d };
+  }
+  return best?.id || null;
 }
 
 /**
@@ -247,7 +271,11 @@ export function buildState(prev, features, berths, now, ok = true, pilot = {}, d
   // due Dec 11, still listed on Dec 13 and pushed to "in an hour" each run): heard leaving since = gone
   const gone = (c) => c.report && !c.open && Number.isFinite(c.eta) && c.eta < now
     && Object.values(vessels).some((v) => v.name && sameShip(v.name, c.name) && leftAt(v, c.eta - 12 * HOUR));
-  const calls = assignBerths(joinVisits([...dpCalls, ...pilotCalls, ...aisCalls]).filter((c) => c.depart > now - 6 * HOUR && !service(c) && !gone(c)), berths, heard, wasAt).map((c) => ({
+  const aisAt = (c) => {
+    const v = Object.values(vessels).find((x) => x.name && sameShip(x.name, c.name));
+    return v ? mooredAt(v, berths, c.arrive - 6 * HOUR, Math.min(now, c.depart + 6 * HOUR)) : null;
+  };
+  const calls = assignBerths(joinVisits([...dpCalls, ...pilotCalls, ...aisCalls]).filter((c) => c.depart > now - 6 * HOUR && !service(c) && !gone(c)), berths, heard, wasAt, aisAt).map((c) => ({
     ...c,
     arrive: new Date(c.arrive).toISOString(),
     depart: new Date(c.depart).toISOString(),
