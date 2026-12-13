@@ -159,6 +159,12 @@ export class LayersMenu {
 
   isOn(layer) { return layer.isOn ? layer.isOn() : this.on.has(layer.id); }
 
+  /** Switch a layer on (from search: a project found while its layer is off). */
+  turnOn(layer) {
+    if (this.isOn(layer)) return;
+    this.toggle(layer);
+  }
+
   toggle(layer) {
     if (!this.ready) return;
     if (layer.isOn) { layer.setVisible(!layer.isOn()); this.render(); return; }

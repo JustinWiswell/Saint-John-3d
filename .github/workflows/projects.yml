@@ -1,0 +1,63 @@
+name: Saint John projects
+
+# Once a day: copy the public "Saint John development pipeline" Google Sheet (that Justin and
+# friends edit) into the site as live/projects.json (scripts/projects.mjs). The app's 🗂 Layers
+# > Development projects reads it from there, so phones never have to reach Google.
+# Run it by hand (Actions > Saint John projects > Run workflow) to pick up an edit right away.
+# Note: GitHub only runs schedules from the repository's default branch.
+
+on:
+  schedule:
+    # 10:41 UTC = 6:41 AM in Saint John (summer), 7:41 AM (winter)
+    - cron: '41 10 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/projects.mjs
+      - .github/workflows/projects.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: projects
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Read the sheet
+        run: |
+          remote="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git clone -q --depth 1 --branch gh-pages --filter=blob:none --sparse "$remote" pages
+          (cd pages && git sparse-checkout set live)
+          node scripts/projects.mjs out/projects.json pages/live/projects.json
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Publish to the site (live/)
+        run: |
+          cd pages
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          mkdir -p live
+          # only a real change makes a commit (the time stamp alone doesn't count)
+          if [ -f live/projects.json ] && cmp -s <(jq -S .projects live/projects.json) <(jq -S .projects ../out/projects.json); then
+            echo "No change in the sheet"; exit 0
+          fi
+          cp ../out/projects.json live/
+          git add live/projects.json
+          git commit -qm "Saint John projects $(date -u +%FT%RZ)"
+          for i in 1 2 3 4; do
+            git push -q origin gh-pages && exit 0
+            sleep $((i * 5)); git pull -q --rebase origin gh-pages
+          done
+          exit 1
