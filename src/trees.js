@@ -5,7 +5,7 @@
 //
 // Level of detail: each tree of a block gets a random rank (0..1) and the block's trees are stored
 // in rank order, so drawing only the first part of the list thins the whole block evenly. A
-// block's share of trees eases toward a target: all of them close to the view's centre, a
+// block's share of trees eases toward a target: all of them in blocks close to the camera, a
 // quarter further out, fewer when zoomed out. Trees near the cut-off are drawn smaller by the
 // shader, so they grow in and shrink away smoothly instead of popping, and a new block grows in
 // from nothing. Blocks are made a little at a time (a small time budget per frame), so a frame
