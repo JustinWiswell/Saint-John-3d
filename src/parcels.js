@@ -1,4 +1,6 @@
 // Property lines on the ground, and lookup of the property under a tap.
+import { fetchOnce } from './prefetch.js';
+import { unpack } from './packed.js';
 import * as THREE from 'three';
 import { ground, onGround } from './ground.js';
 
@@ -17,9 +19,9 @@ export class ParcelLayer {
   }
 
   async load(url) {
-    const res = await fetch(url);
+    const res = await fetchOnce(url);
     if (!res.ok) throw new Error(`Property data not found (${res.status})`);
-    const data = await res.json();
+    const data = unpack(await res.json());
     this.data = data;
     const pos = [];
     data.parcels.forEach((p, i) => {

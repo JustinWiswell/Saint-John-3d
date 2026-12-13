@@ -3,6 +3,7 @@
 // and the Saint John - Digby ferry on its timetable.
 // Every position comes from the clock (see traffic-sim.js), never from frame-by-frame nudging,
 // so movement stays smooth at any frame rate and at 10x or 60x.
+import { fetchOnce } from './prefetch.js';
 import { shipFacts, kindLabel, shipSize, flagOf, portName } from './ship-info.js';
 import { liveUrls, fetchFirst } from './live-data.js';
 import { HarbourAis, aisKind, sameName, STATION_PAGE } from './ais.js';
@@ -541,10 +542,10 @@ export class TrafficLayer {
     // 'no-cache' = check with the server for a newer copy (cheap if unchanged), so an update to the
     // data shows up straight away instead of after GitHub Pages' 10-minute browser cache.
     const [res, live, transit] = await Promise.all([
-      fetch(url, { cache: 'no-cache' }),
+      fetchOnce(url, { cache: 'no-cache' }),
       liveUrl ? fetchLive(liveUrl) : null,
       // Saint John Transit's routes and timetable (optional: no file = no buses)
-      transitUrl ? fetch(transitUrl, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null,
+      transitUrl ? fetchOnce(transitUrl, { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null,
     ]);
     if (!res.ok) throw new Error(`Traffic data not found (${res.status})`);
     this.live = live;

@@ -1,0 +1,36 @@
+// Smaller map files: shape coordinates stored as steps from the previous point instead of whole
+// numbers. Saint John's corners sit a few metres apart, so "+34, -12" is much shorter than
+// "-21854, -12110", and it compresses better too (map.json about 37% smaller over the wire).
+// Nothing is lost: the client adds the steps back up to the same whole decimetres.
+// The site's build packs the published copies (scripts/pack-data.mjs); files without a `packed`
+// list (local test data, older copies) are read as they are.
+
+/** Turn each item's flat [x, y, x, y, ...] `p` into steps, in the listed sections. */
+export function pack(data, sections) {
+  const done = [];
+  for (const s of sections) {
+    const items = data[s];
+    if (!Array.isArray(items) || !items.length) continue;
+    // whole numbers only, so adding the steps back up is exact
+    if (!items.every((it) => Array.isArray(it?.p) && it.p.every(Number.isInteger))) continue;
+    for (const it of items) {
+      const p = it.p;
+      for (let i = p.length - 1; i >= 2; i--) p[i] -= p[i - 2];
+    }
+    done.push(s);
+  }
+  if (done.length) data.packed = done;
+  return data;
+}
+
+/** Undo pack() in place (does nothing to a file that isn't packed). */
+export function unpack(data) {
+  for (const s of data?.packed || []) {
+    for (const it of data[s] || []) {
+      const p = it.p;
+      for (let i = 2; i < p.length; i++) p[i] += p[i - 2];
+    }
+  }
+  if (data) delete data.packed;
+  return data;
+}

@@ -6,6 +6,7 @@
 // The yearly tax is the real tax levy on each account (Service New Brunswick). The data has no
 // tax class, so scripts/tax-split.mjs works out each account's provincial share at build time from
 // the official rates (see that file); accounts it can't work out are left out of the split.
+import { fetchOnce } from './prefetch.js';
 import * as THREE from 'three';
 import { onLot, lotShape, pointIn } from './parcels.js';
 
@@ -124,7 +125,7 @@ export class TaxLayer {
 
   async load(url) {
     try {
-      const res = await fetch(url);
+      const res = await fetchOnce(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       this.data = await res.json();
     } catch (err) {
@@ -137,7 +138,8 @@ export class TaxLayer {
   provShare(pan) { return this.data?.pans?.[pan]; }
 
   find() {
-    if (!this.places && this.parcels.loaded && (this.data || this.failed)) {
+    // (the buildings, for each lot's floor area, may still be filling in just after startup)
+    if (!this.places && this.parcels.loaded && (this.data || this.failed) && !this.world?.buildingsLoading) {
       const d = this.parcels.data;
       this.places = taxPlaces(d.parcels, d.units, (n) => this.provShare(n), (x, z) => this.world?.buildingUnder(x, z));
       for (const g of this.places) for (const n of g.pans) this.byPan.set(n, g);
