@@ -99,3 +99,18 @@ test('berthStay: when a ship tied up and when it pulled away (one stray GPS fix 
   const { v: w } = boat(fixes.slice(0, 60));
   assert.equal(berthStay(w.fixes, T0 - 3600e3, T0 + 6 * 3600e3).left, null);
 });
+
+test('Open Waters requests are spaced out, and a refused one (429) is asked again', async () => {
+  const times = []; let n = 0;
+  const fetchImpl = async () => {
+    times.push(Date.now()); n++;
+    if (n === 2) return { ok: false, status: 429, headers: { get: () => '1' } };
+    return { ok: true, status: 200, json: async () => ({ n }) };
+  };
+  const ais = new HarbourAis(origin, { fetchImpl });
+  const a = await ais.getJson('/a');
+  const b = await ais.getJson('/b'); // refused once, then answered
+  assert.equal(a.n, 1); assert.equal(b.n, 3);
+  assert.ok(times[1] - times[0] >= 650, 'spaced');
+  assert.ok(times[2] - times[1] >= 950, 'waits as asked (Retry-After: 1 s)');
+});

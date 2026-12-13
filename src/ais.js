@@ -20,6 +20,8 @@ export const HARBOUR = [45.15, -66.25, 45.32, -65.95];
 const HISTORY_H = 24;
 const SNAPSHOT_MS = 5 * 60e3; // the site's copy is refreshed every 15 minutes
 const POLL_MS = 10000;
+const GAP_MS = 700; // between requests to Open Waters: about 85 a minute, under its 120
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MIN = 60e3;
 
 /** ITU ship type -> the model the map draws, and a plain name. */
@@ -67,10 +69,25 @@ export class HarbourAis {
     return [(lon - o.lon) * o.mLon, -(lat - o.lat) * o.mLat];
   }
 
-  async getJson(path) {
-    const res = await this.fetch(AIS_API + path);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+  /**
+   * One request to Open Waters, spaced out (it answers at most 120 requests a minute per phone,
+   * and refuses the rest with 429 "too many requests"): at least GAP_MS apart, and a refused one
+   * is asked again after a pause. Loading the day's tracks of 20 boats in a rush got about half
+   * of them refused, so those boats had no history: CMA CGM HOMERE, turned off the north berth by
+   * two tugs at 2:51 PM on Dec 13, wasn't drawn when the clock was moved back to it.
+   */
+  async getJson(path, tries = 4) {
+    for (let k = 0; ; k++) {
+      const wait = (this.nextAt || 0) - Date.now();
+      this.nextAt = Math.max(Date.now(), this.nextAt || 0) + GAP_MS;
+      if (wait > 0) await sleep(wait);
+      const res = await this.fetch(AIS_API + path);
+      if (res.ok) return res.json();
+      if (res.status !== 429 || k >= tries - 1) throw new Error(`HTTP ${res.status}`);
+      const after = Number(res.headers?.get?.('retry-after'));
+      const pause = (after > 0 ? after * 1000 : 5000 * 2 ** k);
+      this.nextAt = Math.max(this.nextAt, Date.now() + pause);
+    }
   }
 
   /** Load the last day and start listening. Resolves true if Open Waters answered. */
@@ -84,16 +101,23 @@ export class HarbourAis {
       return this.startSnapshot();
     }
     this.emit();
-    // tracks for the time lever, a few at a time (Open Waters allows 120 requests a minute)
-    const ids = [...this.vessels.keys()];
-    const work = async () => {
-      while (ids.length) {
-        const m = ids.shift();
+    // tracks for the time lever, one request at a time (see getJson), ships before small boats
+    const big = (v) => (v.length || 0) >= 50 || (Number(v.type) >= 60 && Number(v.type) < 90 && !(v.length < 50));
+    const ids = [...this.vessels.values()].sort((a, b) => big(b) - big(a)).map((v) => v.mmsi);
+    const missed = [];
+    (async () => {
+      for (const m of ids) {
+        try { this.absorbTrack(m, await this.getJson(this.trackPath(m))); } catch { missed.push(m); }
         await this.details(m);
-        try { this.absorbTrack(m, await this.getJson(this.trackPath(m))); } catch { /* keep its latest report only */ }
       }
-    };
-    Promise.all([work(), work(), work()]).then(() => { this.tracksLoaded = true; this.emit(); });
+      // still refused: the day's track from the copy on the map's own site, if it has it
+      if (missed.length) {
+        const s = await fetchFirst(liveUrls('ais.json'), { cache: 'no-cache' }, 15000).catch(() => null);
+        for (const [m, t] of s?.tracks || []) if (missed.includes(m)) this.absorbTrack(m, t);
+      }
+      this.tracksLoaded = true;
+      this.emit();
+    })();
     this.timer = setInterval(() => { if (!document.hidden) this.poll(); }, POLL_MS);
     document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - this.lastPoll > POLL_MS) this.poll(); });
     return true;
