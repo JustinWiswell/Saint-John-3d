@@ -125,15 +125,27 @@ export function routeOf(g, nodes) {
  *   gate   - [x, y] metres: the terminal's truck gate (on the public street side)
  *   exits  - [{ name, x, y, share }]: where the main truck routes leave the map
  *   rect   - map rectangle in metres { minX, minY, maxX, maxY }
- * Returns { gate: [x, y] metres (the street point used), exits: [{ name, share, to, in, out }], problems }.
+ *   boundary - the city limits [[x, y], ...] metres (streets end there: the map's edge too)
+ * An exit with stop: true is a place on the map (an industrial park): the route ends on the
+ * street nearest it instead of at the edge.
+ * Returns { gate: [x, y] metres (the street point used), exits: [{ name, share, to, stop, in, out }], problems }.
  */
-export function truckRoutes(roads, { gate, exits = [], rect }, { edgeM = 3, exitRadius = 600 } = {}) {
+export function truckRoutes(roads, { gate, exits = [], rect, boundary = [] }, { edgeM = 3, exitRadius = 600 } = {}) {
   const g = buildRoadGraph(roads);
   const rg = reverseGraph(g);
   const problems = [];
+  const nearBoundary = (x, y) => {
+    for (let i = 0; i < boundary.length; i++) {
+      const [ax, ay] = boundary[i]; const [bx, by] = boundary[(i + 1) % boundary.length];
+      const dx = bx - ax; const dy = by - ay;
+      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+      if (Math.hypot(ax + t * dx - x, ay + t * dy - y) < edgeM) return true;
+    }
+    return false;
+  };
   const onEdge = (k) => {
     const [x, y] = g.pos.get(k);
-    return x - rect.minX < edgeM || rect.maxX - x < edgeM || y - rect.minY < edgeM || rect.maxY - y < edgeM;
+    return x - rect.minX < edgeM || rect.maxX - x < edgeM || y - rect.minY < edgeM || rect.maxY - y < edgeM || nearBoundary(x, y);
   };
   // the gate: the nearest street point that can both be reached and left
   let gateNode = null;
@@ -147,20 +159,22 @@ export function truckRoutes(roads, { gate, exits = [], rect }, { edgeM = 3, exit
 
   const out = [];
   for (const ex of exits) {
-    const near = (k) => onEdge(k) && Math.hypot(g.pos.get(k)[0] - ex.x, g.pos.get(k)[1] - ex.y) < exitRadius;
+    const d = (k) => Math.hypot(g.pos.get(k)[0] - ex.x, g.pos.get(k)[1] - ex.y);
+    const near = (k) => d(k) < exitRadius && (ex.stop || onEdge(k));
     let bestOut = null;
     let bestIn = null;
     for (const k of g.pos.keys()) {
       if (!near(k)) continue;
+      // to the edge: the quickest way off the map; to a place: the street point nearest it
       const co = from.cost.get(k);
-      if (co != null && (!bestOut || co < bestOut.c)) bestOut = { k, c: co };
+      if (co != null && (!bestOut || (ex.stop ? d(k) : co) < bestOut.c)) bestOut = { k, c: ex.stop ? d(k) : co };
       const ci = to.cost.get(k);
-      if (ci != null && (!bestIn || ci < bestIn.c)) bestIn = { k, c: ci };
+      if (ci != null && (!bestIn || (ex.stop ? d(k) : ci) < bestIn.c)) bestIn = { k, c: ex.stop ? d(k) : ci };
     }
     if (!bestOut || !bestIn) { problems.push(`no truck route to ${ex.name}`); continue; }
     const outNodes = pathTo(from.prev, gateNode, bestOut.k);
     const inNodes = pathTo(to.prev, gateNode, bestIn.k).reverse();
-    out.push({ name: ex.name, share: ex.share ?? 1, to: ex.to, in: routeOf(g, inNodes), out: routeOf(g, outNodes) });
+    out.push({ name: ex.name, share: ex.share ?? 1, to: ex.to, ...(ex.stop ? { stop: true } : {}), in: routeOf(g, inNodes), out: routeOf(g, outNodes) });
   }
 
   return { gate: g.pos.get(gateNode), exits: out, problems };

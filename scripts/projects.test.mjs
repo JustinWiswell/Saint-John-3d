@@ -57,3 +57,12 @@ test('a project lands on its address, the nearest number, or not at all outside 
   assert.equal(ps[2].place, null);
   assert.equal(ps[3].place, null);
 });
+
+test('a project pinned by hand goes at its listed point', async () => {
+  const { placeProjects } = await import('../src/projects.js');
+  const origin = { lat: 45.27, lon: -66.06, mLat: 111000, mLon: 78500 };
+  const ps = [{ nb: 'Spruce Lake Industrial Park', name: 'Spruce Lake AI Data Hub - (Proposed)' }];
+  placeProjects(ps, { addresses: [], streets: [], origin, listed: [{ name: 'Spruce Lake AI Data Hub', at: [45.17, -66.16] }] });
+  assert.equal(ps[0].place.how, 'listed');
+  assert.ok(Math.abs(ps[0].place.x - (-0.1 * 78500)) < 1);
+});

@@ -10,6 +10,7 @@
 // a deck runs straight from one end to the other. deckAt() finds a road or rail deck under a point.
 import { fetchOnce } from './prefetch.js';
 import * as THREE from 'three';
+import { blocks, eachStored, fillCoarse, storedCount } from './terrain-tiers.js';
 
 const DECK_CELL = 40;
 const RAMP = 0.07; // steepest climb onto a bridge (7 %)
@@ -24,6 +25,14 @@ async function heightsFrom(res, url) {
   const s = atob(j.i16);
   const bytes = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+  if (j.format === 'int16-delta-split-base64') {
+    // change from the previous height, low bytes then high bytes (encodeHeightsDeltaJson)
+    const n = bytes.length >> 1;
+    const out = new Int16Array(n);
+    let v = 0;
+    for (let k = 0; k < n; k++) { v = (v + (bytes[k] | (bytes[n + k] << 8))) & 0xffff; out[k] = v; }
+    return out;
+  }
   // little-endian Int16, as written by scripts/terrain.mjs (every phone is little-endian)
   return new Int16Array(bytes.buffer);
 }
@@ -41,16 +50,32 @@ export const ground = {
     const res = await fetchOnce(url);
     if (!res.ok) throw new Error(`terrain ${res.status}`);
     const raw = await heightsFrom(res, url);
-    if (raw.length !== meta.nx * meta.nz) throw new Error('terrain size mismatch');
-    const h = new Float32Array(raw.length);
+    const { nx, nz } = meta;
     const k = meta.scale || 0.1;
-    for (let i = 0; i < raw.length; i++) h[i] = raw[i] * k;
+    const h = new Float32Array(nx * nz);
+    // tiered grid (src/terrain-tiers.js): each block keeps every 1st, 2nd or 4th point
+    const steps = meta.steps ? Uint8Array.from(atob(meta.steps), (c) => c.charCodeAt(0)) : null;
+    if (steps) {
+      if (raw.length !== storedCount(nx, nz, steps, meta.block)) throw new Error('terrain size mismatch');
+      eachStored(nx, nz, steps, (g, f) => { h[g] = raw[f] * k; }, meta.block);
+      fillCoarse(h, nx, nz, steps, meta.block);
+    } else {
+      if (raw.length !== nx * nz) throw new Error('terrain size mismatch');
+      for (let i = 0; i < raw.length; i++) h[i] = raw[i] * k;
+    }
     // grid points on the seabed under the tidal water (from the CHS soundings or filled between them)
-    const seabed = new Uint8Array(raw.length);
-    const runs = meta.seabed || [];
-    for (let r = 0; r + 1 < runs.length; r += 2) seabed.fill(1, runs[r], runs[r] + runs[r + 1]);
-    const flip = shoreDiagonals(h, seabed, meta.nx, meta.nz);
-    Object.assign(this, { x0: meta.x0, z0: meta.z0, cell: meta.cell, nx: meta.nx, nz: meta.nz, h, seabed, flip, ready: true });
+    const runsOf = (runs = []) => {
+      const m = new Uint8Array(nx * nz);
+      for (let r = 0; r + 1 < runs.length; r += 2) m.fill(1, runs[r], runs[r] + runs[r + 1]);
+      return m;
+    };
+    const seabed = runsOf(meta.seabed);
+    // grid points outside the city limits (the ground there is greyed)
+    const outside = meta.outside ? runsOf(meta.outside) : null;
+    const flip = shoreDiagonals(h, seabed, nx, nz);
+    // coarse blocks are drawn without shore diagonals: their cells stay split the usual way
+    if (steps) for (const b of blocks(nx, nz, meta.block)) if (steps[b.k] > 1) for (let j = b.bj; j < b.j1; j++) flip.fill(0, j * nx + b.bi, j * nx + b.i1);
+    Object.assign(this, { x0: meta.x0, z0: meta.z0, cell: meta.cell, nx, nz, h, seabed, flip, steps, block: meta.block, outside, ready: true });
   },
 
   /** Ground height at (x, z), on the same triangles the ground mesh draws. */
@@ -199,9 +224,9 @@ export const ground = {
   },
 
   /** Shade of grid vertex (i, j), from its neighbours. */
-  shadeVertex(i, j) {
-    const d = 2 * this.cell;
-    return shade((this.at(i + 1, j) - this.at(i - 1, j)) / d, (this.at(i, j + 1) - this.at(i, j - 1)) / d);
+  shadeVertex(i, j, s = 1) {
+    const d = 2 * this.cell * s;
+    return shade((this.at(i + s, j) - this.at(i - s, j)) / d, (this.at(i, j + s) - this.at(i, j - s)) / d);
   },
 
   /**

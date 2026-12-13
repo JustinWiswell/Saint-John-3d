@@ -248,11 +248,12 @@
     "baseTrucksPerWeekday": 25,
     "hours": { "weekday": [6, 22], "saturday": [7, 15], "saturdayWeight": 0.4, "sunday": null },
     "dwellMinutes": [5, 12],
+    "exitsComment": "Dec 12 (map grew to the city limits): exits are where Route 1 (west, Musquash), the Mackay Highway (Route 1 east) and Rothesay Road leave the city; Grandview Avenue's trucks stop in the East Saint John industrial area (stop: true), which is on the map now.",
     "exits": [
-      { "name": "Route 1 west", "to": "St. Stephen, the US border or Fredericton", "lat": 45.22981, "lon": -66.135, "share": 0.45 },
-      { "name": "Route 1 east", "to": "Sussex, Moncton and Halifax", "lat": 45.315, "lon": -66.03808, "share": 0.35 },
-      { "name": "Grandview Avenue", "to": "East Saint John industrial parks", "lat": 45.29111, "lon": -65.985, "share": 0.12 },
-      { "name": "Rothesay Avenue", "to": "McAllister and Rothesay", "lat": 45.315, "lon": -66.02579, "share": 0.08 }
+      { "name": "Route 1 west", "to": "St. Stephen, the US border or Fredericton", "lat": 45.20042, "lon": -66.23935, "share": 0.45 },
+      { "name": "Route 1 east", "to": "Sussex, Moncton and Halifax", "lat": 45.35094, "lon": -66.00849, "share": 0.35 },
+      { "name": "Grandview Avenue", "to": "East Saint John industrial parks", "lat": 45.29111, "lon": -65.985, "stop": true, "share": 0.12 },
+      { "name": "Rothesay Avenue", "to": "McAllister and Rothesay", "lat": 45.3486, "lon": -66.01684, "share": 0.08 }
     ]
   },
   "yards": {

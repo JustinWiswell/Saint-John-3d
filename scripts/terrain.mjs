@@ -54,14 +54,34 @@ export async function downloadTerrain(bbox, cell, { log = console.log } = {}) {
   const url = tileUrl(ex0, ey0, 'dtm');
   if (url !== tileUrl(ex1, ey1, 'dtm')) throw new Error('map area straddles two HRDEM tiles (not handled)');
   log(`Reading lidar elevation from ${url}`);
-  const tiff = await fromUrl(url);
+  let tiff = await fromUrl(url);
   // read at about a quarter of a grid cell (geotiff picks the matching overview level); the same
   // heights are kept for fitting the ground to the streets (fitRoads). (Reading at 4 m made the
   // file server drop the connection from GitHub's runners.)
   const res = Math.max(2, cell / 4);
   const W = Math.ceil((ex1 - ex0) / res);
   const H = Math.ceil((ey1 - ey0) / res);
-  const [band] = await tiff.readRasters({ bbox: [ex0, ey0, ex1, ey1], width: W, height: H, resampleMethod: 'nearest', fillValue: NODATA });
+  ex1 = ex0 + W * res; ey0 = ey1 - H * res;
+  // read in pieces of at most TILE x TILE readings (the whole city at once is ~50 M readings)
+  const band = new Float32Array(W * H);
+  const TILE = 1200;
+  for (let r0 = 0; r0 < H; r0 += TILE) {
+    for (let c0 = 0; c0 < W; c0 += TILE) {
+      const w = Math.min(TILE, W - c0); const hh = Math.min(TILE, H - r0);
+      const bb = [ex0 + c0 * res, ey1 - (r0 + hh) * res, ex0 + (c0 + w) * res, ey1 - r0 * res];
+      let part;
+      for (let attempt = 1; ; attempt++) {
+        try { [part] = await tiff.readRasters({ bbox: bb, width: w, height: hh, resampleMethod: 'nearest', fillValue: NODATA }); break; } catch (err) {
+          if (attempt >= 8) throw err;
+          log(`  lidar piece failed (${err.message}${err.cause ? `: ${err.cause.message || err.cause}` : ''}), retrying (${attempt})`);
+          await new Promise((r) => setTimeout(r, 3000 * attempt));
+          // the file server sometimes drops a connection: start again with fresh ones
+          try { tiff = await fromUrl(url); } catch { /* next attempt retries */ }
+        }
+      }
+      for (let b = 0; b < hh; b++) band.set(part.subarray(b * w, b * w + w), (r0 + b) * W + c0);
+    }
+  }
 
   const h = new Float32Array(grid.nx * grid.nz);
   const r = Math.max(1, Math.round(cell / 2 / res));
@@ -392,6 +412,25 @@ export function encodeHeights(h) {
  */
 export function encodeHeightsJson(h) {
   return JSON.stringify({ format: 'int16le-base64', i16: encodeHeights(h).toString('base64') });
+}
+
+/**
+ * The same, packed smaller (Dec 12, the whole city): each height as the change from the one
+ * before it, low bytes first then high bytes (most high bytes are 0 or 255), so the file
+ * compresses to about 80 % of the plain one on the way to the phone.
+ */
+export function encodeHeightsDeltaJson(h) {
+  const n = h.length;
+  const out = Buffer.alloc(n * 2);
+  let prev = 0;
+  for (let k = 0; k < n; k++) {
+    const v = Math.max(-32000, Math.min(32000, Math.round(h[k] * 10)));
+    const d = (v - prev) & 0xffff;
+    prev = v;
+    out[k] = d & 0xff;
+    out[n + k] = d >> 8;
+  }
+  return JSON.stringify({ format: 'int16-delta-split-base64', i16: out.toString('base64') });
 }
 
 /**

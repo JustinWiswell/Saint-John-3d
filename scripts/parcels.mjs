@@ -6,9 +6,12 @@ import { clipPolygon, signedArea, makeProjection } from './osm-process.mjs';
 export const PARCELS_API = 'https://gnb.socrata.com/resource/r46k-5j2j.json';
 const PAGE = 20000;
 
-/** Download every parcel whose shape touches the bbox. */
-export async function downloadParcels(bbox, { log = console.log } = {}) {
-  const where = `within_box(the_geom, ${bbox.north}, ${bbox.west}, ${bbox.south}, ${bbox.east})`;
+/**
+ * Download every parcel on the City of Saint John's tax roll (taxing authority 450: Justin, Dec
+ * 12, the map is the city's tax base), or with ta = null every parcel touching the bbox.
+ */
+export async function downloadParcels(bbox, { log = console.log, ta = '450' } = {}) {
+  const where = ta ? `ta_code='${ta}'` : `within_box(the_geom, ${bbox.north}, ${bbox.west}, ${bbox.south}, ${bbox.east})`;
   const rows = [];
   for (let offset = 0; ; offset += PAGE) {
     const params = new URLSearchParams({

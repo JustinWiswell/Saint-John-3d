@@ -399,7 +399,9 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
   const tc = settings.trucks;
   if (tc && map?.roads && harbour?.terminal) {
     const exits = (tc.exits || []).map((e) => { const [x, y] = proj.project(e.lat, e.lon); return { ...e, x, y }; });
-    const found = truckRoutes(map.roads, { gate: proj.project(tc.gate.lat, tc.gate.lon), exits, rect: r });
+    const boundary = [];
+    for (let k = 0; k + 1 < (map.boundary || []).length; k += 2) boundary.push([map.boundary[k] / 10, map.boundary[k + 1] / 10]);
+    const found = truckRoutes(map.roads, { gate: proj.project(tc.gate.lat, tc.gate.lon), exits, rect: r, boundary });
     truckProblems = found.problems || [];
     if (found.exits?.length) {
       const t = harbour.terminal;

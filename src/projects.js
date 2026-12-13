@@ -26,7 +26,10 @@ export const statusOf = (s) => STATUS.find((x) => x.re.test(s || '')) || { ...OT
 
 // Towns beyond the map's edge: their projects are listed but not placed (their street names can
 // match a Saint John street of the same name).
-const OUTSIDE = /rothesay|quispamsis|hampton|grand bay|westfield|kennebecasis|spruce lake/i;
+const OUTSIDE = /rothesay|quispamsis|hampton|grand bay|westfield|kennebecasis/i;
+
+// Projects whose place the name doesn't give are pinned by hand in map.config.json projectPlaces
+// ({ name, at: [lat, lon] }): the project whose name starts with name goes at that point.
 
 // Street-type words: "Loch Lomond" means Loch Lomond Rd; "Main & Albert Street" is two streets.
 const TYPES = new Set(['st', 'street', 'ave', 'avenue', 'av', 'rd', 'road', 'dr', 'drive', 'cres', 'crescent', 'cr', 'crt', 'court', 'ct',
@@ -119,7 +122,7 @@ function nbPlace(nb, origin) {
  * Place every project: { x, z } in map metres, how (address / street / crossing), and the
  * address or street name it was matched to. addresses and streets are the 🔍 Search lists.
  */
-export function placeProjects(projects, { addresses, streets, origin }) {
+export function placeProjects(projects, { addresses, streets, origin, listed: listedPlaces = [] }) {
   const byStreet = new Map(); // street words joined -> addresses
   for (const a of addresses || []) {
     if (!byStreet.has(a.street)) byStreet.set(a.street, []);
@@ -153,9 +156,16 @@ export function placeProjects(projects, { addresses, streets, origin }) {
     return s;
   };
 
+  const LISTED = listedPlaces.map((l) => ({ ...l, w: words(l.name).join(' ') }));
   for (const p of projects) {
     p.place = null;
     if (OUTSIDE.test(p.nb || '')) continue;
+    const listed = origin && LISTED.find((l) => words(p.name).join(' ').startsWith(l.w));
+    if (listed) {
+      const [lat, lon] = listed.at;
+      p.place = { x: (lon - origin.lon) * origin.mLon, z: -(lat - origin.lat) * origin.mLat, how: 'listed', match: listed.name, where: listed.where };
+      continue;
+    }
     const where = readPlace(p);
     if (!where) continue;
     const at = nbPlace(p.nb, origin);
@@ -254,7 +264,7 @@ export class ProjectsLayer {
     if (this.placed || !this.data) return;
     search.index();
     if (!search.addresses || !search.streets) return;
-    placeProjects(this.projects, { addresses: search.addresses, streets: search.streets, origin: this.world.data?.origin });
+    placeProjects(this.projects, { addresses: search.addresses, streets: search.streets, origin: this.world.data?.origin, listed: this.listed });
     this.placed = true;
   }
 
@@ -320,7 +330,7 @@ export class ProjectsLayer {
 
   /** Projects pinned inside a lot outline (decimetres, like the property data). */
   onLot(pts) {
-    return this.projects.filter((p) => p.place && (p.place.how === 'address' || p.place.how === 'near') && pointIn(p.place.x * 10, -p.place.z * 10, pts));
+    return this.projects.filter((p) => p.place && (p.place.how === 'address' || p.place.how === 'near' || p.place.how === 'listed') && pointIn(p.place.x * 10, -p.place.z * 10, pts));
   }
 
   /** 🔍 Search items. */
