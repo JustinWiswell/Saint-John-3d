@@ -13,7 +13,15 @@ button.round { width: 44px; height: 44px; padding: 0; border-radius: 50%; font-w
 .card p { line-height: 1.4; }
 .card .small { font-size: 13px; color: #556; }
 .bar { height: 8px; background: #e3e8ef; border-radius: 4px; overflow: hidden; }
-#loading-bar { height: 100%; width: 0; background: #1f6feb; transition: width .2s; }
+/* the loading screen: a ring that fills as the map is made, with what's happening under it */
+.card.loader { text-align: center; max-width: 320px; }
+.loader .ring { position: relative; width: 150px; height: 150px; margin: 14px auto 6px; }
+.loader svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.loader circle { fill: none; stroke-width: 9; }
+.loader .track { stroke: #e3e8ef; }
+.loader .fill { stroke: #1f6feb; stroke-linecap: round; stroke-dasharray: 326.73; stroke-dashoffset: 326.73; transition: stroke-dashoffset .35s ease-out; }
+#loading-pct { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; color: #1f2a37; }
+#loading-label { min-height: 2.8em; margin: 6px 0 0; color: #445; }
 
 .topbar { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
 .topbar > * { pointer-events: auto; }
