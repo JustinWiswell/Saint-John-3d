@@ -26,6 +26,7 @@ import { ProjectsLayer } from './projects.js';
 import mapConfig from '../map.config.json';
 import { HAZE, SUN, createSky, lookTime } from './look.js';
 import { Trees } from './trees.js';
+import { Shadows } from './shadows.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = HAZE; // the sky's horizon haze (src/look.js)
@@ -72,6 +73,7 @@ const tidesLoading = tides.load(`${import.meta.env.BASE_URL}data/tides.json`).th
 });
 const gulls = new Gulls(scene);
 const trees = new Trees(scene, world);
+const shadows = new Shadows(scene, world);
 const ugwug = new Ugwug(scene); // the friendly monster under the Reversing Falls
 let following = false; // camera follows the train
 const lastFollow = new THREE.Vector3();
@@ -1192,8 +1194,8 @@ renderer.setAnimationLoop(() => {
     }
     if (frame % 15 === 0) world.updateVisibility(car.x, car.z, 1500);
     if (frame % 15 === 7) world.updateDetails(car.x, car.z, true);
-    if (frame % 15 === 11) world.updateShadows(car.x, car.z, true);
-    if (frame % 15 === 3) trees.update(car.x, car.z, !world.buildingsHidden);
+    shadows.update(car.x, car.z, true, dt);
+    trees.update(car.x, car.z, true, dt, camera.position);
   } else if (mode !== 'loading') {
     if (fly) updateFly(dt);
     controls.update();
@@ -1212,11 +1214,9 @@ renderer.setAnimationLoop(() => {
     vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
     if (frame % 15 === 7) world.updateDetails(controls.target.x, controls.target.z, dist < 1100);
-    if (frame % 15 === 11) world.updateShadows(controls.target.x, controls.target.z, dist < 2200);
-    if (frame % 15 === 3) {
-      if (trees.visible === !!world.buildingsHidden) trees.setVisible(!world.buildingsHidden);
-      trees.update(controls.target.x, controls.target.z, dist < 1600 && !world.buildingsHidden);
-    }
+    // shadows and trees near the view: built a little each frame, faded in, thinned with distance
+    shadows.update(controls.target.x, controls.target.z, dist < 2200, dt);
+    trees.update(controls.target.x, controls.target.z, dist < 1600, dt, camera.position);
     if (labels) labels.update(camera, canvas.clientWidth, canvas.clientHeight);
   }
   gulls.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target));
@@ -1233,4 +1233,4 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { trees, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
+window.__app = { trees, shadows, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
