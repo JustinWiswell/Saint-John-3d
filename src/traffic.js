@@ -6,7 +6,7 @@
 import { fetchOnce } from './prefetch.js';
 import { shipFacts, kindLabel, shipSize, flagOf, portName } from './ship-info.js';
 import { liveUrls, fetchFirst } from './live-data.js';
-import { HarbourAis, aisKind, sameName, STATION_PAGE } from './ais.js';
+import { HarbourAis, aisKind, sameName, berthStay, STATION_PAGE } from './ais.js';
 import * as THREE from 'three';
 import {
   carGeometry, shipGeometry, glowMaterial, flatQuad, ribbon, pulse, ZERO,
@@ -1040,12 +1040,45 @@ export class TrafficLayer {
     return ['AIS', `Last heard ${fmtMs(last)} (${ago(t - last)}); not heard since, so placed from ${src}`];
   }
 
+  /**
+   * A listed ship heard leaving its berth has sailed: its call ends when it moved off (more than
+   * 20 m from where it lay), so the cranes stop working it and its schedule doesn't draw it back
+   * at the berth (Justin, Dec 13: cranes kept working after the ship had pulled away). Only times
+   * up to now (the past is real data); the schedule's sailing time is kept for later ones.
+   */
+  fitCallsToAis() {
+    if (!this.ais) return;
+    const now = Date.now();
+    const ms = (sec) => this.localToMs(sec);
+    let changed = false;
+    for (const c of this.liveCalls || []) {
+      if (c.departListed == null) { c.departListed = c.depart; c.endGap = c.end - c.depart; }
+      const v = [...this.ais.vessels.values()].find((x) => x.name && sameName(x.name, c.ship || c.name));
+      if (!v) continue;
+      const stay = berthStay(v.fixes, ms(c.arrive) - 6 * 3600e3, Math.min(now, ms(c.departListed) + 12 * 3600e3));
+      if (!stay?.left || stay.left > now) continue;
+      const left = localSeconds(stay.left);
+      // ships leave about when listed; a "left" far off the call (another visit) isn't this one
+      if (left <= c.arrive || left > c.departListed + 12 * 3600) continue;
+      // the cranes finish half an hour before it sails (terminalPlan.work)
+      const depart = Math.min(c.departListed, left);
+      if (depart !== c.depart) {
+        c.depart = depart;
+        c.end = depart + (c.endGap || 0);
+        c.leftHeard = stay.left;
+        changed = true;
+      }
+    }
+    if (changed) { this.terminal?.layoutCache?.clear(); this.heardMemo?.clear(); }
+  }
+
   /** Start drawing the real boats the harbour AIS receiver hears (origin: map.json origin). */
   startAis(origin) {
     if (this.ais || !origin) return;
     this.ais = new HarbourAis(origin);
     this.aisShips = new Map();
     this.ais.onChange(() => {
+      this.fitCallsToAis();
       for (const v of this.ais.vessels.values()) {
         if (this.aisShips.has(v.mmsi) || !v.fixes.length) continue;
         const ship = new AisShip(this, this.ais, v);

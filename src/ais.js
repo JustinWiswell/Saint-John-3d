@@ -261,9 +261,11 @@ export class HarbourAis {
     // the report at or before t
     let lo = 0; let hi = a.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (a[mid].t <= t) lo = mid; else hi = mid - 1; }
-    const p = a[lo];
-    const q = a[lo + 1];
     const still = (f) => (f.sog ?? 0) < 0.6;
+    // a boat lying still: its steadied spot, not each report's GPS scatter (see restSpot)
+    const at = (i) => (a[i] && still(a[i]) ? restSpot(a, i) : a[i]);
+    const p = at(lo);
+    const q = at(lo + 1);
     let x; let z; let hdg; let sog = p.sog; let quiet = false;
     const dir = (f, g) => f.hdg ?? (g && Math.hypot(g.x - f.x, g.z - f.z) > 3 ? (Math.atan2(g.x - f.x, -(g.z - f.z)) * 180) / Math.PI : f.cog);
     if (t < p.t) { x = p.x; z = p.z; hdg = dir(p, q); }
@@ -283,7 +285,7 @@ export class HarbourAis {
       if (lost && !hold) return null;
       if (lost) quiet = true;
       x = p.x; z = p.z;
-      hdg = p.hdg ?? p.cog ?? (lo > 0 ? dir(a[lo - 1], p) : null);
+      hdg = p.hdg ?? p.cog ?? (lo > 0 ? dir(at(lo - 1), p) : null);
       if (!quiet && !still(p) && p.cog != null && p.sog != null) {
         const s = Math.min(dt, 60e3) / 1000 * p.sog * 0.5144; // knots -> m/s, at most a minute ahead
         const r = (p.cog * Math.PI) / 180;
@@ -302,6 +304,72 @@ export class HarbourAis {
     // quiet: not heard lately, held at the last report (sog 0: we don't know it's moving)
     return { x, z, hdg: hdg ?? 0, sog: quiet ? 0 : sog ?? 0, heard: p.t, quiet };
   }
+}
+
+const REST_WINDOW = 30 * MIN;
+
+/**
+ * Where a boat lying still really was around report i: the middle (median) of its still reports
+ * from half an hour either side. A moored ship's GPS scatters by 10 to 50 m from report to
+ * report, and drawn as-is the hull slid up and down the quay from crane to crane (LIVORNO
+ * EXPRESS at the container terminal, Dec 13). A boat drifting slowly still follows its drift.
+ * Kept on the report, worked out again only while newer reports can still change it.
+ */
+export function restSpot(a, i) {
+  const f = a[i];
+  const newest = a[a.length - 1].t;
+  if (f.rest && (f.rest.n === a.length || f.rest.done)) return f.rest;
+  const still = (g) => (g.sog ?? 0) < 0.6;
+  // the run of still reports around it (a gap of 2 hours or a moving report ends the run)
+  let lo = i; let hi = i;
+  while (lo > 0 && still(a[lo - 1]) && f.t - a[lo - 1].t <= REST_WINDOW && a[lo].t - a[lo - 1].t < 120 * MIN) lo--;
+  while (hi < a.length - 1 && still(a[hi + 1]) && a[hi + 1].t - f.t <= REST_WINDOW && a[hi + 1].t - a[hi].t < 120 * MIN) hi++;
+  const xs = []; const zs = []; const hs = [];
+  for (let j = lo; j <= hi; j++) {
+    xs.push(a[j].x); zs.push(a[j].z);
+    if (a[j].hdg != null) hs.push(a[j].hdg);
+  }
+  const med = (v) => { const o = [...v].sort((p, q) => p - q); const m = o.length >> 1; return o.length % 2 ? o[m] : (o[m - 1] + o[m]) / 2; };
+  // only for a boat that stays where it is (moored, at anchor): one drifting slowly, its middles
+  // of the first and last 5 reports more than 60 m apart, is drawn as reported
+  const ends = (k) => [med(xs.slice(k, k + 5)), med(zs.slice(k, k + 5))];
+  const [x0, z0] = ends(0); const [x1, z1] = ends(Math.max(0, xs.length - 5));
+  if (xs.length < 3 || Math.hypot(x1 - x0, z1 - z0) > 60) { f.rest = { ...f, rest: undefined, n: a.length, done: newest - f.t > REST_WINDOW }; return f.rest; }
+  // headings: the median of headings within a few degrees of this one (they wrap at 360)
+  let hdg = f.hdg;
+  if (f.hdg != null && hs.length > 2) {
+    const d = hs.map((h) => ((h - f.hdg + 540) % 360) - 180);
+    hdg = (f.hdg + med(d) + 360) % 360;
+  }
+  // settled once reports from more than the window after it are in (newer ones can't change it)
+  f.rest = { ...f, x: med(xs), z: med(zs), hdg, rest: undefined, n: a.length, done: newest - f.t > REST_WINDOW };
+  return f.rest;
+}
+
+/**
+ * When a ship really tied up and left, from its reports between fromMs and toMs: the longest
+ * stretch it lay still (at least an hour), and the first report after that more than `away`
+ * metres from where it lay. { stopped, left, x, z } (ms; left null if it hasn't left yet), or null.
+ */
+export function berthStay(a, fromMs, toMs, away = 20) {
+  const still = (g) => (g.sog ?? 0) < 0.6;
+  let best = null;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].t < fromMs || a[i].t > toMs || !still(a[i])) continue;
+    let j = i;
+    while (j + 1 < a.length && still(a[j + 1]) && a[j + 1].t - a[j].t < 120 * MIN) j++;
+    if (!best || a[j].t - a[i].t > best.t1 - best.t0) best = { i, j, t0: a[i].t, t1: a[j].t };
+    i = j;
+  }
+  if (!best || best.t1 - best.t0 < 60 * MIN) return null;
+  const spot = restSpot(a, Math.floor((best.i + best.j) / 2));
+  let left = null;
+  for (let k = best.j + 1; k < a.length; k++) {
+    // a moving report that far off, or two in a row (one stray GPS fix isn't a departure)
+    const off = (g) => g && Math.hypot(g.x - spot.x, g.z - spot.z) > away;
+    if (off(a[k]) && (!still(a[k]) || off(a[k + 1]))) { left = a[k].t; break; }
+  }
+  return { stopped: best.t0, left, x: spot.x, z: spot.z };
 }
 
 /** Names as the schedules write them: "CMA CGM SURABAYA" vs "CGM SURABAYA 0MX4N". */
