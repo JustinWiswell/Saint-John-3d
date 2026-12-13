@@ -53,6 +53,7 @@ export function callsFromReport(report, now, mapping = {}) {
     if (berth === 'skip' || berth === 'anchor') return;
     let arrive = dayAt(r.date);
     if (!Number.isFinite(arrive)) return;
+    const eta = arrive;
     let depart;
     if (inPort) {
       arrive = Math.min(arrive, now - HOUR);
@@ -63,7 +64,7 @@ export function callsFromReport(report, now, mapping = {}) {
     }
     out.push({
       name: r.name.toUpperCase(), kind, berth, where: r.berth, line: r.line, agent: r.agent, cargo: r.cargo,
-      arrive, depart, open: inPort, report: true, how: inPort ? 'Port Saint John daily report: in port' : 'Port Saint John daily report: expected',
+      arrive, depart, eta, open: inPort, report: true, how: inPort ? 'Port Saint John daily report: in port' : 'Port Saint John daily report: expected',
     });
   };
   for (const r of records(report.current)) add(r, true);
