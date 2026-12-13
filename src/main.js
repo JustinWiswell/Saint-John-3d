@@ -498,6 +498,7 @@ const titleCase = (t) => String(t || '').toLowerCase().replace(/\b([a-z])/g, (m)
 const bulk = new BulkLayer(scene, parcels, world); // 🗂 Bulk transactions layer + the deals on the property card
 const tax = new TaxLayer(scene, parcels, world); // 🗂 Tax revenue per m² (city / province) + the split on the property card
 const projects = new ProjectsLayer(scene, world); // 🗂 Development projects: the shared list, copied in daily
+projects.listed = mapConfig.projectPlaces || []; // projects pinned by hand (map.config.json)
 const projectsLoading = projects.load();
 
 async function startProperty() {
@@ -606,6 +607,7 @@ function projectHtml(pr, onLotCard = false) {
   if (pl?.how === 'near') where = `Pinned at ${esc(pl.match)}, the nearest address in the property roll`;
   else if (pl?.how === 'street') where = `Pinned on ${esc(pl.match)} (the list gives the street, not a number)`;
   else if (pl?.how === 'crossing') where = `Pinned where ${esc(pl.match)} meet`;
+  else if (pl?.how === 'listed') where = esc(pl.where || 'Pinned by hand (the list gives no address)');
   else if (!pl) where = 'Not on the map: the list gives no street address in the map area';
   const status = pr.status ? `<span class="tag-status" style="background:${pr.st.colour}">${esc(pr.status)}</span>` : '';
   let html = `<div class="project${onLotCard ? ' on-lot' : ''}"><div class="kicker">📍 Development project</div><h3>${esc(pr.title)}${status}</h3>`;
@@ -621,7 +623,7 @@ function showProject(pr, fromSearch = false) {
   clearStreet();
   const pl = pr.place;
   const view = fromSearch ? ADDRESS_VIEW : Infinity;
-  if (pl && (pl.how === 'address' || pl.how === 'near') && parcels.loaded && parcels.pick(pl.x, pl.z)) {
+  if (pl && (pl.how === 'address' || pl.how === 'near' || pl.how === 'listed') && parcels.loaded && parcels.pick(pl.x, pl.z)) {
     showProperty(pl.x, pl.z, buildingOnLot(pl.x, pl.z), view, pr);
     return;
   }
@@ -1202,4 +1204,4 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow };
+window.__app = { tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };

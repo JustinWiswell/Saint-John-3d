@@ -67,6 +67,10 @@
       "polygon": [[45.263719, -66.069533], [45.264992, -66.066439], [45.262045, -66.062999], [45.26038, -66.062457], [45.259468, -66.065809], [45.260713, -66.067894]]
     }
   ],
+  "projectPlacesComment": "Development projects whose place their name doesn't give (Layers > Development projects): the project whose name starts with name gets a pin at 'at' [lat, lon]. Add a line to pin another.",
+  "projectPlaces": [
+    {"name": "Spruce Lake AI Data Hub", "at": [45.1758, -66.1862], "where": "Pinned on the industrial park's big new lot on King William Road; the exact site isn't published", "note": "Dec 12: Beacon/VoltaGrid data centre proposal, King William Rd, Spruce Lake Industrial Park expansion near Lorneville (news: 110-120 ha site). Pinned on the roll's 'KING WILLIAM ROAD - INDUSTRIAL LAND' lot (PAN 06980224), the park's big new industrial lot; the exact site isn't published."}
+  ],
   "removedBuildingsComment": "Buildings torn down since the GeoNB lidar (2015-2018), one point on each roof (lat, lon). Every outline under the point is dropped at build time (or the nearest one within 10 m). Checked against the SNB 29 Sept 2025 aerial photo (0.15 m, via Esri World Imagery). Add a line to remove another.",
   "removedBuildings": [
     {"name": "Water St, Fundy Quay site (Marine Wharf lot)", "at": [45.271457, -66.063036], "note": "Justin, Dec 11: \"This building doesn't exist right now\". Lidar outline of the old building; the 2025 photo shows the Fundy Quay construction site here. The new Fundy Quay building next to it (from OpenStreetMap) stays."},
