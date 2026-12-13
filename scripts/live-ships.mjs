@@ -44,6 +44,12 @@ export function destination(text) {
   return 'no';
 }
 
+/** AIS ship types for tugs, towing, dredgers, pilot and port service craft (not berth calls). */
+export function isServiceType(type) {
+  const n = Number(type);
+  return n === 31 || n === 32 || n === 33 || (n >= 50 && n <= 59);
+}
+
 /** cargo (ITU 70-79) or tanker (80-89); anything else (tugs, fishing, ferries, yachts) is skipped. */
 export function kindOf(type) {
   const n = Number(type);
@@ -232,7 +238,16 @@ export function buildState(prev, features, berths, now, ok = true, pilot = {}, d
     .sort((a, b) => a.arrive - b.arrive);
   const wasAt = (c) => prevCalls.find((p) => sameShip(p.name, c.name) && !!p.shifted === !!c.shifted
     && p.arrive < c.depart && c.arrive < p.depart + 3 * HOUR)?.berth || null;
-  const calls = assignBerths(joinVisits([...dpCalls, ...pilotCalls, ...aisCalls]).filter((c) => c.depart > now - 6 * HOUR), berths, heard, wasAt).map((c) => ({
+  // tugs, supply boats and barges' towing tugs aren't berth calls: the harbour receiver draws them
+  // where they really are (ATLANTIC LARCH, a tug on the port report as "Towing Barge" at Berth 7,
+  // was given the container berth on Dec 13 and showed up as a container ship "sailing in 34 h")
+  const service = (c) => /\bTOW(ING)?\b|\bTUG\b/i.test(c.cargo || '')
+    || Object.values(vessels).some((v) => v.name && sameShip(v.name, c.name) && isServiceType(v.type));
+  // the report's "expected" list can keep a ship after it has been and gone (LIVORNO EXPRESS,
+  // due Dec 11, still listed on Dec 13 and pushed to "in an hour" each run): heard leaving since = gone
+  const gone = (c) => c.report && !c.open && Number.isFinite(c.eta) && c.eta < now
+    && Object.values(vessels).some((v) => v.name && sameShip(v.name, c.name) && leftAt(v, c.eta - 12 * HOUR));
+  const calls = assignBerths(joinVisits([...dpCalls, ...pilotCalls, ...aisCalls]).filter((c) => c.depart > now - 6 * HOUR && !service(c) && !gone(c)), berths, heard, wasAt).map((c) => ({
     ...c,
     arrive: new Date(c.arrive).toISOString(),
     depart: new Date(c.depart).toISOString(),

@@ -158,3 +158,9 @@ test('a stay with no sailing booked ends when AIS hears the ship leaving (NINGBO
   assert.ok(t > arrive && t < Date.parse('2026-12-12T03:20:08Z'));
   assert.equal(leftAt({ fixes: [v.fixes[0]] }, arrive), null); // only heard coming in
 });
+
+test('tugs on the port report are not berth calls (ATLANTIC LARCH "Towing Barge", Dec 13)', async () => {
+  const { isServiceType } = await import('./live-ships.mjs');
+  assert.ok(isServiceType(52) && isServiceType(31) && isServiceType(50));
+  assert.ok(!isServiceType(70) && !isServiceType(80) && !isServiceType(60));
+});

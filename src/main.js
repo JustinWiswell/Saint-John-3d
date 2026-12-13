@@ -276,7 +276,7 @@ const hopAt = (e) => e.t - HOP_LEAD[e.verb];
 function buildShipEvents() {
   shipEvents = [];
   for (const c of [...(traffic.realCalls || []), ...(traffic.liveCalls || [])]) {
-    if (!c.ship) continue;
+    if (!c.ship || c.notShip) continue;
     // ships the harbour receiver hasn't heard yet aren't drawn, so there's nothing to hop to
     if (traffic.wouldShow(c, c.arrive + 1800)) shipEvents.push({ t: c.arrive, verb: 'docks', c });
     if (!c.open && traffic.wouldShow(c, c.depart)) shipEvents.push({ t: c.depart, verb: 'sails', c });

@@ -759,7 +759,7 @@ export class TrafficLayer {
       name: type.label, kind, length: type.length, beam: type.beam,
       solve: (t) => {
         const c = sched.at(t);
-        if (!c) return null;
+        if (!c || c.notShip) return null;
         if (c.real) ship.name = c.ship;
         if (t < c.arrive) { const s = trip.at(t - c.start); return { path, s, dir: 1, phase: 'in', c, bh: b.bh, swing: swing(s) }; }
         if (t < c.depart) return { path, s: path.len, dir: 1, phase: 'berth', c, bh: b.bh, swing: 1 };
@@ -1004,7 +1004,7 @@ export class TrafficLayer {
    * (Justin, Dec 11: cranes kept working an empty berth while MSC Zonda was still at sea).
    */
   heardOnly(sched) {
-    const ok = (c, t) => !c || !c.real || this.wouldShow(c, t);
+    const ok = (c, t) => !c || (!c.notShip && (!c.real || this.wouldShow(c, t)));
     return {
       ...sched,
       at(t) { const c = sched.at?.(t); return c && ok(c, t) ? c : null; },
@@ -1019,6 +1019,7 @@ export class TrafficLayer {
 
   /** Would this listed call be drawn at local time tSec (for the ship hops and the clock's reach)? */
   wouldShow(c, tSec) {
+    if (c.notShip) return false;
     return !this.aisWorking() || this.heardFor(c, this.localToMs(tSec));
   }
 
@@ -1055,6 +1056,10 @@ export class TrafficLayer {
       if (c.departListed == null) { c.departListed = c.depart; c.endGap = c.end - c.depart; }
       const v = [...this.ais.vessels.values()].find((x) => x.name && sameName(x.name, c.ship || c.name));
       if (!v) continue;
+      // a tug or service boat on a list (ATLANTIC LARCH "Towing Barge", Dec 13) isn't a ship at a
+      // berth: the receiver draws it where it is, so its call is dropped (see notShip)
+      const k = aisKind(v.type).kind;
+      if ((k === 'tug' || k === 'boat') && !c.notShip) { c.notShip = true; changed = true; continue; }
       const stay = berthStay(v.fixes, ms(c.arrive) - 6 * 3600e3, Math.min(now, ms(c.departListed) + 12 * 3600e3));
       if (!stay?.left || stay.left > now) continue;
       const left = localSeconds(stay.left);
