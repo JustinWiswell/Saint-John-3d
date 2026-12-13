@@ -54,14 +54,27 @@ export function parseAssignments(html, region = 'Saint John') {
     const time = atlanticTime(text(cells[3]));
     const st = /\/f\.gif/.test(cells[4]) ? 'firmed' : /\/t\.gif/.test(cells[4]) ? 'tentative' : /\/e\.gif/.test(cells[4]) ? 'estimate' : /\/w\.gif/.test(cells[4]) ? 'weather' : '';
     if (!move || !name || !Number.isFinite(time)) continue;
-    jobs.push({ move, name: name.toUpperCase(), where: rest.join(' '), grt: +text(cells[2]) || null, time, status: st });
+    const job = { move, name: name.toUpperCase(), where: rest.join(' '), grt: +text(cells[2]) || null, time, status: st };
+    jobs.push({ ...job, move: moveOf(job) });
   }
   return jobs;
 }
 
+/**
+ * Which way a job really goes. The route text wins over the row's icon: the board listed
+ * LIVORNO EXPRESS "Berth 8 to Sea" with the arrival icon (Dec 12), which made a second stay
+ * out of its sailing and put the ship at the other container berth for its last hours.
+ */
+export function moveOf(j) {
+  const w = String(j.where || '').trim();
+  if (/\bto\s+sea$/i.test(w)) return 'departure';
+  if (/^sea\s+to\b/i.test(w)) return 'arrival';
+  return j.move;
+}
+
 /** Remember jobs: same ship + same kind of move within 12 h = the same job (times get updated). */
 export function rememberJobs(prev = [], seen = [], now = Date.now()) {
-  const out = prev.map((j) => ({ ...j }));
+  const out = prev.map((j) => ({ ...j, move: moveOf(j) }));
   for (const j of seen) {
     const same = out.find((o) => o.name === j.name && o.move === j.move && Math.abs(o.time - j.time) < 12 * HOUR);
     if (same) Object.assign(same, j, { lastSeen: now });
@@ -95,26 +108,32 @@ export function callsFromJobs(jobs, now, { mapping = {}, kinds = {}, maxDays = 5
   const byShip = new Map();
   for (const j of [...jobs].sort((a, b) => a.time - b.time)) {
     if (!byShip.has(j.name)) byShip.set(j.name, []);
-    byShip.get(j.name).push(j);
+    byShip.get(j.name).push({ ...j, move: moveOf(j) });
   }
   const calls = [];
   for (const [name, list] of byShip) {
     let open = null; // the stay we're in: { arrive, where, status }
+    let last = null; // the stay that ended at the last departure, if nothing came in since
     const close = (depart, how) => {
-      if (open) calls.push({ ...open, depart, how });
+      if (open) { last = { ...open, depart, how }; calls.push(last); }
       open = null;
     };
     for (const j of list) {
       if (j.move === 'arrival') {
         close(j.time, 'pilot board'); // (shouldn't happen: an arrival while already in)
+        last = null;
         open = { name, arrive: j.time + 1.5 * HOUR, where: berthEnd(j), status: j.status, pilotArrival: j.time };
       } else if (j.move === 'departure') {
+        // a second sailing with no arrival in between = the sailing was put back: one stay, the
+        // later time (not a new stay, which could land at another berth)
+        if (!open && last && j.time - last.depart < 36 * HOUR) { last.depart = j.time; continue; }
         if (!open) open = { name, arrive: Math.min(now - HOUR, j.time - 12 * HOUR), where: berthEnd(j), status: j.status, before: true };
         close(j.time, 'pilot board');
       } else if (j.move === 'move') {
         const from = open || { name, arrive: Math.min(now - HOUR, j.time - 12 * HOUR), where: String(j.where).split(/\s+to\s+/i)[0], before: true };
         open = from;
         close(j.time, 'pilot board');
+        last = null;
         open = { name, arrive: j.time + HOUR, where: berthEnd(j), status: j.status, shifted: true };
       }
     }
