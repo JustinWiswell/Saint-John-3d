@@ -9,7 +9,6 @@ import { joinBridgeWays } from './road-join.js';
 import { blocks, lattice } from './terrain-tiers.js';
 import { addKitBuilding, kitMaterial, orientedBox } from './building-kit.js';
 import { buildingLook, canopyGrain, groundGrain, waterLook } from './look.js';
-import { buildShadows, shadowMaterial } from './shadows.js';
 import { addHouseDetails } from './building-details.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
@@ -50,24 +49,13 @@ const LIFT = { water: 0.3, tide: 0.3, land: 0.3, park: 0.3, wood: 0.3, scrub: 0.
 const DRAPE = 20;
 const DRAPE_AREA = 40;
 const AREA = new Set(['land', 'park', 'wood', 'scrub', 'pitch', 'water', 'tide']);
-// ground colours (linear RGB, relative to full light): two grasses the colour drifts between,
-// bare rock, shore stone, and the seabed where the tide uncovers it (wet mud and stones)
+// ground colours (linear RGB, relative to full light): grass, shore stone, and the seabed where
+// the tide uncovers it (wet mud and stones). Grass drift and rock are added in the shader.
 const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
-const GRASS_LUSH = lin(0x93b375);
-const GRASS_DRY = lin(0xaab37f);
-const ROCK = lin(0x9d9a8f);
-const SHORE = lin(0xb3a88f);
-const MUD_C = lin(0x8a7a66);
 const mixRGB = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-const smooth = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
-/** Smooth value noise 0..1 (the same everywhere it is asked at the same point). */
-function valueNoise(x, z) {
-  const h = (i, j) => { let n = (i * 374761393 + j * 668265263) | 0; n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 4294967295; };
-  const i = Math.floor(x); const j = Math.floor(z);
-  let u = x - i; let v = z - j;
-  u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
-  return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v;
-}
+const GRASS = lin(0x9db47a);
+const SHORE = mixRGB(GRASS, lin(0xb3a88f), 0.75);
+const MUD_C = lin(0x8a7a66);
 // ground outside the city limits: times the green ground colour, a plain grey
 const OUTSIDE = [0.86, 0.76, 0.98];
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
@@ -300,35 +288,28 @@ export class World {
         }
       }
     }
-    // shore: dry ground just above the mud (rocks, gravel and beach above high water)
+    // shore: dry ground within two grid points of the mud and below 9 m (rocks, gravel and beach
+    // above high water). Grown out from the mud in two cheap passes (along rows, then columns).
+    const near = new Uint8Array(nx * nz);
+    for (let j = 0; j < nz; j++) {
+      const r = j * nx;
+      for (let i = 0; i < nx; i++) if (mud[r + i]) for (let a = Math.max(0, i - 2); a <= Math.min(nx - 1, i + 2); a++) near[r + a] = 1;
+    }
     const shore = new Uint8Array(nx * nz);
     for (let j = 0; j < nz; j++) {
       for (let i = 0; i < nx; i++) {
-        const o = j * nx + i;
-        if (mud[o] || ground.h[o] > 9) continue;
-        for (let b = -2; b <= 2 && !shore[o]; b++) for (let a = -2; a <= 2; a++) {
-          const ii = i + a; const jj = j + b;
-          if (ii >= 0 && jj >= 0 && ii < nx && jj < nz && mud[jj * nx + ii]) { shore[o] = 1; break; }
+        if (!near[j * nx + i]) continue;
+        for (let b = Math.max(0, j - 2); b <= Math.min(nz - 1, j + 2); b++) {
+          const o = b * nx + i;
+          if (!mud[o] && ground.h[o] <= 9) shore[o] = 1;
         }
       }
     }
-    // The ground's colour at grid point (i, j), as a tint for the shade: grass that varies over
-    // hundreds of metres (lusher, drier), bare rock on steep slopes, shore stone above the mud.
-    const groundColour = (i, j, o, mudMap, x, z) => {
-      let c;
-      if (mudMap[o]) c = MUD_C;
-      else {
-        const n = valueNoise(x / 420, z / 420) * 0.65 + valueNoise(x / 130 + 17, z / 130 - 9) * 0.35;
-        c = mixRGB(GRASS_LUSH, GRASS_DRY, smooth(0.35, 0.7, n));
-        // rock where the ground is steep (Saint John's cliffs and rock cuts)
-        const d = 2 * cell;
-        const g = Math.hypot(ground.at(i + 1, j) - ground.at(i - 1, j), ground.at(i, j + 1) - ground.at(i, j - 1)) / d;
-        c = mixRGB(c, ROCK, smooth(0.45, 0.85, g));
-        if (shore[o]) c = mixRGB(c, SHORE, 0.75);
-      }
-      if (ground.outside?.[o]) c = [c[0] * OUTSIDE[0], c[1] * OUTSIDE[1], c[2] * OUTSIDE[2]];
-      return c;
-    };
+    // The ground's colour at a grid point (linear RGB in full light): grass, mud or shore stone,
+    // greyed outside the city limits. The grass's drift between lusher and drier, and bare rock
+    // on steep slopes, are worked out by the graphics chip (look.js groundGrain), not here.
+    const PALETTE = [GRASS, MUD_C, SHORE].flatMap((c) => [c, [c[0] * OUTSIDE[0], c[1] * OUTSIDE[1], c[2] * OUTSIDE[2]]]);
+    const groundColour = (o) => PALETTE[(mud[o] ? 2 : shore[o] ? 4 : 0) + (ground.outside?.[o] ? 1 : 0)];
     // tiered ground (src/terrain-tiers.js): each block is drawn on its own kept points only
     const list = ground.steps ? blocks(nx, nz, ground.block) : blocks(nx, nz, B);
     for (const blk of list) {
@@ -347,7 +328,7 @@ export class World {
             const o = j * nx + i;
             const sh = ground.shadeVertex(i, j, s);
             const v = Math.round(Math.min(255, (255 * sh) / 1.25));
-            const c = groundColour(i, j, o, mud, x0 + i * cell, z0 + j * cell);
+            const c = groundColour(o);
             col.push(Math.round(v * c[0]), Math.round(v * c[1]), Math.round(v * c[2]));
           }
         }
@@ -512,7 +493,7 @@ export class World {
       if (layer === 'terrain') m.color.set(0xffffff).multiplyScalar(1.25);
       this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'tide' ? 0.0003 : layer === 'bridge' || layer === 'barrier' || layer === 'deckmark' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
       // the natural look (src/look.js): grain on grass and ground, treetops in the woods, moving water
-      if (layer === 'terrain' || layer === 'land' || layer === 'park' || layer === 'scrub' || layer === 'pitch') groundGrain(this.materials[layer], layer === 'pitch' ? 0.5 : 1, layer === 'land');
+      if (layer === 'terrain' || layer === 'land' || layer === 'park' || layer === 'scrub' || layer === 'pitch') groundGrain(this.materials[layer], layer === 'pitch' ? 0.5 : 1, layer === 'land' || layer === 'terrain');
       else if (layer === 'wood') canopyGrain(this.materials[layer]);
       else if (layer === 'water' || layer === 'tide') waterLook(this.materials[layer]);
     }
@@ -1214,37 +1195,6 @@ export class World {
       mesh.updateMatrixWorld(true);
       this.scene.add(mesh);
       c.detailMesh = mesh;
-    }
-  }
-
-  /**
-   * Building shadows on the ground (src/shadows.js) for blocks near (x, z): made nearest-first,
-   * two blocks at a time, and dropped again when the camera is far away.
-   */
-  updateShadows(x, z, show) {
-    if (this.buildingsLoading) return;
-    show = show && !this.buildingsHidden;
-    const want = [];
-    for (const c of this.chunks.values()) {
-      if (!c.shadowSrc) continue;
-      const d = Math.hypot(c.cx - x, c.cz - z);
-      if (c.shadowMesh && d > 2600) {
-        this.scene.remove(c.shadowMesh);
-        c.shadowMesh.geometry.dispose();
-        c.shadowMesh = null;
-      } else if (!c.shadowMesh && show && d < 1900) want.push([d, c]);
-      if (c.shadowMesh) c.shadowMesh.visible = show && c.meshes.some((m) => m.visible);
-    }
-    want.sort((a, b) => a[0] - b[0]);
-    for (const [, c] of want.slice(0, 2)) {
-      const g = buildShadows(c.shadowSrc);
-      if (!g) { c.shadowSrc = null; continue; }
-      const mesh = new THREE.Mesh(g, shadowMaterial());
-      mesh.renderOrder = 5;
-      mesh.matrixAutoUpdate = false;
-      mesh.updateMatrixWorld(true);
-      this.scene.add(mesh);
-      c.shadowMesh = mesh;
     }
   }
 
