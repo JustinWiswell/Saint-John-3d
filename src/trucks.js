@@ -84,8 +84,10 @@ export class TruckFleet {
     this.name = this.cfg.name || 'Container truck';
     this.exits = data.exits.map((e) => ({
       ...e,
-      inPath: new TimedPath(extendFlat(e.in.p, EDGE_RUN, 0), [e.in.v[0], ...e.in.v]),
-      outPath: new TimedPath(extendFlat(e.out.p, 0, EDGE_RUN), [...e.out.v, e.out.v[e.out.v.length - 1]]),
+      // a place on the map (stop) ends on its street; the rest drive on off the map's edge
+      run: e.stop ? 0.1 : EDGE_RUN,
+      inPath: new TimedPath(extendFlat(e.in.p, e.stop ? 0.1 : EDGE_RUN, 0), [e.in.v[0], ...e.in.v]),
+      outPath: new TimedPath(extendFlat(e.out.p, 0, e.stop ? 0.1 : EDGE_RUN), [...e.out.v, e.out.v[e.out.v.length - 1]]),
     }));
     this.slots = data.slots.map((s) => ({ ...s, inPath: new TimedPath(s.in.p, s.in.v), outPath: new TimedPath(s.out.p, s.out.v) }));
     this.plan = truckPlan(schedule, this.cfg, terminal || {},
@@ -137,15 +139,15 @@ export class TruckFleet {
     if (dir === 'in') {
       const ex = this.exits[a];
       const sl = this.slots[b];
-      const p = extendFlat(ex.in.p, EDGE_RUN, 0).concat(sl.in.p.slice(2));
-      add(ex.in.x, EDGE_RUN);
+      const p = extendFlat(ex.in.p, ex.run, 0).concat(sl.in.p.slice(2));
+      add(ex.in.x, ex.run);
       add(sl.in.x, ex.inPath.len);
       r = { path: new TimedPath(p, [ex.in.v[0], ...ex.in.v, ...sl.in.v]), t0: 0, cross };
     } else {
       const sl = this.slots[a];
       const ex = this.exits[b];
       // a short straight run-up behind the parking spot, so the trailer starts out behind the cab
-      const p = extendFlat(sl.out.p.concat(ex.out.p.slice(2)), RUN_UP, EDGE_RUN);
+      const p = extendFlat(sl.out.p.concat(ex.out.p.slice(2)), RUN_UP, ex.run);
       add(sl.out.x, RUN_UP);
       add(ex.out.x, RUN_UP + sl.outPath.len);
       r = { path: new TimedPath(p, [15, ...sl.out.v, ...ex.out.v, ex.out.v[ex.out.v.length - 1]]), cross };

@@ -8,7 +8,7 @@ import { writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { processOverpass, makeProjection } from './osm-process.mjs';
-import { downloadParcels, parcelsToMap } from './parcels.mjs';
+import { downloadParcels, parcelsToMap, simplifyRing } from './parcels.mjs';
 import { classifyBuildings } from './building-styles.mjs';
 import { measureRoofs } from './roof-shapes.mjs';
 import { markHouses } from './split-rows.mjs';
@@ -134,6 +134,20 @@ const limits = cityLimits(await readBoundary(join(root, config.boundary)), makeP
   const c = clipMapToCity(map, limits);
   console.log(`Inside the city limits: roads ${c.roads}, buildings ${c.buildings}, green areas ${c.green}`);
   map.boundary = limits.ring.flatMap(([x, y]) => [Math.round(x * 10), Math.round(y * 10)]);
+  // parks and woods to within 2 m (the city's woods were 3.7 MB of map.json; this is about 40 %)
+  const thin = (p) => {
+    const pts = [];
+    for (let k = 0; k < p.length; k += 2) pts.push([p[k], p[k + 1]]);
+    return simplifyRing(pts, 20).flat(); // decimetres
+  };
+  let before = 0; let after = 0;
+  for (const g of map.green) {
+    before += g.p.length;
+    g.p = thin(g.p);
+    if (g.h) g.h = g.h.map(thin);
+    after += g.p.length;
+  }
+  console.log(`Parks and woods simplified to 2 m: ${before / 2} -> ${after / 2} points`);
 }
 await mkdir(dirname(outFile), { recursive: true });
 

@@ -54,7 +54,7 @@ export async function downloadTerrain(bbox, cell, { log = console.log } = {}) {
   const url = tileUrl(ex0, ey0, 'dtm');
   if (url !== tileUrl(ex1, ey1, 'dtm')) throw new Error('map area straddles two HRDEM tiles (not handled)');
   log(`Reading lidar elevation from ${url}`);
-  const tiff = await fromUrl(url);
+  let tiff = await fromUrl(url);
   // read at about a quarter of a grid cell (geotiff picks the matching overview level); the same
   // heights are kept for fitting the ground to the streets (fitRoads). (Reading at 4 m made the
   // file server drop the connection from GitHub's runners.)
@@ -64,7 +64,7 @@ export async function downloadTerrain(bbox, cell, { log = console.log } = {}) {
   ex1 = ex0 + W * res; ey0 = ey1 - H * res;
   // read in pieces of at most TILE x TILE readings (the whole city at once is ~50 M readings)
   const band = new Float32Array(W * H);
-  const TILE = 2400;
+  const TILE = 1200;
   for (let r0 = 0; r0 < H; r0 += TILE) {
     for (let c0 = 0; c0 < W; c0 += TILE) {
       const w = Math.min(TILE, W - c0); const hh = Math.min(TILE, H - r0);
@@ -72,9 +72,11 @@ export async function downloadTerrain(bbox, cell, { log = console.log } = {}) {
       let part;
       for (let attempt = 1; ; attempt++) {
         try { [part] = await tiff.readRasters({ bbox: bb, width: w, height: hh, resampleMethod: 'nearest', fillValue: NODATA }); break; } catch (err) {
-          if (attempt >= 4) throw err;
-          log(`  lidar piece failed (${err.message}), retrying (${attempt})`);
-          await new Promise((r) => setTimeout(r, 4000 * attempt));
+          if (attempt >= 8) throw err;
+          log(`  lidar piece failed (${err.message}${err.cause ? `: ${err.cause.message || err.cause}` : ''}), retrying (${attempt})`);
+          await new Promise((r) => setTimeout(r, 3000 * attempt));
+          // the file server sometimes drops a connection: start again with fresh ones
+          try { tiff = await fromUrl(url); } catch { /* next attempt retries */ }
         }
       }
       for (let b = 0; b < hh; b++) band.set(part.subarray(b * w, b * w + w), (r0 + b) * W + c0);
