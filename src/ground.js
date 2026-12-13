@@ -82,7 +82,6 @@ export const ground = {
   /** Ground height at (x, z), on the same triangles the ground mesh draws. */
   heightAt(x, z) {
     if (!this.ready) return 0;
-    if (this.levels.length) { const y = this.levelAt(x, z); if (y != null) return y; }
     const { nx, nz, cell, h } = this;
     let fx = (x - this.x0) / cell;
     let fz = (z - this.z0) / cell;
@@ -93,6 +92,8 @@ export const ground = {
     const u = fx - i;
     const v = fz - j;
     const o = j * nx + i;
+    // level paved areas (the terminal deck), only looked for in the grid cells they touch
+    if (this.levelCell?.[o]) { const y = this.levelAt(x, z); if (y != null) return y; }
     const h00 = h[o];
     const h11 = h[o + nx + 1];
     // each cell is split along its (0,0)-(1,1) diagonal, or (1,0)-(0,1) on some shore cells
@@ -188,6 +189,9 @@ export const ground = {
       for (const [o, low] of drop) h[o] = low;
       const area = { name: a.name, pts, y, box };
       this.levels.push(area);
+      // grid cells a level area touches: heightAt looks for level areas only there
+      if (!this.levelCell) this.levelCell = new Uint8Array(nx * nz);
+      for (let j = j0; j <= j1; j++) this.levelCell.fill(1, j * nx + i0, j * nx + i1 + 1);
       out.push(area);
     }
     return out;

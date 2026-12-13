@@ -7,7 +7,9 @@
 // stencil buffer: each screen pixel is darkened once, however many pieces cover it. Shadows are
 // made only for blocks near the camera (like the doors and porches) and dropped further away.
 // A block is built a few dozen buildings at a time within a small time budget per frame (no
-// stutter), and its shadows fade in over about half a second instead of popping.
+// stutter). Shadows fade out with distance from the camera (in the shader, like fog), and blocks
+// are made beyond where they are drawn (the ones near the start view behind the loading
+// screen), so they never pop in.
 import * as THREE from 'three';
 import { ground, onGround } from './ground.js';
 import { SUN } from './look.js';
@@ -15,8 +17,10 @@ import { SUN } from './look.js';
 const OPACITY = 0.36;
 const PART = 40; // buildings per piece of a block's shadows
 const BUDGET = 3; // ms of shadow building per frame
-const NEAR = 1900; // make blocks this close to the view's centre
-const FAR = 2600; // drop them past this
+const MAKE = 2400; // make blocks this close to the view's centre
+const DROP = 3000; // drop them past this
+const FADE0 = 1300; // shadows fade out between these distances from the camera
+const FADE1 = 1800;
 const STEP = 12; // metres between ground samples along a long shadow (so it follows hills)
 const LIFT = 0.35;
 // sideways shift on the ground per metre of height (the sun is SUN.y up)
@@ -37,6 +41,19 @@ export function shadowMaterial() {
     stencilFunc: THREE.NotEqualStencilFunc,
     stencilZPass: THREE.ReplaceStencilOp,
   }), 0.003);
+  // fade with distance from the camera
+  const ground = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, r) => {
+    ground(shader, r);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying float vCamDist;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCamDist = distance((modelMatrix * vec4(transformed, 1.0)).xyz, cameraPosition);');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vCamDist;')
+      .replace('#include <color_fragment>', `#include <color_fragment>\ndiffuseColor.a *= 1.0 - smoothstep(${FADE0.toFixed(1)}, ${FADE1.toFixed(1)}, vCamDist);`);
+  };
+  const key = material.customProgramCacheKey;
+  material.customProgramCacheKey = () => `${key()}|fade`;
   return material;
 }
 
@@ -90,55 +107,62 @@ export class Shadows {
     this.nextPlan = 0;
   }
 
-  /** Every frame: pick the next block now and then, build a little, fade blocks in and out. */
-  update(x, z, show, dt) {
+  /** Every frame. (x, z): the view's centre (blocks are made round it). */
+  update(x, z) {
     const w = this.world;
-    if (w.buildingsLoading) return;
-    show = show && !w.buildingsHidden;
     const now = performance.now();
     if (now > this.nextPlan) {
       this.nextPlan = now + 250;
-      for (const c of this.live) {
-        if (Math.hypot(c.cx - x, c.cz - z) > FAR) this.drop(c);
-      }
-      if (!this.job && show) {
-        let best = null; let bestD = NEAR;
-        for (const c of w.chunks.values()) {
-          if (!c.shadowSrc || c.shadowMeshes) continue;
-          const d = Math.hypot(c.cx - x, c.cz - z);
-          if (d < bestD) { bestD = d; best = c; }
-        }
-        if (best) {
-          best.shadowMeshes = [];
-          best.shadowFade = 0;
-          this.live.add(best);
-          this.job = { c: best, i: 0 };
-        }
-      }
+      for (const c of this.live) if (Math.hypot(c.cx - x, c.cz - z) > DROP) this.drop(c);
+      if (!this.job) this.planNext(x, z);
     }
-    // build within the budget
     const t0 = performance.now();
-    while (this.job && performance.now() - t0 < BUDGET) {
-      const { c } = this.job;
-      const g = buildShadows(c.shadowSrc.slice(this.job.i, this.job.i + PART));
-      this.job.i += PART;
-      if (g) {
-        const mesh = new THREE.Mesh(g, shadowMaterial());
-        mesh.renderOrder = 5;
-        mesh.matrixAutoUpdate = false;
-        mesh.updateMatrixWorld(true);
-        // each block's own fade, on the shared material just before it is drawn
-        mesh.onBeforeRender = (r, s, cam, geo, mat) => { mat.opacity = OPACITY * c.shadowFade; mat.uniformsNeedUpdate = true; };
-        this.scene.add(mesh);
-        c.shadowMeshes.push(mesh);
-      }
-      if (this.job.i >= c.shadowSrc.length) this.job = null;
-    }
-    // fade in (about half a second) while wanted, out when not
+    while (this.job && performance.now() - t0 < BUDGET) this.step();
+    const show = !w.buildingsHidden;
     for (const c of this.live) {
-      const want = show && c.meshes.some((m) => m.visible) ? 1 : 0;
-      c.shadowFade += Math.max(-dt * 3, Math.min(dt * 2, want - c.shadowFade));
-      for (const m of c.shadowMeshes) m.visible = c.shadowFade > 0.01;
+      const vis = show && c.meshes.some((m) => m.visible);
+      for (const m of c.shadowMeshes) m.visible = vis;
+    }
+  }
+
+  /** Start the nearest block without shadows yet (whose buildings are in), if any. */
+  planNext(x, z, want = () => true) {
+    let best = null; let bestD = MAKE;
+    for (const c of this.world.chunks.values()) {
+      if (!c.shadowSrc || c.shadowMeshes || !c.flushed || !want(c)) continue;
+      const d = Math.hypot(c.cx - x, c.cz - z);
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    if (!best) return false;
+    best.shadowMeshes = [];
+    this.live.add(best);
+    this.job = { c: best, i: 0 };
+    return true;
+  }
+
+  /** Build the next piece of the current block. */
+  step() {
+    const { c } = this.job;
+    const g = buildShadows(c.shadowSrc.slice(this.job.i, this.job.i + PART));
+    this.job.i += PART;
+    if (g) {
+      const mesh = new THREE.Mesh(g, shadowMaterial());
+      mesh.renderOrder = 5;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrixWorld(true);
+      mesh.visible = !this.world.buildingsHidden;
+      this.scene.add(mesh);
+      c.shadowMeshes.push(mesh);
+    }
+    if (this.job.i >= c.shadowSrc.length) this.job = null;
+  }
+
+  /** Behind the loading screen: at once, every block whose shadows show from the start view. */
+  prebuild(x, z, eye) {
+    const seen = (c) => Math.hypot(Math.max(0, Math.abs(eye.x - c.cx) - 250), Math.max(0, Math.abs(eye.z - c.cz) - 250), eye.y) < FADE1;
+    for (;;) {
+      if (!this.job && !this.planNext(x, z, seen)) break;
+      while (this.job) this.step();
     }
   }
 

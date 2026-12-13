@@ -13,10 +13,16 @@
     <canvas id="view"></canvas>
 
     <div id="loading">
-      <div class="card">
+      <div class="card loader">
         <h1>Saint John Digital Twin</h1>
-        <p id="loading-label">Loading map…</p>
-        <div class="bar"><div id="loading-bar"></div></div>
+        <div class="ring">
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="track" cx="60" cy="60" r="52" />
+            <circle id="loading-ring" class="fill" cx="60" cy="60" r="52" />
+          </svg>
+          <span id="loading-pct">0%</span>
+        </div>
+        <p id="loading-label">Downloading Saint John…</p>
       </div>
     </div>
 

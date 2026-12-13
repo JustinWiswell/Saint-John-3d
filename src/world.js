@@ -64,6 +64,9 @@ const RAISE = { bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link']);
 const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
 
+// sample points inside a triangle (barycentric u, v) for raiseAbove
+const W_ALL = [[1 / 3, 1 / 3], [0.5, 0.5], [0, 0.5], [0.5, 0], [2 / 3, 1 / 6], [1 / 6, 2 / 3], [1 / 6, 1 / 6], [0.25, 0.75], [0.75, 0.25], [0, 0.25], [0.25, 0], [0, 0.75], [0.75, 0]];
+
 /** Growable typed-array geometry accumulator (indexed). */
 class GeoBuilder {
   constructor(withColor, kit = false, foot = kit) {
@@ -109,7 +112,7 @@ class GeoBuilder {
   raiseAbove(heightAt, clear) {
     const P = this.pos;
     const up = new Float32Array(this.nv);
-    const W = [[1 / 3, 1 / 3], [0.5, 0.5], [0, 0.5], [0.5, 0], [2 / 3, 1 / 6], [1 / 6, 2 / 3], [1 / 6, 1 / 6], [0.25, 0.75], [0.75, 0.25], [0, 0.25], [0.25, 0], [0, 0.75], [0.75, 0]];
+    const W = W_ALL;
     for (let t = 0; t < this.ni; t += 3) {
       const a = this.idx[t] * 3; const b = this.idx[t + 1] * 3; const c = this.idx[t + 2] * 3;
       let excess = 0;
@@ -609,7 +612,21 @@ export class World {
    * looking while the map stays usable. Building them all before showing anything used to be the
    * longest part of the wait on a phone.
    */
-  async streamBuildings(focus = () => ({ x: 0, z: 0 }), onDone = () => {}) {
+  /**
+   * Have the buildings within r of (x, z) all been made? (They stream in nearest-first from
+   * where the view was when streaming started.)
+   */
+  builtNear(x, z, r) {
+    if (!this.buildingsLoading) return true;
+    const f = this.streamFocus;
+    return !!f && Math.hypot(x - f.x, z - f.z) + r * 0.75 < this.streamedTo;
+  }
+
+  /**
+   * opts.burst: ms of work between handing back to the page (short while the map is on screen,
+   * long behind the loading screen); opts.onProgress(fraction) after each block.
+   */
+  async streamBuildings(focus = () => ({ x: 0, z: 0 }), onDone = () => {}, opts = {}) {
     const blds = this.blds || [];
     const buckets = new Map(); // chunk key (as builder() files it) -> { areas, blds }
     const put = (k) => { if (!buckets.has(k)) buckets.set(k, { areas: [], blds: [] }); return buckets.get(k); };
@@ -632,6 +649,8 @@ export class World {
       put(chunkKey(cx / outer.length, cz / outer.length)).blds.push(i);
     }
     const f = focus();
+    this.streamFocus = { x: f.x, z: f.z };
+    this.streamedTo = 0;
     const centre = (k) => {
       if (k === 'global') return -1; // the big woods first: they reach across many blocks
       const [i, j] = k.split(',').map(Number);
@@ -641,7 +660,8 @@ export class World {
     // short bursts of work, handing back in between so frames and taps go through
     const yieldNow = () => new Promise((res) => requestAnimationFrame(() => res()));
     let t0 = performance.now();
-    const pause = async () => { if (performance.now() - t0 > 40) { await yieldNow(); t0 = performance.now(); } };
+    const pause = async () => { if (performance.now() - t0 > (opts.burst?.() ?? 40)) { await yieldNow(); t0 = performance.now(); } };
+    let done = 0;
     for (const k of order) {
       const { areas, blds: list } = buckets.get(k);
       for (const w of areas) { this.addArea(w.c && LAYERS[w.c] ? w.c : 'park', w); await pause(); }
@@ -651,7 +671,9 @@ export class World {
         await pause();
       }
       const c = this.chunks.get(k);
-      if (c) this.flushChunk(c);
+      if (c) { this.flushChunk(c); c.flushed = true; }
+      this.streamedTo = Math.max(this.streamedTo, centre(k));
+      opts.onProgress?.(++done / order.length);
     }
     for (const c of this.chunks.values()) this.flushChunk(c); // any that landed in a block already done
     this.buildingsLoading = false;

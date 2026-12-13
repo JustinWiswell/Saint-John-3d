@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { prefetch } from './prefetch.js';
+import { fetchOnce, fromPhone, prefetch, tidyStore } from './prefetch.js';
 import { unpack } from './packed.js';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
@@ -157,13 +157,37 @@ function setMode(m) {
 }
 
 // ---------- loading ----------
+// One ring that fills as the map is made, with what's happening under it. Everything you'd see
+// from the start view is made behind it (buildings, trees, shadows, property lines, gulls), so
+// nothing pops in once the map shows. Each step's share of the ring is about its share of the
+// time on a phone.
+const RING = 2 * Math.PI * 52;
+let ringShown = 0;
+function progress(f, label) {
+  f = Math.max(ringShown, Math.min(1, f)); // never runs backwards
+  ringShown = f;
+  $('loading-ring').style.strokeDashoffset = `${RING * (1 - f)}`;
+  $('loading-pct').textContent = `${Math.floor(f * 100)}%`;
+  if (label && label !== $('loading-label').textContent) {
+    $('loading-label').textContent = label;
+    loadTimes.push([Math.round(performance.now()), label]); // window.__loadTimes: where startup time goes
+  }
+}
+const loadTimes = (window.__loadTimes = []);
+/** Let the page draw the ring before the next stretch of work. */
+const breathe = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+// world.build's own step names, in the loading screen's words
+const BUILD_WORDS = { 'Water and parks': 'Filling the harbour…', Roads: 'Paving the roads…', 'Uploading to graphics': 'Handing it to the graphics chip…' };
+
 async function load() {
+  tidyStore(); // drop data kept for other preview builds
   const url = `${import.meta.env.BASE_URL}data/map.json`;
-  const res = await fetch(url);
+  const res = await fetchOnce(url);
   // the ground heights are needed as soon as the map is read: fetch them alongside
   prefetch(`${import.meta.env.BASE_URL}data/terrain.json`);
   if (!res.ok) throw new Error(`Map data not found (${res.status})`);
   const total = Number(res.headers.get('content-length')) || 0;
+  const kept = fromPhone(res);
   const reader = res.body.getReader();
   const chunks = [];
   let got = 0;
@@ -172,28 +196,24 @@ async function load() {
     if (done) break;
     chunks.push(value);
     got += value.length;
-    $('loading-label').textContent = `Loading map… ${(got / 1e6).toFixed(1)} MB`;
-    if (total) $('loading-bar').style.width = `${Math.min(30, (got / total) * 30)}%`;
+    progress(total ? (got / total) * 0.22 : 0, kept ? 'Unfolding the map you already have…' : `Downloading Saint John… ${(got / 1e6).toFixed(1)} MB`);
   }
   // The map is in. While the phone spends the next several seconds building it, fetch what comes
   // next (property lines, traffic, buses, layer data) instead of waiting until the map is done.
   for (const f of ['parcels.json', 'bulk.json', 'tax.json']) prefetch(`${import.meta.env.BASE_URL}data/${f}`);
   for (const f of ['traffic.json', 'transit.json']) prefetch(`${import.meta.env.BASE_URL}data/${f}`, { cache: 'no-cache' });
   const text = new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
-  $('loading-label').textContent = 'Reading map…';
-  await new Promise((r) => setTimeout(r, 0));
+  progress(0.22, 'Unfolding the map…');
+  await breathe();
   const data = unpack(JSON.parse(text));
   if (data.terrain) {
-    // real ground heights (a small binary file); without them the ground is simply flat
-    $('loading-label').textContent = 'Shaping the hills…';
+    // real ground heights; without them the ground is simply flat
+    progress(0.26, 'Shaping the hills…');
+    await breathe();
     try { await ground.load(`${import.meta.env.BASE_URL}data/${data.terrain.file}`, data.terrain); } catch (err) { console.warn('No terrain, flat ground', err); }
   }
-  await world.build(data, (f, label) => {
-    $('loading-bar').style.width = `${30 + f * 70}%`;
-    $('loading-label').textContent = label;
-  });
+  await world.build(data, (f, label) => progress(0.3 + f * 0.14, BUILD_WORDS[label] || (label === 'Ready' ? null : `${label}…`)));
   if (data.origin) labels = new NeighbourhoodLabels(canvas, data.origin);
-  try { ugwug.build(mapConfig.ugwug, data.origin); } catch (err) { console.warn('No Ugwug', err); }
   // the steel arch under the Reversing Falls road bridge (the rail truss comes with the railway decks)
   mapOrigin = data.origin;
   try { scene.add(buildLandmarkBridges(mapConfig.landmarkBridges?.list, data.origin, 'road')); } catch (err) { console.warn('No bridge steelwork', err); }
@@ -207,19 +227,35 @@ async function load() {
   controls.target.copy(start);
   camera.position.set(start.x + 350, start.y + 520, start.z + 650);
   controls.update();
+  camera.updateMatrixWorld();
+
+  // every building, nearest the start view first, in long stretches (nothing is drawn meanwhile)
+  progress(0.44, 'Raising buildings…');
+  await world.streamBuildings(() => controls.target, () => {}, { burst: () => 150, onProgress: (f) => progress(0.44 + f * 0.32) });
+  // property lines, and the layers' data
+  progress(0.76, 'Drawing property lines…');
+  await breathe();
+  await startProperty();
+  progress(0.84, 'Planting trees…');
+  await breathe();
+  trees.setAreas(data.green);
+  trees.prebuild(controls.target.x, controls.target.z, camera.position);
+  progress(0.9, 'Casting shadows…');
+  await breathe();
+  shadows.prebuild(controls.target.x, controls.target.z, camera.position);
+  progress(0.94, 'Spawning seagulls…');
+  await breathe();
+  try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
+  progress(0.97, 'Waking the Ugwug…');
+  await breathe();
+  try { ugwug.build(mapConfig.ugwug, data.origin); } catch (err) { console.warn('No Ugwug', err); }
+  progress(1, 'Here we go!');
+  await breathe();
+
   show('loading', false);
   setMode('map');
-  // The property finder is the main view: switch it on straight away.
-  startProperty();
+  if (propertyOn) showHint(true);
   startTraffic();
-  // the buildings fill in from where you're looking, outward (the gulls sit on their roofs)
-  world.streamBuildings(() => controls.target, () => {
-    try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
-    trees.setAreas(data.green); // trees in the woods and parks near the view (src/trees.js)
-    // switched on while the buildings were still coming in
-    if (tax.on) tax.setVisible(true);
-    if (projects.visible) projects.setVisible(true);
-  });
 }
 
 load().catch((err) => {
@@ -227,7 +263,7 @@ load().catch((err) => {
   // Usually a strict work or school network turning the page's data away (nothing is saved to the
   // phone, but some filters still refuse it), or no signal.
   $('loading-label').textContent = 'The map couldn\u2019t load on this connection. Try again on another network (for example mobile data instead of work Wi\u2011Fi).';
-  $('loading-bar').style.width = '0%';
+  progress(0);
 });
 
 // ---------- map mode buttons ----------
@@ -1174,6 +1210,7 @@ const clock = new THREE.Timer();
 let frame = 0;
 let lastStreet = '';
 renderer.setAnimationLoop(() => {
+  if (mode === 'loading') return; // nothing to see behind the loading screen: all the time goes to building
   const idle = (mode === 'map' || mode === 'place') && !fly && !scrub && performance.now() > activeUntil;
   if (idle && (tick++ & 1)) return;
   clock.update();
@@ -1194,8 +1231,8 @@ renderer.setAnimationLoop(() => {
     }
     if (frame % 15 === 0) world.updateVisibility(car.x, car.z, 1500);
     if (frame % 15 === 7) world.updateDetails(car.x, car.z, true);
-    shadows.update(car.x, car.z, true, dt);
-    trees.update(car.x, car.z, true, dt, camera.position);
+    shadows.update(car.x, car.z);
+    trees.update(car.x, car.z, camera.position);
   } else if (mode !== 'loading') {
     if (fly) updateFly(dt);
     controls.update();
@@ -1215,8 +1252,8 @@ renderer.setAnimationLoop(() => {
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
     if (frame % 15 === 7) world.updateDetails(controls.target.x, controls.target.z, dist < 1100);
     // shadows and trees near the view: built a little each frame, faded in, thinned with distance
-    shadows.update(controls.target.x, controls.target.z, dist < 2200, dt);
-    trees.update(controls.target.x, controls.target.z, dist < 1600, dt, camera.position);
+    shadows.update(controls.target.x, controls.target.z);
+    trees.update(controls.target.x, controls.target.z, camera.position);
     if (labels) labels.update(camera, canvas.clientWidth, canvas.clientHeight);
   }
   gulls.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target));
