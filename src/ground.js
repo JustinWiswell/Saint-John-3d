@@ -10,6 +10,7 @@
 // a deck runs straight from one end to the other. deckAt() finds a road or rail deck under a point.
 import { fetchOnce } from './prefetch.js';
 import * as THREE from 'three';
+import { SUN } from './look.js';
 import { blocks, eachStored, fillCoarse, storedCount } from './terrain-tiers.js';
 
 const DECK_CELL = 40;
@@ -508,8 +509,7 @@ function despike(ys) {
 /** Lighting of a surface with slopes gx = dy/dx, gz = dy/dz (as ground.shadeAt gives the ground). */
 export function shadeSlope(gx, gz) { return shade(gx, gz); }
 
-// Same light as the scene (main.js): hemisphere sky + sun from the north-west, high up.
-const SUN = new THREE.Vector3(-0.6, 1, 0.35).normalize();
+// Same light as the scene (main.js): hemisphere sky + the afternoon sun (src/look.js).
 const FLAT = 0.45 + 0.55 * SUN.y;
 function shade(gx, gz) {
   // slopes are shaded as if twice as steep, so hills read clearly from above

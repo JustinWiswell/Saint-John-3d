@@ -7,6 +7,7 @@
 // Texture alpha says what takes the building's own colour: 1 = painted (wall, roof), 0 = fixed
 // (window glass, white trim, stone lintels), so one piece serves every colour of house.
 import * as THREE from 'three';
+import { buildingLook } from './look.js';
 import { splitHouses } from './house-split.js';
 
 // texture layers
@@ -292,6 +293,7 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
       .replace('#include <color_fragment>', '#include <color_fragment>\nvec4 kit = texture(kitTex, vec3(vKitUv, vKitTile));\ndiffuseColor.rgb = mix(kit.rgb, diffuseColor.rgb * kit.rgb, kit.a);');
   };
   mat.customProgramCacheKey = () => 'building-kit-1';
+  buildingLook(mat); // softer colours, shade at the wall foot (src/look.js)
   shared = mat;
   return mat;
 }

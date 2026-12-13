@@ -8,6 +8,8 @@ import { ground, onGround, decksFromData, onOtherLine, shadeSlope } from './grou
 import { joinBridgeWays } from './road-join.js';
 import { blocks, lattice } from './terrain-tiers.js';
 import { addKitBuilding, kitMaterial, orientedBox } from './building-kit.js';
+import { buildingLook, canopyGrain, groundGrain, waterLook } from './look.js';
+import { buildShadows, shadowMaterial } from './shadows.js';
 import { addHouseDetails } from './building-details.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
@@ -25,7 +27,7 @@ const LAYERS = {
   ground: { order: -12, color: 0x9fb48a },
   water: { order: -9, color: 0x4f86b5 },
   tide: { order: -9, color: 0x4f86b5 }, // the harbour and everything below the falls: rises and falls with the tide
-  land: { order: -8, color: 0x9fb48a },
+  land: { order: -8, color: 0x93b277 },
   park: { order: -7, color: 0x86ad6d },
   wood: { order: -7, color: 0x6f9a5c },
   scrub: { order: -7, color: 0x93a970 },
@@ -48,8 +50,24 @@ const LIFT = { water: 0.3, tide: 0.3, land: 0.3, park: 0.3, wood: 0.3, scrub: 0.
 const DRAPE = 20;
 const DRAPE_AREA = 40;
 const AREA = new Set(['land', 'park', 'wood', 'scrub', 'pitch', 'water', 'tide']);
-// the seabed, where the tide uncovers it: wet mud and stones, as a tint of the ground colour
-const MUD = [0.78, 0.6, 0.6];
+// ground colours (linear RGB, relative to full light): two grasses the colour drifts between,
+// bare rock, shore stone, and the seabed where the tide uncovers it (wet mud and stones)
+const lin = (hex) => { const c = new THREE.Color(hex); return [c.r, c.g, c.b]; };
+const GRASS_LUSH = lin(0x93b375);
+const GRASS_DRY = lin(0xaab37f);
+const ROCK = lin(0x9d9a8f);
+const SHORE = lin(0xb3a88f);
+const MUD_C = lin(0x8a7a66);
+const mixRGB = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const smooth = (e0, e1, x) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+/** Smooth value noise 0..1 (the same everywhere it is asked at the same point). */
+function valueNoise(x, z) {
+  const h = (i, j) => { let n = (i * 374761393 + j * 668265263) | 0; n = Math.imul(n ^ (n >>> 13), 1274126177); return ((n ^ (n >>> 16)) >>> 0) / 4294967295; };
+  const i = Math.floor(x); const j = Math.floor(z);
+  let u = x - i; let v = z - j;
+  u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+  return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v;
+}
 // ground outside the city limits: times the green ground colour, a plain grey
 const OUTSIDE = [0.86, 0.76, 0.98];
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
@@ -60,12 +78,15 @@ const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'uncla
 
 /** Growable typed-array geometry accumulator (indexed). */
 class GeoBuilder {
-  constructor(withColor, kit = false) {
+  constructor(withColor, kit = false, foot = kit) {
     this.pos = new Float32Array(3 * 1024);
     this.col = withColor ? new Uint8Array(3 * 1024) : null;
     // building kit: texture coordinates and which kit texture each corner uses
     this.uv = kit ? new Float32Array(2 * 1024) : null;
     this.tile = kit ? new Uint8Array(1024) : null;
+    // buildings: each corner's wall-foot height (decimetres), for the shade near the ground
+    this.foot = foot ? new Int16Array(1024) : null;
+    this.footDm = -3000; // set per building; this default (300 m down) means no shade
     this.idx = new Uint32Array(3 * 1024);
     this.nv = 0;
     this.ni = 0;
@@ -75,11 +96,13 @@ class GeoBuilder {
       this.pos = grow(this.pos);
       if (this.col) this.col = grow(this.col);
       if (this.uv) { this.uv = grow(this.uv); this.tile = grow(this.tile); }
+      if (this.foot) this.foot = grow(this.foot);
     }
     const o = this.nv * 3;
     this.pos[o] = x; this.pos[o + 1] = y; this.pos[o + 2] = z;
     if (this.col) { this.col[o] = c[0]; this.col[o + 1] = c[1]; this.col[o + 2] = c[2]; }
     if (this.uv) { this.uv[this.nv * 2] = u; this.uv[this.nv * 2 + 1] = v; this.tile[this.nv] = t; }
+    if (this.foot) this.foot[this.nv] = this.footDm;
     return this.nv++;
   }
   tri(a, b, c) {
@@ -124,6 +147,7 @@ class GeoBuilder {
       g.setAttribute('kitUv', new THREE.BufferAttribute(this.uv.slice(0, this.nv * 2), 2));
       g.setAttribute('kitTile', new THREE.BufferAttribute(this.tile.slice(0, this.nv), 1));
     }
+    if (this.foot) g.setAttribute('foot', new THREE.BufferAttribute(this.foot.slice(0, this.nv), 1));
     g.setIndex(new THREE.BufferAttribute(this.nv > 65535 ? this.idx.slice(0, this.ni) : Uint16Array.from(this.idx.subarray(0, this.ni)), 1));
     g.computeBoundingSphere();
     return g;
@@ -276,6 +300,35 @@ export class World {
         }
       }
     }
+    // shore: dry ground just above the mud (rocks, gravel and beach above high water)
+    const shore = new Uint8Array(nx * nz);
+    for (let j = 0; j < nz; j++) {
+      for (let i = 0; i < nx; i++) {
+        const o = j * nx + i;
+        if (mud[o] || ground.h[o] > 9) continue;
+        for (let b = -2; b <= 2 && !shore[o]; b++) for (let a = -2; a <= 2; a++) {
+          const ii = i + a; const jj = j + b;
+          if (ii >= 0 && jj >= 0 && ii < nx && jj < nz && mud[jj * nx + ii]) { shore[o] = 1; break; }
+        }
+      }
+    }
+    // The ground's colour at grid point (i, j), as a tint for the shade: grass that varies over
+    // hundreds of metres (lusher, drier), bare rock on steep slopes, shore stone above the mud.
+    const groundColour = (i, j, o, mudMap, x, z) => {
+      let c;
+      if (mudMap[o]) c = MUD_C;
+      else {
+        const n = valueNoise(x / 420, z / 420) * 0.65 + valueNoise(x / 130 + 17, z / 130 - 9) * 0.35;
+        c = mixRGB(GRASS_LUSH, GRASS_DRY, smooth(0.35, 0.7, n));
+        // rock where the ground is steep (Saint John's cliffs and rock cuts)
+        const d = 2 * cell;
+        const g = Math.hypot(ground.at(i + 1, j) - ground.at(i - 1, j), ground.at(i, j + 1) - ground.at(i, j - 1)) / d;
+        c = mixRGB(c, ROCK, smooth(0.45, 0.85, g));
+        if (shore[o]) c = mixRGB(c, SHORE, 0.75);
+      }
+      if (ground.outside?.[o]) c = [c[0] * OUTSIDE[0], c[1] * OUTSIDE[1], c[2] * OUTSIDE[2]];
+      return c;
+    };
     // tiered ground (src/terrain-tiers.js): each block is drawn on its own kept points only
     const list = ground.steps ? blocks(nx, nz, ground.block) : blocks(nx, nz, B);
     for (const blk of list) {
@@ -294,11 +347,8 @@ export class World {
             const o = j * nx + i;
             const sh = ground.shadeVertex(i, j, s);
             const v = Math.round(Math.min(255, (255 * sh) / 1.25));
-            if (ground.outside?.[o]) {
-              // outside the city limits: grey and pale, so the city's own ground stands out
-              col.push(Math.round(v * OUTSIDE[0]), Math.round(v * OUTSIDE[1]), Math.round(v * OUTSIDE[2]));
-            } else if (mud[o]) col.push(Math.round(v * MUD[0]), Math.round(v * MUD[1]), Math.round(v * MUD[2]));
-            else col.push(v, v, v);
+            const c = groundColour(i, j, o, mud, x0 + i * cell, z0 + j * cell);
+            col.push(Math.round(v * c[0]), Math.round(v * c[1]), Math.round(v * c[2]));
           }
         }
         // skirt: a copy of the edge points, hanging down (further where blocks of different
@@ -458,7 +508,13 @@ export class World {
       // vertex colours hold shade / 1.25 (room for sunlit slopes), so the colour is 1.25x
       if (layer !== 'ground') m.color.multiplyScalar(1.25);
       // the tidal water barely: it is flat, and the mud flats just above it at low tide must show
+      // the ground's own colours (grass, rock, shore) are in its vertex colours (addTerrain)
+      if (layer === 'terrain') m.color.set(0xffffff).multiplyScalar(1.25);
       this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'tide' ? 0.0003 : layer === 'bridge' || layer === 'barrier' || layer === 'deckmark' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
+      // the natural look (src/look.js): grain on grass and ground, treetops in the woods, moving water
+      if (layer === 'terrain' || layer === 'land' || layer === 'park' || layer === 'scrub' || layer === 'pitch') groundGrain(this.materials[layer], layer === 'pitch' ? 0.5 : 1, layer === 'land');
+      else if (layer === 'wood') canopyGrain(this.materials[layer]);
+      else if (layer === 'water' || layer === 'tide') waterLook(this.materials[layer]);
     }
     return this.materials[layer];
   }
@@ -1009,8 +1065,11 @@ export class World {
       const area = Math.abs(areaXZ(outer));
       style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas), roof: item.r });
     }
+    b.footDm = Math.round(bottom * 10);
     const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift });
     const eave = kit.eave;
+    // for its shadow on the ground (shadows.js), made when the camera comes near
+    (this.chunk(cx, cz).shadowSrc ||= []).push({ outer, base, top });
     // doors, steps, porches and bay windows: kept as a recipe, built when the camera comes near
     if ((style === 'h' || style === 'o' || style === 'w' || style === 'b') && !holes.length && Math.abs(areaXZ(outer)) < 600 && lift < 1) {
       const c = this.chunk(cx, cz);
@@ -1159,6 +1218,37 @@ export class World {
   }
 
   /**
+   * Building shadows on the ground (src/shadows.js) for blocks near (x, z): made nearest-first,
+   * two blocks at a time, and dropped again when the camera is far away.
+   */
+  updateShadows(x, z, show) {
+    if (this.buildingsLoading) return;
+    show = show && !this.buildingsHidden;
+    const want = [];
+    for (const c of this.chunks.values()) {
+      if (!c.shadowSrc) continue;
+      const d = Math.hypot(c.cx - x, c.cz - z);
+      if (c.shadowMesh && d > 2600) {
+        this.scene.remove(c.shadowMesh);
+        c.shadowMesh.geometry.dispose();
+        c.shadowMesh = null;
+      } else if (!c.shadowMesh && show && d < 1900) want.push([d, c]);
+      if (c.shadowMesh) c.shadowMesh.visible = show && c.meshes.some((m) => m.visible);
+    }
+    want.sort((a, b) => a[0] - b[0]);
+    for (const [, c] of want.slice(0, 2)) {
+      const g = buildShadows(c.shadowSrc);
+      if (!g) { c.shadowSrc = null; continue; }
+      const mesh = new THREE.Mesh(g, shadowMaterial());
+      mesh.renderOrder = 5;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrixWorld(true);
+      this.scene.add(mesh);
+      c.shadowMesh = mesh;
+    }
+  }
+
+  /**
    * 'detailed' (the building kit: wall textures, pitched roofs, cornices, doors) or 'basic'
    * (plain boxes at their lidar heights, like the first version: lighter on the phone). The
    * basic set is made the first time it's asked for, then both stay and only one is shown.
@@ -1181,15 +1271,16 @@ export class World {
   }
 
   buildBasic() {
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+    const mat = buildingLook(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
     const builders = new Map();
     this.blds.forEach((item, index) => {
       const pre = this.prepareBuilding(item);
       if (!pre) return;
       const c = this.chunk(pre.cx, pre.cz);
       let b = builders.get(c);
-      if (!b) builders.set(c, (b = new GeoBuilder(true, false)));
+      if (!b) builders.set(c, (b = new GeoBuilder(true, false, true)));
       const { outer, holes, bottom, top } = pre;
+      b.footDm = Math.round(bottom * 10);
       const hash = (index * 2654435761) >>> 0;
       const wall = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length]);
       const wallDark = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length], 0.72);

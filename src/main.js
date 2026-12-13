@@ -24,25 +24,29 @@ import { isVacant } from './vacant.js';
 import { BusStopsPanel } from './bus-card.js';
 import { ProjectsLayer } from './projects.js';
 import mapConfig from '../map.config.json';
+import { HAZE, SUN, createSky, lookTime } from './look.js';
+import { Trees } from './trees.js';
 
 const $ = (id) => document.getElementById(id);
-const SKY = 0xa9c8e8;
+const SKY = HAZE; // the sky's horizon haze (src/look.js)
 
 // ---------- renderer, scene, camera ----------
 const canvas = $('view');
 const dpr = window.devicePixelRatio || 1;
 // Logarithmic depth: even depth precision near and far. iPhones (Metal) show the ground poking
 // through roads with the ordinary depth buffer; this keeps roads cleanly on top of the hills.
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 2, powerPreference: 'high-performance', logarithmicDepthBuffer: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 2, powerPreference: 'high-performance', logarithmicDepthBuffer: true, stencil: true }); // stencil: shadows.js
 renderer.setPixelRatio(Math.min(dpr, 2));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.Fog(SKY, 3000, 9000);
+scene.add(createSky()); // blue overhead fading to haze at the horizon, a glow round the sun
 const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 15000);
 
-scene.add(new THREE.HemisphereLight(0xdfeaff, 0x8a8f7a, 2.2));
-const sun = new THREE.DirectionalLight(0xffffff, 1.6);
-sun.position.set(-0.6, 1, 0.35);
+// cool skylight from above, warm light bounced off the ground, and a warm afternoon sun
+scene.add(new THREE.HemisphereLight(0xdde8f6, 0x9a8f78, 1.85));
+const sun = new THREE.DirectionalLight(0xfff1dc, 2.1);
+sun.position.copy(SUN);
 scene.add(sun);
 
 const controls = new MapControls(camera, canvas);
@@ -67,6 +71,7 @@ const tidesLoading = tides.load(`${import.meta.env.BASE_URL}data/tides.json`).th
   return ok;
 });
 const gulls = new Gulls(scene);
+const trees = new Trees(scene, world);
 const ugwug = new Ugwug(scene); // the friendly monster under the Reversing Falls
 let following = false; // camera follows the train
 const lastFollow = new THREE.Vector3();
@@ -208,6 +213,7 @@ async function load() {
   // the buildings fill in from where you're looking, outward (the gulls sit on their roofs)
   world.streamBuildings(() => controls.target, () => {
     try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
+    trees.setAreas(data.green); // trees in the woods and parks near the view (src/trees.js)
     // switched on while the buildings were still coming in
     if (tax.on) tax.setVisible(true);
     if (projects.visible) projects.setVisible(true);
@@ -1171,6 +1177,7 @@ renderer.setAnimationLoop(() => {
   clock.update();
   const dt = Math.min(0.05, clock.getDelta());
   frame++;
+  lookTime.value = clock.getElapsed(); // the water's ripples
   if (mode === 'drive') {
     car.update(dt, {
       gas: isDown('gas') ? 1 : 0,
@@ -1185,6 +1192,8 @@ renderer.setAnimationLoop(() => {
     }
     if (frame % 15 === 0) world.updateVisibility(car.x, car.z, 1500);
     if (frame % 15 === 7) world.updateDetails(car.x, car.z, true);
+    if (frame % 15 === 11) world.updateShadows(car.x, car.z, true);
+    if (frame % 15 === 3) trees.update(car.x, car.z, !world.buildingsHidden);
   } else if (mode !== 'loading') {
     if (fly) updateFly(dt);
     controls.update();
@@ -1193,8 +1202,9 @@ renderer.setAnimationLoop(() => {
     // nearer clipping plane when zoomed out: sharper depth, so hills hide what is behind them cleanly
     const near = Math.min(20, Math.max(0.5, dist * 0.005));
     if (Math.abs(near - camera.near) > camera.near * 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
-    scene.fog.near = dist * 2 + 1500;
-    scene.fog.far = dist * 4 + 4000;
+    // haze over distant ground, like the air outdoors (keeps the city's own lots clear)
+    scene.fog.near = dist * 1.6 + 1100;
+    scene.fog.far = dist * 4 + 4500;
     chasePos.set(0, 0, 0);
     parcels.update(clock.getElapsed(), dist);
     projects.update(camera, canvas.clientHeight);
@@ -1202,6 +1212,11 @@ renderer.setAnimationLoop(() => {
     vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
     if (frame % 15 === 7) world.updateDetails(controls.target.x, controls.target.z, dist < 1100);
+    if (frame % 15 === 11) world.updateShadows(controls.target.x, controls.target.z, dist < 2200);
+    if (frame % 15 === 3) {
+      if (trees.visible === !!world.buildingsHidden) trees.setVisible(!world.buildingsHidden);
+      trees.update(controls.target.x, controls.target.z, dist < 1600 && !world.buildingsHidden);
+    }
     if (labels) labels.update(camera, canvas.clientWidth, canvas.clientHeight);
   }
   gulls.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target));
@@ -1218,4 +1233,4 @@ renderer.setAnimationLoop(() => {
   renderer.render(scene, camera);
 });
 // Handy for debugging from the browser console.
-window.__app = { tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
+window.__app = { trees, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
