@@ -62,3 +62,25 @@ test('a track of a single report (a Point) still counts', () => {
   ais.absorbTrack(7, { type: 'Feature', geometry: { type: 'Point', coordinates: [-66.06, 45.27] }, properties: { times: [new Date(T0).toISOString()], sog: [0], cog: [0], heading: [90] } });
   assert.equal(ais.vessels.get(7)?.fixes.length, 1);
 });
+
+test('a moored ship stays put: GPS scatter between reports is smoothed out (LIVORNO EXPRESS, Dec 13)', () => {
+  // reports every 3 minutes for 3 hours, scattered up to ~30 m along and across the quay
+  const scatter = [0, 0.0004, -0.0003, 0.0002, -0.0005, 0.0001, 0.0006, -0.0002];
+  const fixes = [];
+  for (let i = 0; i < 60; i++) fixes.push([i * 180, 45.2668 + scatter[i % 8] * 0.5, -66.0683 + scatter[(i * 3) % 8] * 0.6, 0, (i * 47) % 360, 310]);
+  const { ais, v } = boat(fixes);
+  const xs = []; const zs = [];
+  for (let s = 1800; s < 9000; s += 37) { const st = ais.stateAt(v, T0 + s * 1000); xs.push(st.x); zs.push(st.z); }
+  const spread = (a) => Math.max(...a) - Math.min(...a);
+  assert.ok(spread(xs) < 6 && spread(zs) < 6, `hull holds still (spread ${spread(xs).toFixed(1)} x ${spread(zs).toFixed(1)} m)`);
+});
+
+test('a boat drifting slowly still follows its drift', () => {
+  // 0.5 knots north for an hour, one report a minute: about 900 m
+  const fixes = [];
+  for (let i = 0; i <= 60; i++) fixes.push([i * 60, 45.27 + i * 0.00025 * (0.5 / 1.944) * 60 / 27.75 * 0.36, -66.06, 0.5, 0, 0]);
+  const { ais, v } = boat(fixes);
+  const a = ais.stateAt(v, T0 + 600e3); const b = ais.stateAt(v, T0 + 3000e3);
+  const truth = (fixes[50][1] - fixes[10][1]) * origin.mLat;
+  assert.ok(Math.abs((a.z - b.z) - truth) < truth * 0.2, `moved ${(a.z - b.z).toFixed(0)} m of ${truth.toFixed(0)}`);
+});
