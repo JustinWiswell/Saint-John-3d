@@ -208,7 +208,9 @@ async function load() {
   // the buildings fill in from where you're looking, outward (the gulls sit on their roofs)
   world.streamBuildings(() => controls.target, () => {
     try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
-    if (tax.on) tax.setVisible(true); // switched on while the buildings were still coming in
+    // switched on while the buildings were still coming in
+    if (tax.on) tax.setVisible(true);
+    if (projects.visible) projects.setVisible(true);
   });
 }
 
