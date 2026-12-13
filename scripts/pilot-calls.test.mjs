@@ -115,3 +115,22 @@ test('a ship on DP World\'s list is a container ship, and a ship heard in the ha
   assert.equal(liv.berth, 'rodney');
   assert.ok(!s.calls.some((c) => c.berth === 'longwharf'), 'no container ship sent to Long Wharf');
 });
+
+test('LIVORNO EXPRESS (Dec 12): "Berth 8 to Sea" listed as an arrival is its sailing; a later sailing replaces it; one stay', () => {
+  const t0 = Date.parse('2026-12-11T18:00:00Z');
+  const jobs = [
+    { move: 'arrival', name: 'LIVORNO EXPRESS', where: 'Sea to Berth 8', time: t0, status: 'firmed' },
+    { move: 'arrival', name: 'LIVORNO EXPRESS', where: 'Berth 8 to Sea', time: Date.parse('2026-12-12T16:30:00Z'), status: 'firmed' },
+    { move: 'departure', name: 'LIVORNO EXPRESS', where: 'Berth 8 to Sea', time: Date.parse('2026-12-13T04:09:00Z'), status: 'firmed' },
+  ];
+  const calls = callsFromJobs(jobs, Date.parse('2026-12-12T16:00:00Z'), { mapping: { '\\bBERTH 8\\b': 'rodney' } });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].berth, 'rodney');
+  assert.equal(new Date(calls[0].arrive).toISOString(), '2026-12-11T19:30:00.000Z');
+  assert.equal(new Date(calls[0].depart).toISOString(), '2026-12-13T04:09:00.000Z');
+});
+
+test('route text decides the direction over the icon', () => {
+  const jobs = parseAssignments(page([row('in', 'LIVORNO EXPRESS', 'Berth 8 to Sea', 41286, '12-Dec-26 12:30')]));
+  assert.equal(jobs[0].move, 'departure');
+});

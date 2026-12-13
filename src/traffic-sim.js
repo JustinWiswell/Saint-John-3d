@@ -323,9 +323,31 @@ export function isLiveFresh(live, nowMs, maxAgeHours = LIVE_MAX_HOURS) {
   return !!(live && Array.isArray(live.calls) && live.updated && nowMs - Date.parse(live.updated) < maxAgeHours * 3600e3);
 }
 
+/**
+ * One visit, one berth: a ship's calls that follow on from each other (less than 3 hours apart,
+ * not a pilot-booked shift) become one stay at the first call's berth. An older ships.json split
+ * LIVORNO EXPRESS's stay in two and drew its last hours at the other container berth (Dec 12).
+ */
+export function joinedVisits(calls) {
+  const name = (c) => String(c.name || '').toUpperCase().replace(/\s+/g, ' ').trim();
+  const out = [];
+  const sorted = [...calls].sort((a, b) => Date.parse(a.arrive) - Date.parse(b.arrive));
+  for (const c of sorted) {
+    const a = Date.parse(c.arrive);
+    const d = Date.parse(c.depart);
+    const p = out.find((o) => name(o) === name(c) && !c.shifted && a < Date.parse(o.depart) + 3 * 3600e3 && Date.parse(o.arrive) < d);
+    if (!p) { out.push({ ...c }); continue; }
+    if (d > Date.parse(p.depart)) Object.assign(p, { depart: c.depart, open: c.open });
+  }
+  return out;
+}
+
+const joinedMemo = new WeakMap();
+
 export function liveCallsFor(live, berthId, nowMs, maxAgeHours = LIVE_MAX_HOURS) {
   if (!isLiveFresh(live, nowMs, maxAgeHours)) return [];
-  return live.calls
+  if (!joinedMemo.has(live)) joinedMemo.set(live, joinedVisits(live.calls));
+  return joinedMemo.get(live)
     .filter((c) => c.berth === berthId && Date.parse(c.depart) > Date.parse(c.arrive))
     .map((c) => ({
       ...c,

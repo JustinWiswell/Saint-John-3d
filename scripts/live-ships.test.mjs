@@ -131,3 +131,30 @@ test('ships to look up: unknown sizes listed and remembered, known ones dropped'
   assert.equal(b.length, 1);
   assert.equal(sizesToLookUp(b, [], { ...known, 'NEW ENGLAND': { length: 139, beam: 23 } }, now + 25 * H).length, 0);
 });
+
+test('one visit, one berth: pieces of a stay are joined, and a ship keeps the berth it had', async () => {
+  const { assignBerths, joinVisits } = await import('./live-ships.mjs');
+  const H = 3600e3;
+  const berths = [{ id: 'rodney', ships: 'container' }, { id: 'rodney2', ships: 'container' }];
+  const a = { name: 'LIVORNO EXPRESS', kind: 'container', berth: 'rodney', arrive: 0, depart: 20 * H };
+  const b = { name: 'LIVORNO EXPRESS', kind: 'container', berth: null, arrive: 22 * H, depart: 32 * H };
+  const joined = joinVisits([a, b]);
+  assert.equal(joined.length, 1);
+  assert.equal(joined[0].depart, 32 * H);
+  // a second ship due before LIVORNO sails goes to the other berth, LIVORNO stays where it was
+  const other = { name: 'CMA CGM HOMERE', kind: 'container', berth: 'rodney', arrive: 25 * H, depart: 40 * H };
+  const out = assignBerths([other, ...joined], berths, () => false, (c) => (c.name === 'LIVORNO EXPRESS' ? 'rodney' : null));
+  assert.equal(out.find((c) => c.name === 'LIVORNO EXPRESS').berth, 'rodney');
+  assert.equal(out.find((c) => c.name === 'CMA CGM HOMERE').berth, 'rodney2');
+  // a pilot-booked shift stays its own stay
+  assert.equal(joinVisits([a, { ...b, shifted: true }]).length, 2);
+});
+
+test('a stay with no sailing booked ends when AIS hears the ship leaving (NINGBO EXPRESS, Dec 12)', async () => {
+  const { leftAt } = await import('./live-ships.mjs');
+  const arrive = Date.parse('2026-12-10T15:55:00Z');
+  const v = { fixes: [[arrive - 30 * H, 44.32611, -66.54755, 9.4, 50.1], [Date.parse('2026-12-12T03:20:08Z'), 44.89125, -66.2253, 20.3, 198.8]] };
+  const t = leftAt(v, arrive);
+  assert.ok(t > arrive && t < Date.parse('2026-12-12T03:20:08Z'));
+  assert.equal(leftAt({ fixes: [v.fixes[0]] }, arrive), null); // only heard coming in
+});

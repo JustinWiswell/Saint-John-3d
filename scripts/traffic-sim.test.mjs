@@ -180,3 +180,16 @@ test('craneLayout: every crane at the main berth takes its turn', async () => {
   assert.equal(plan.work(call(200)).end, 3 * 86400 - 1800);
   assert.equal(plan.work(call(272)).a, 1800);
 });
+
+test('the app joins a split stay into one berth (old ships.json, LIVORNO EXPRESS Dec 12)', async () => {
+  const { liveCallsFor } = await import('../src/traffic-sim.js');
+  const live = { updated: '2026-12-12T16:02:52Z', calls: [
+    { name: 'LIVORNO EXPRESS', berth: 'rodney', arrive: '2026-12-11T19:30:00Z', depart: '2026-12-12T16:30:00Z' },
+    { name: 'LIVORNO EXPRESS', berth: 'rodney2', arrive: '2026-12-12T18:00:00Z', depart: '2026-12-13T04:09:00Z' },
+  ] };
+  const now = Date.parse('2026-12-12T17:00:00Z');
+  assert.equal(liveCallsFor(live, 'rodney2', now).length, 0);
+  const r = liveCallsFor(live, 'rodney', now);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].depart, '2026-12-13T04:09:00Z');
+});

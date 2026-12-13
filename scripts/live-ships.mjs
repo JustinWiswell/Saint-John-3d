@@ -97,22 +97,48 @@ export function inferCall(v, now) {
 }
 
 /**
+ * One visit, one berth: a ship's calls that follow on from each other (less than 3 hours
+ * between, and not a pilot-booked shift to another berth) are joined into one stay. Two sources
+ * can split a visit (DP World's times, the pilot board's sailing), and each piece could land at a
+ * different berth, so the ship jumped berths in the middle of its stay (LIVORNO EXPRESS, Dec 12).
+ */
+export function joinVisits(calls, same = sameShip) {
+  const out = [];
+  for (const c of [...calls].sort((a, b) => a.arrive - b.arrive)) {
+    const p = out.find((o) => same(o.name, c.name) && !c.shifted && c.arrive < o.depart + 3 * HOUR && o.arrive < c.depart);
+    if (!p) { out.push({ ...c }); continue; }
+    if (c.depart > p.depart) Object.assign(p, { depart: c.depart, open: c.open, how: p.how || c.how });
+    if (!p.berth && c.berth) p.berth = c.berth;
+  }
+  return out;
+}
+
+/**
  * Put calls at berths: tankers at a tanker berth, cargo at the first free cargo, bulk or
  * container berth. One ship per berth at a time (with a 2-hour gap); a call that fits nowhere is left out.
+ * wasAt(call) = the berth this visit had last time (the job runs every 15 minutes): a ship
+ * keeps it for the whole stay instead of being re-placed each run.
  */
-export function assignBerths(calls, berths, heard = () => false) {
+export function assignBerths(calls, berths, heard = () => false, wasAt = () => null) {
   // a container ship only ever goes to the container terminal (it can't work cargo elsewhere)
   const order = { tanker: ['tanker'], cargo: ['cargo', 'bulk', 'container'], container: ['container'], bulk: ['bulk', 'cargo'] };
   const taken = new Map();
   const out = [];
   // ships heard in the harbour first (they're really here), then calls with a known berth
   // (pilot jobs), then the rest, each by arrival time
-  const sorted = [...calls].sort((a, b) => (heard(b.name) - heard(a.name)) || (!a.berth - !b.berth) || a.arrive - b.arrive);
+  // (ships already given a berth on an earlier run keep it, so they go first of all)
+  const was = new Map(calls.map((c) => [c, wasAt(c)]));
+  const sorted = [...calls].sort((a, b) => (!was.get(a) - !was.get(b)) || (heard(b.name) - heard(a.name)) || (!a.berth - !b.berth) || a.arrive - b.arrive);
   for (const c of sorted) {
     if (c.berth === 'skip') continue; // outside the map (Canaport, anchorage)
     const ok = new Set(berths.filter((b) => b.ships && b.ships !== 'cruise').map((b) => b.id));
     if (c.berth && !ok.has(c.berth)) continue; // cruise berths: the cruise schedule shows those
-    const ids = [...(c.berth ? [c.berth] : []), ...(order[c.kind] || order.cargo).flatMap((k) => berths.filter((b) => b.ships === k).map((b) => b.id))];
+    const kindOfBerth = (id) => berths.find((b) => b.id === id)?.ships;
+    // the berth it had: kept if it's the same sort of berth as the one the pilot board names
+    // (the board says only "Berth 8" for both container berths)
+    const prevId = was.get(c);
+    const keep = prevId && ok.has(prevId) && (!c.berth || kindOfBerth(prevId) === kindOfBerth(c.berth)) ? [prevId] : [];
+    const ids = [...keep, ...(c.berth ? [c.berth] : []), ...(order[c.kind] || order.cargo).flatMap((k) => berths.filter((b) => b.ships === k).map((b) => b.id))];
     const gap = 2 * HOUR;
     const id = ids.find((b) => !(taken.get(b) || []).some((o) => c.arrive < o.depart + gap && o.arrive < c.depart + gap));
     if (!id) continue;
@@ -121,6 +147,19 @@ export function assignBerths(calls, berths, heard = () => false) {
     out.push({ ...c, berth: id });
   }
   return out;
+}
+
+/**
+ * When a ship heard steaming away from Saint John (out in the Bay, after `since`) left the
+ * harbour, as ms; null if it hasn't been heard leaving.
+ */
+export function leftAt(v, since) {
+  for (const [t, lat, lon, sog, cog] of v.fixes || []) {
+    if (t <= since + HOUR || !(sog >= 3) || cog == null) continue;
+    const { d, brg } = nm([lat, lon], PORT);
+    if (d >= 5 && d < 80 && angle(cog, (brg + 180) % 360) <= 50) return t - (d / Math.max(sog, 6)) * HOUR;
+  }
+  return null;
 }
 
 /** Fold a feed snapshot (GeoJSON features) into the remembered vessels. */
@@ -171,6 +210,14 @@ export function buildState(prev, features, berths, now, ok = true, pilot = {}, d
     callsFromJobs(jobs, now, { mapping: pilot.mapping || {}, kinds, isContainer }),
     now,
   );
+  // a stay with no sailing booked ends when AIS hears the ship heading away out in the Bay
+  // (NINGBO EXPRESS, Dec 12: its sailing never showed on the pilot board, so it stayed "in port")
+  for (const c of [...dpCalls, ...pilotCalls]) {
+    if (!c.open) continue;
+    const v = Object.values(vessels).find((x) => x.name && sameShip(x.name, c.name));
+    const left = v && leftAt(v, c.arrive);
+    if (left) Object.assign(c, { depart: Math.max(c.arrive + HOUR, left), open: false, left: true });
+  }
   const known = [...dpCalls, ...pilotCalls].map((c) => c.name);
   const aisCalls = Object.values(vessels).map((v) => inferCall(v, now))
     .filter((c) => c && !known.some((n) => sameShip(n, c.name)));
@@ -179,7 +226,13 @@ export function buildState(prev, features, berths, now, ok = true, pilot = {}, d
     .filter((v) => v.name && v.fixes.some(([t, lat, lon]) => t > now - 24 * HOUR && nm([lat, lon], PORT).d < 5))
     .map((v) => v.name);
   const heard = (n) => heardNames.some((h) => sameShip(h, n));
-  const calls = assignBerths([...dpCalls, ...pilotCalls, ...aisCalls], berths, heard).map((c) => ({
+  // the berth each visit had on the last run (same ship, overlapping times)
+  // (earliest first; a pilot-booked shift only matches the shifted part of the stay)
+  const prevCalls = (prev.calls || []).map((c) => ({ ...c, arrive: Date.parse(c.arrive), depart: Date.parse(c.depart) }))
+    .sort((a, b) => a.arrive - b.arrive);
+  const wasAt = (c) => prevCalls.find((p) => sameShip(p.name, c.name) && !!p.shifted === !!c.shifted
+    && p.arrive < c.depart && c.arrive < p.depart + 3 * HOUR)?.berth || null;
+  const calls = assignBerths(joinVisits([...dpCalls, ...pilotCalls, ...aisCalls]).filter((c) => c.depart > now - 6 * HOUR), berths, heard, wasAt).map((c) => ({
     ...c,
     arrive: new Date(c.arrive).toISOString(),
     depart: new Date(c.depart).toISOString(),
