@@ -117,7 +117,11 @@ export class Terminal {
     const slots = [];
     // no stack through a railway track or a building: drop those stack positions
     const flatToXZ = (p) => { const o = []; for (let i = 0; i < p.length; i += 2) o.push([p[i] / 10, -p[i + 1] / 10]); return o; };
-    const blocked = obstacleTest(rail.map((r) => flatToXZ(r.p)), (t.buildings || []).map(flatToXZ));
+    const onTrack = obstacleTest(rail.map((r) => flatToXZ(r.p)), (t.buildings || []).map(flatToXZ));
+    // nor across one of the yard's roads (Dec 13: the main-yard rows moved 38 m southeast and
+    // their ends would have run over the cross road)
+    const onRoad = obstacleTest((t.roads || []).map((r) => flatToXZ(r.p)), [], { trackClear: Math.max(3, ...(t.roads || []).map((r) => (r.w || 5) / 2 + 0.5)) });
+    const blocked = (x, z, ang) => onTrack(x, z, ang) || onRoad(x, z, ang);
     let main = null;
     areas.forEach((A, ai) => {
       const ang = (A.headingDeg * Math.PI) / 180; // along the bays, from east, anticlockwise
@@ -233,7 +237,11 @@ export class Terminal {
     // going from the main berth towards the second
     const gapPark = cfg.parkSpacing || 45;
     // cfg.parkAlong: the main berth's cranes park this far along from where its ship lies
-    const groups = [cfg.parkAlong || 0, a2 ?? 0];
+    // cfg.parkSecondFromBend: the second berth's cranes park this far past the quay bend (towards
+    // the second berth) instead of at its ship (Dec 13, Justin: the 2017 pair sits up by the curve)
+    const bd0 = this.quay.bend;
+    const second = a2 != null && bd0 && cfg.parkSecondFromBend != null ? bd0.a + bd0.side * cfg.parkSecondFromBend : a2;
+    const groups = [cfg.parkAlong || 0, second ?? 0];
     const parkOf = (f) => (f.park === 'second' && a2 != null ? 1 : 0);
     const per = [0, 1].map((g) => fleet.filter((f) => parkOf(f) === g).reduce((k, f) => k + (f.count || 1), 0));
     const seen = [0, 0];
@@ -259,7 +267,7 @@ export class Terminal {
     const numbered = {};
     this.units = this.cranes.map((c) => {
       numbered[c.fleet] = (numbered[c.fleet] || 0) + 1;
-      return new CraneUnit(this, c, fleet[c.fleet], numbered[c.fleet], a2 != null && Math.abs(c.home - a2) < Math.abs(c.home) ? 'south' : 'north');
+      return new CraneUnit(this, c, fleet[c.fleet], numbered[c.fleet], parkOf(fleet[c.fleet]) === 1 ? 'south' : 'north');
     });
     this.setupTractors(main.blocks || []);
     const ends = [...this.cranes.map((c) => c.home), ...this.plans.flatMap((p) => [p.a - (shipType.length || 200) / 2, p.a + (shipType.length || 200) / 2])];
@@ -355,6 +363,18 @@ export class Terminal {
     this.layoutCache = new Map();
   }
 
+  /**
+   * Where along the quay call c's ship lies: where the harbour AIS receiver heard it moored (the
+   * middle of its hull), if that's alongside this quay, else its berth's spot (a).
+   */
+  shipAlong(c, a) {
+    const s = c?.aisSpot;
+    if (!s) return a;
+    const [sa, sw] = this.quay.toAW(s.x, s.z);
+    // alongside: the hull's middle within about a beam and a half of the quay edge
+    return Math.abs(sw) < 60 ? sa : a;
+  }
+
   /** The ships being worked at moment t, and where every crane is: { works, jobs, at }. */
   jobsAt(t) {
     let L = this.layoutCache?.get(t);
@@ -371,7 +391,7 @@ export class Terminal {
       const flip = rand(Math.floor((w.c?.arrive || 0) / 1000), 89) < 0.5;
       // cranes at least 40 m apart, so the tractors under neighbouring cranes have room to pull in and out
       const spacing = Math.max(40, Math.min(45, (len - 20) / n));
-      jobs.push({ centre: this.plans[pi].a, n, f, w, flip, spacing, beam: w.c?.size?.beam || 0, lifting: t >= w.w.a && t < w.w.end });
+      jobs.push({ centre: this.shipAlong(w.c, this.plans[pi].a), n, f, w, flip, spacing, beam: w.c?.size?.beam || 0, lifting: t >= w.w.a && t < w.w.end });
     });
     const at = craneLayout(this.cranes.map((c) => c.home), jobs, { spacing: Math.max(40, Math.min(45, ((this.shipLength || 200) - 20) / working)), gap: 27, reach: this.cranes.map((c) => this.fleet[c.fleet]?.outreach || 0) });
     L = { works, jobs, at };

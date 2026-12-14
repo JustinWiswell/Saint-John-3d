@@ -1061,6 +1061,14 @@ export class TrafficLayer {
       const k = aisKind(v.type).kind;
       if ((k === 'tug' || k === 'boat') && !c.notShip) { c.notShip = true; changed = true; continue; }
       const stay = berthStay(v.fixes, ms(c.arrive) - 6 * 3600e3, Math.min(now, ms(c.departListed) + 12 * 3600e3));
+      // where the ship really lay (the middle of its hull, from the antenna offsets), so the cranes
+      // work it there, whichever berth the lists gave it (Dec 13: CMA CGM HOMERE lay at the north
+      // berth while the board's "Berth 8" put it at the south one, and the cranes went there)
+      if (stay) {
+        const mid = this.ais.stateAt(v, stay.stopped + Math.min(30 * 60e3, ((stay.left ?? now) - stay.stopped) / 2));
+        const spot = mid ? { x: mid.x, z: mid.z } : { x: stay.x, z: stay.z };
+        if (!c.aisSpot || Math.hypot(c.aisSpot.x - spot.x, c.aisSpot.z - spot.z) > 1) { c.aisSpot = spot; changed = true; }
+      }
       if (!stay?.left || stay.left > now) continue;
       const left = localSeconds(stay.left);
       // ships leave about when listed; a "left" far off the call (another visit) isn't this one

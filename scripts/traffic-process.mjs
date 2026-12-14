@@ -368,6 +368,12 @@ export function processTraffic(raw, config, settings = {}, map = null, callsCsv 
         for (let i = 0; i < b.p.length; i += 2) if (Math.hypot(b.p[i] / 10 - tx, b.p[i + 1] / 10 - ty) < R) return true;
         return false;
       }).map((b) => b.p);
+      // the yard's service roads (decimetres + width in metres), so no stack is drawn across one
+      harbour.terminal.roads = (map?.roads || []).filter((r) => {
+        if (r.k !== 'service') return false;
+        for (let i = 0; i < r.p.length; i += 2) if (Math.hypot(r.p[i] / 10 - tx, r.p[i + 1] / 10 - ty) < R) return true;
+        return false;
+      }).map((r) => ({ w: r.w, p: r.p }));
     }
     // real ship calls from a public schedule (cruise ships), at the berths we drew lanes to
     if (hc.realCalls && callsCsv) {
