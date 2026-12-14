@@ -27,6 +27,7 @@ import mapConfig from '../map.config.json';
 import { HAZE, SUN, createSky, lookTime } from './look.js';
 import { Trees } from './trees.js';
 import { Shadows } from './shadows.js';
+import { PerformanceDiagnostics } from './perf-diagnostics.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = HAZE; // the sky's horizon haze (src/look.js)
@@ -179,6 +180,8 @@ function progress(f, label) {
   }
 }
 const loadTimes = (window.__loadTimes = []);
+const perfStartup = { mapSource: 'unknown', firstFrameMs: null, propertyReadyMs: null };
+let diagnostics = null;
 /** Let the page draw the ring before the next stretch of work. */
 const breathe = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 // world.build's own step names, in the loading screen's words
@@ -193,6 +196,7 @@ async function load() {
   if (!res.ok) throw new Error(`Map data not found (${res.status})`);
   const total = Number(res.headers.get('content-length')) || 0;
   const kept = fromPhone(res);
+  perfStartup.mapSource = kept ? 'phone cache' : 'network path (browser cache possible)';
   const reader = res.body.getReader();
   const chunks = [];
   let got = 0;
@@ -583,6 +587,7 @@ async function startProperty() {
   propertyOn = true;
   parcels.setVisible(true);
   layers.start();
+  perfStartup.propertyReadyMs = Math.round(performance.now());
   hint.textContent = 'Tap a building or lot for its tax info, or a ship, train or bus to follow it';
   showHint(mode === 'map');
 }
@@ -1278,6 +1283,20 @@ renderer.setAnimationLoop(() => {
   if (following && mode === 'map') followVehicle();
   if (following && frame % 10 === 0) updateCard();
   renderer.render(scene, camera);
+  if (perfStartup.firstFrameMs === null) perfStartup.firstFrameMs = Math.round(performance.now());
+  if (diagnostics?.enabled) diagnostics.frame(performance.now(), idle);
 });
 // Handy for debugging from the browser console.
 window.__app = { trees, shadows, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
+function openDiagnostics() {
+  show('info', false);
+  diagnostics ||= new PerformanceDiagnostics(window.__app, perfStartup, loadTimes);
+  diagnostics.open();
+}
+$('btn-perf').addEventListener('click', openDiagnostics);
+// Optional URL flag for repeatable preview runs; ordinary visits remain off by default.
+if (new URLSearchParams(location.search).get('perf') === '1') {
+  // Wait for the first map frame; avoid scanning the scene during initial construction.
+  const wait = () => perfStartup.firstFrameMs === null ? requestAnimationFrame(wait) : openDiagnostics();
+  requestAnimationFrame(wait);
+}
