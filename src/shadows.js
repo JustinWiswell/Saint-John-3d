@@ -145,6 +145,7 @@ export class Shadows {
   /** Build the next piece of the current block. */
   step() {
     const { c } = this.job;
+    if (!c.shadowSrc) { this.job = null; return; } // its block went back to plain boxes (world.dropDetail)
     const g = buildShadows(c.shadowSrc.slice(this.job.i, this.job.i + PART));
     this.job.i += PART;
     if (g) {

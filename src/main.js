@@ -838,7 +838,7 @@ canvas.addEventListener('pointerdown', (e) => {
 /** The building standing on a point, for outlining it with the lot (or null). */
 function buildingOnLot(x, z) {
   raycaster.set(new THREE.Vector3(x, 2000, z), new THREE.Vector3(0, -1, 0));
-  const hits = raycaster.intersectObjects(world.buildingMeshes, false);
+  const hits = raycaster.intersectObjects(world.buildingMeshes.filter((m) => m.visible), false);
   return hits.length ? world.buildingAt(hits[0].point.x, hits[0].point.y, hits[0].point.z) : null;
 }
 
@@ -1239,6 +1239,7 @@ renderer.setAnimationLoop(() => {
     }
     if (frame % 15 === 0) world.updateVisibility(car.x, car.z, 1500);
     if (frame % 15 === 7) world.updateDetails(car.x, car.z, true);
+    world.updateWindow(car.x, car.z);
     shadows.update(car.x, car.z);
     trees.update(car.x, car.z, camera.position);
   } else if (mode !== 'loading') {
@@ -1259,6 +1260,7 @@ renderer.setAnimationLoop(() => {
     vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
     if (frame % 15 === 7) world.updateDetails(controls.target.x, controls.target.z, dist < 1100);
+    world.updateWindow(controls.target.x, controls.target.z);
     // shadows and trees near the view: built a little each frame, faded in, thinned with distance
     shadows.update(controls.target.x, controls.target.z);
     trees.update(controls.target.x, controls.target.z, camera.position);

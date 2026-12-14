@@ -4,7 +4,7 @@
 // World axes: x = east, z = south (so north is -z), y = up. Units are metres.
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
-import { gpuOnly } from './gpu-only.js';
+import { gpuOnly, uploadNow } from './gpu-only.js';
 import { pairsOf } from './packed.js';
 import { ground, onGround, decksFromData, onOtherLine, shadeSlope } from './ground.js';
 import { joinBridgeWays } from './road-join.js';
@@ -63,6 +63,11 @@ const OUTSIDE = [0.86, 0.76, 0.98];
 // Woods and scrub are painted into the ground's own colours (addTerrain) rather than laid over it as
 // meshes of their own: across the whole city those meshes were ~650k triangles and ~47 MB of
 // graphics memory, enough to tip iPhones over. Parks and pitches (small, sharp edges) stay meshes.
+// Detailed buildings (the kit) only within DETAIL_NEAR of the view; further out every building is a
+// plain box (buildBasic), built once for the whole city. Detailed blocks past DETAIL_DROP are thrown
+// away again. The whole city in kit detail was ~80 MB of graphics memory, too much for iPhones.
+const DETAIL_NEAR = 1800;
+const DETAIL_DROP = 3200; // past shadows.js DROP, so a block's shadows are always gone first
 const PAINTED = { wood: lin(0x6f9a5c), scrub: lin(0x93a970) };
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
 const RAISE = { bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
@@ -415,6 +420,7 @@ export class World {
           m.updateMatrixWorld(true);
           this.scene.add(m);
           block.meshes.push(m);
+          (this.toUpload ||= []).push(m);
         }
         block.meshes[1].visible = false;
         this.terrainBlocks.push(block);
@@ -593,7 +599,10 @@ export class World {
     onProgress(0.6, 'Uploading to graphics');
     await tick();
 
+    this.uploading = true;
     for (const c of this.chunks.values()) this.flushChunk(c);
+    this.uploading = false;
+    this.uploadPending();
     // the tide may have been set before the water existed
     if (this.tideY) { const y = this.tideY; this.tideY = null; this.setTide(y); }
     onProgress(1, 'Ready');
@@ -649,14 +658,37 @@ export class World {
       mesh.updateMatrixWorld(true);
       if (bld) {
         mesh.userData.look = 'detailed';
-        mesh.visible = this.look === 'detailed' && !this.buildingsHidden;
+        mesh.userData.chunk = c;
+        c.detailed = true;
         this.buildingMeshes.push(mesh);
       }
       if (layer === 'tide') (this.tideMeshes ||= []).push(mesh);
       this.scene.add(mesh);
       c.meshes.push(mesh);
+      if (this.buildingsLoading || this.uploading) (this.toUpload ||= []).push(mesh);
     }
     c.builders = {};
+    if (c.detailed) this.showChunkLook(c);
+  }
+
+  /** Behind the loading screen: hand what's been made so far to the graphics chip now. */
+  uploadPending() {
+    const list = this.toUpload || [];
+    this.toUpload = [];
+    uploadNow(this.renderer, list);
+  }
+
+  /** Is this mesh one to show under the current look? (Detailed blocks hide their plain boxes.) */
+  shows(m) {
+    const look = m.userData.look;
+    if (!look) return true;
+    if (this.buildingsHidden) return false;
+    if (look === 'detailed') return this.look === 'detailed';
+    return this.look === 'basic' || !m.userData.chunk?.detailed;
+  }
+
+  showChunkLook(c) {
+    for (const m of c.meshes) if (m.userData.look) m.visible = this.shows(m) && (c.inView ?? true);
   }
 
   /**
@@ -702,6 +734,8 @@ export class World {
       for (const [x, z] of outer) { cx += x; cz += z; }
       put(chunkKey(cx / outer.length, cz / outer.length)).blds.push(i);
     }
+    this.bldBuckets = new Map();
+    for (const [k, v] of buckets) if (v.blds.length && k !== 'global') this.bldBuckets.set(k, v.blds);
     const f = focus();
     this.streamFocus = { x: f.x, z: f.z };
     this.streamedTo = 0;
@@ -717,8 +751,10 @@ export class World {
     const pause = async () => { if (performance.now() - t0 > (opts.burst?.() ?? 40)) { await yieldNow(); t0 = performance.now(); } };
     let done = 0;
     for (const k of order) {
-      const { areas, blds: list } = buckets.get(k);
+      const { areas, blds: all } = buckets.get(k);
       for (const w of areas) { this.addArea(w.c && LAYERS[w.c] ? w.c : 'park', w); await pause(); }
+      // kit detail only near the view (the rest get plain boxes below)
+      const list = centre(k) < DETAIL_NEAR ? all : [];
       for (const i of list) {
         const pre = this.prepareBuilding(blds[i]);
         if (pre) this.addBuilding(blds[i], i, pre);
@@ -726,10 +762,13 @@ export class World {
       }
       const c = this.chunks.get(k);
       if (c) { this.flushChunk(c); c.flushed = true; }
+      this.uploadPending();
       this.streamedTo = Math.max(this.streamedTo, centre(k));
       opts.onProgress?.(++done / order.length);
     }
     for (const c of this.chunks.values()) this.flushChunk(c); // any that landed in a block already done
+    this.uploadPending();
+    await this.buildBasic(pause);
     this.buildingsLoading = false;
     this.lastVis = null;
     onDone();
@@ -1136,8 +1175,17 @@ export class World {
       (c.details ||= []).push({ pts: flat, style, hash, eave, top, bottom, floorH: kit.floorH, wallHex: kit.wallHex });
     }
 
-    // collision index (outer ring only)
+    // collision index (outer ring only): made once per building (blocks can be rebuilt)
+    this.indexBuilding(index, flat, pre, eave);
+  }
+
+  indexBuilding(index, flat, pre, eave) {
+    const { minX, maxX, minZ, maxZ, bottom, top, lift } = pre;
+    this.bldByIndex ||= [];
+    const had = this.bldByIndex[index];
+    if (had) { had.eave = eave; return; }
     const bld = { pts: flat, minX, maxX, minZ, maxZ, bottom, top, eave, lift };
+    this.bldByIndex[index] = bld;
     const g = this.gridSize;
     for (let x = Math.floor(minX / g); x <= Math.floor(maxX / g); x++) {
       for (let z = Math.floor(minZ / g); z <= Math.floor(maxZ / g); z++) {
@@ -1276,15 +1324,70 @@ export class World {
   }
 
   /**
+   * Every frame, after loading: kit-detail the blocks that come within DETAIL_NEAR of (x, z),
+   * nearest first, a few milliseconds at a time; throw away detailed blocks past DETAIL_DROP
+   * (their plain boxes show again).
+   */
+  updateWindow(x, z, budget = 6) {
+    if (this.buildingsLoading || !this.bldBuckets) return;
+    const now = performance.now();
+    if (!this.winJob && now > (this.nextWindow || 0)) {
+      this.nextWindow = now + 300;
+      let best = null; let bestD = this.look === 'detailed' ? DETAIL_NEAR : -1;
+      for (const [k, list] of this.bldBuckets) {
+        const c = this.chunks.get(k);
+        if (!c) continue;
+        const d = Math.hypot(c.cx - x, c.cz - z);
+        if (c.detailed && d > DETAIL_DROP) this.dropDetail(c);
+        else if (!c.detailed && d < bestD) { bestD = d; best = { c, list, i: 0 }; }
+      }
+      this.winJob = best;
+    }
+    const job = this.winJob;
+    if (!job) return;
+    const t0 = performance.now();
+    const blds = this.blds;
+    while (job.i < job.list.length && performance.now() - t0 < budget) {
+      const index = job.list[job.i++];
+      const pre = this.prepareBuilding(blds[index]);
+      if (pre) this.addBuilding(blds[index], index, pre);
+    }
+    if (job.i >= job.list.length) {
+      this.flushChunk(job.c);
+      job.c.flushed = true;
+      this.winJob = null;
+      this.lastVis = null;
+    }
+  }
+
+  /** A detailed block far from the view back to its plain boxes, freeing its kit geometry. */
+  dropDetail(c) {
+    const keep = [];
+    for (const m of c.meshes) {
+      if (m.userData.look !== 'detailed') { keep.push(m); continue; }
+      this.scene.remove(m);
+      m.geometry.dispose();
+      const i = this.buildingMeshes.indexOf(m);
+      if (i >= 0) this.buildingMeshes.splice(i, 1);
+    }
+    c.meshes = keep;
+    if (c.detailMesh) { this.scene.remove(c.detailMesh); c.detailMesh.geometry.dispose(); c.detailMesh = null; }
+    c.shadowSrc = null;
+    c.details = null;
+    c.flushed = false;
+    c.detailed = false;
+    this.showChunkLook(c);
+  }
+
+  /**
    * 'detailed' (the building kit: wall textures, pitched roofs, cornices, doors) or 'basic'
    * (plain boxes at their lidar heights, like the first version: lighter on the phone). The
    * basic set is made the first time it's asked for, then both stay and only one is shown.
    */
   setLook(look) {
     if (look === this.look) return;
-    if (look === 'basic' && !this.basicMeshes) this.buildBasic();
     this.look = look;
-    for (const m of [...this.buildingMeshes, ...(this.basicMeshes || [])]) m.visible = m.userData.look === look && !this.buildingsHidden;
+    for (const c of this.chunks.values()) this.showChunkLook(c);
     if (look === 'basic') for (const c of this.chunks.values()) if (c.detailMesh) c.detailMesh.visible = false;
     this.lastVis = null;
   }
@@ -1292,59 +1395,75 @@ export class World {
   /** Hide every building (e.g. while the tax layer raises the lots, which would clip through them). */
   setBuildingsHidden(hidden) {
     this.buildingsHidden = hidden;
-    for (const m of [...this.buildingMeshes, ...(this.basicMeshes || [])]) m.visible = m.userData.look === this.look && !hidden;
+    for (const c of this.chunks.values()) this.showChunkLook(c);
     for (const c of this.chunks.values()) if (c.detailMesh) c.detailMesh.visible = !hidden && this.look !== 'basic';
     this.lastVis = null;
   }
 
-  buildBasic() {
+  /** Plain boxes for every building in the city, block by block (each sent to the GPU as it's made). */
+  async buildBasic(pause = async () => {}) {
     const mat = buildingLook(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
-    const builders = new Map();
-    this.blds.forEach((item, index) => {
-      const pre = this.prepareBuilding(item);
-      if (!pre) return;
-      const c = this.chunk(pre.cx, pre.cz);
-      let b = builders.get(c);
-      if (!b) builders.set(c, (b = new GeoBuilder(true, false, true)));
-      const { outer, holes, bottom, top } = pre;
-      b.footDm = Math.round(bottom * 10);
-      const hash = (index * 2654435761) >>> 0;
-      const wall = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length]);
-      const wallDark = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length], 0.72);
-      const roof = rgb8(BASIC_ROOFS[(hash >>> 8) % BASIC_ROOFS.length]);
-      for (const ring of [outer, ...holes]) {
-        const n = ring.length;
-        const s0 = b.nv;
-        for (const [x, z] of ring) { b.vert(x, bottom, z, wallDark); b.vert(x, top, z, wall); }
-        for (let i = 0; i < n; i++) {
-          const j = (i + 1) % n;
-          b.tri(s0 + i * 2, s0 + j * 2, s0 + j * 2 + 1);
-          b.tri(s0 + i * 2, s0 + j * 2 + 1, s0 + i * 2 + 1);
-        }
-      }
-      const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
-      const holeV = holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
-      let tris;
-      try { tris = THREE.ShapeUtils.triangulateShape(contour, holeV); } catch { return; }
-      const all = contour.concat(...holeV);
-      const s0 = b.nv;
-      for (const v of all) b.vert(v.x, top, v.y, roof);
-      for (const [i, j, k] of tris) {
-        const A = all[i]; const B = all[j]; const C = all[k];
-        const ny = (B.y - A.y) * (C.x - A.x) - (B.x - A.x) * (C.y - A.y);
-        if (ny > 0) b.tri(s0 + i, s0 + j, s0 + k); else b.tri(s0 + i, s0 + k, s0 + j);
-      }
-    });
     this.basicMeshes = [];
-    for (const [c, b] of builders) {
-      const mesh = new THREE.Mesh(b.toGeometry(), mat);
-      mesh.matrixAutoUpdate = false;
-      mesh.updateMatrixWorld(true);
-      mesh.userData.look = 'basic';
-      this.scene.add(mesh);
-      c.meshes.push(mesh);
-      this.basicMeshes.push(mesh);
-      this.buildingMeshes.push(mesh);
+    for (const list of (this.bldBuckets || new Map()).values()) {
+      let b = null; let c = null;
+      for (const index of list) {
+        const item = this.blds[index];
+        const pre = this.prepareBuilding(item);
+        if (!pre) continue;
+        c ||= this.chunk(pre.cx, pre.cz);
+        b ||= new GeoBuilder(true, false, true);
+        this.addBasicBox(b, item, index, pre);
+      }
+      if (b && !b.empty) {
+        const mesh = new THREE.Mesh(gpuOnly(b.toGeometry(), ['position', 'index']), mat);
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrixWorld(true);
+        mesh.userData.look = 'basic';
+        mesh.userData.chunk = c;
+        this.scene.add(mesh);
+        c.meshes.push(mesh);
+        this.basicMeshes.push(mesh);
+        this.buildingMeshes.push(mesh);
+        uploadNow(this.renderer, [mesh]);
+        mesh.visible = this.shows(mesh) && (c.inView ?? true);
+      }
+      await pause();
+    }
+  }
+
+  addBasicBox(b, item, index, pre) {
+    const { outer, holes, bottom, top } = pre;
+    if (!this.bldByIndex?.[index]) {
+      const flat = new Float32Array(outer.length * 2);
+      outer.forEach(([x, z], i) => { flat[i * 2] = x; flat[i * 2 + 1] = z; });
+      this.indexBuilding(index, flat, pre, item.q ? top - item.q / 10 : top); // eave: under a lidar-pitched roof
+    }
+    b.footDm = Math.round(bottom * 10);
+    const hash = (index * 2654435761) >>> 0;
+    const wall = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length]);
+    const wallDark = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length], 0.72);
+    const roof = rgb8(BASIC_ROOFS[(hash >>> 8) % BASIC_ROOFS.length]);
+    for (const ring of [outer, ...holes]) {
+      const n = ring.length;
+      const s0 = b.nv;
+      for (const [x, z] of ring) { b.vert(x, bottom, z, wallDark); b.vert(x, top, z, wall); }
+      for (let i = 0; i < n; i++) {
+        const j = (i + 1) % n;
+        b.tri(s0 + i * 2, s0 + j * 2, s0 + j * 2 + 1);
+        b.tri(s0 + i * 2, s0 + j * 2 + 1, s0 + i * 2 + 1);
+      }
+    }
+    const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
+    const holeV = holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
+    let tris;
+    try { tris = THREE.ShapeUtils.triangulateShape(contour, holeV); } catch { return; }
+    const all = contour.concat(...holeV);
+    const s0 = b.nv;
+    for (const v of all) b.vert(v.x, top, v.y, roof);
+    for (const [i, j, k] of tris) {
+      const A = all[i]; const B = all[j]; const C = all[k];
+      const ny = (B.y - A.y) * (C.x - A.x) - (B.x - A.x) * (C.y - A.y);
+      if (ny > 0) b.tri(s0 + i, s0 + j, s0 + k); else b.tri(s0 + i, s0 + k, s0 + j);
     }
   }
 
@@ -1354,7 +1473,8 @@ export class World {
     for (const c of this.chunks.values()) {
       if (c.global) continue;
       const vis = Math.hypot(c.cx - x, c.cz - z) < lim;
-      for (const m of c.meshes) m.visible = vis && (!m.userData.look || (m.userData.look === this.look && !this.buildingsHidden));
+      c.inView = vis;
+      for (const m of c.meshes) m.visible = vis && this.shows(m);
     }
     // the ground: full detail nearby, half detail further away
     const fine = Math.max(1800, maxDist * 0.35);
