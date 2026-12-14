@@ -118,7 +118,8 @@ export const ground = {
   addLevelAreas(areas) {
     if (!this.ready) return [];
     const { nx, nz, cell, h } = this;
-    const out = [];
+    // first every area's outline and grid window, so each can tell where the others are
+    const list = [];
     for (const a of areas) {
       const pts = a.pts;
       if (!pts || pts.length < 3) continue;
@@ -128,6 +129,20 @@ export const ground = {
       const i1 = Math.min(nx - 1, Math.ceil((box[2] - this.x0) / cell) + 2);
       const j0 = Math.max(0, Math.floor((box[1] - this.z0) / cell) - 2);
       const j1 = Math.min(nz - 1, Math.ceil((box[3] - this.z0) / cell) + 2);
+      list.push({ a, pts, box, i0, i1, j0, j1 });
+    }
+    // which area a grid point lies in (neighbouring waterfront decks meet each other)
+    const inside = (i, j) => {
+      const x = this.x0 + i * cell; const z = this.z0 + j * cell;
+      for (const L of list) {
+        const b = L.box;
+        if (x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3] && pointInRing(L.pts, x, z)) return L;
+      }
+      return null;
+    };
+    // 1. each area's level, and the ground inside set to it
+    for (const L of list) {
+      const { a, pts, i0, i1, j0, j1 } = L;
       let y = a.level;
       if (y == null) {
         const dry = [];
@@ -138,26 +153,34 @@ export const ground = {
         dry.sort((p, q) => p - q);
         y = dry.length ? Math.round(dry[Math.floor(dry.length / 2)] * 10) / 10 : 5;
       }
+      L.y = y;
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (pointInRing(pts, this.x0 + i * cell, this.z0 + j * cell)) h[j * nx + i] = y;
+    }
+    // 2. ground just outside an area is never left above it, so no slope of the old ground pokes
+    // up through the edge of the deck (nor the ground under a higher deck beside it: hidden there)
+    for (const L of list) {
+      const { pts, y, i0, i1, j0, j1 } = L;
       for (let j = j0; j <= j1; j++) {
         for (let i = i0; i <= i1; i++) {
-          const x = this.x0 + i * cell;
-          const z = this.z0 + j * cell;
           const o = j * nx + i;
-          if (pointInRing(pts, x, z)) h[o] = y;
-          else if (h[o] > y && distToRing(pts, x, z) < cell * 1.5) h[o] = y;
+          if (h[o] > y && inside(i, j) !== L && distToRing(pts, this.x0 + i * cell, this.z0 + j * cell) < cell * 1.5) h[o] = y;
         }
       }
+    }
+    const sea = this.seabed;
+    const out = [];
+    for (const L of list) {
+      const { a, pts, box, y, i0, i1, j0, j1 } = L;
       // Old banks left outside the quay line (the lidar is older than the quay): ground just
       // outside the deck, well below it and beside the seabed, becomes seabed too, so the water
-      // comes right up to the quay wall.
-      const sea = this.seabed;
+      // comes right up to the quay wall. Only low shore (below 3 m): higher ground beside a deck
+      // is land behind it (a narrow waterfront deck has the town right behind it), never harbour.
       if (sea) {
         const bank = [];
         for (let j = j0; j <= j1; j++) {
           for (let i = i0; i <= i1; i++) {
             const o = j * nx + i;
-            const x = this.x0 + i * cell; const z = this.z0 + j * cell;
-            if (sea[o] || h[o] > y - 1 || pointInRing(pts, x, z) || distToRing(pts, x, z) > cell * 1.5) continue;
+            if (sea[o] || h[o] > Math.min(y - 1, 3) || inside(i, j) || distToRing(pts, this.x0 + i * cell, this.z0 + j * cell) > cell * 1.5) continue;
             let low = Infinity;
             for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
               const q = (j + b) * nx + i + a;
@@ -170,24 +193,29 @@ export const ground = {
       }
       // On the water side, the ground just inside the edge drops to the seabed beside it, so the
       // slope from the deck down to the harbour floor is hidden under the deck and the quay wall
-      // stands straight down into the water (no grassy bank bulging out below the edge).
+      // stands straight down into the water (no grassy or muddy bank bulging out below the edge).
+      // Not where the point also has open land right behind it (a narrow waterfront strip):
+      // dropping it would open a ditch between the deck and the town. Points under another deck
+      // count as neither.
       const drop = [];
+      const yf = Math.fround(y); // the grid holds 32-bit floats
       for (let j = j0; j <= j1; j++) {
         for (let i = i0; i <= i1; i++) {
           const o = j * nx + i;
-          if (h[o] !== y || !pointInRing(pts, this.x0 + i * cell, this.z0 + j * cell)) continue;
-          let low = y;
+          if (h[o] > yf || inside(i, j) !== L) continue;
+          let low = h[o];
+          let land = false;
           for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
             const ii = i + a; const jj = j + b;
-            if (ii < 0 || jj < 0 || ii >= nx || jj >= nz) continue;
+            if (ii < 0 || jj < 0 || ii >= nx || jj >= nz || inside(ii, jj)) continue;
             const q = jj * nx + ii;
-            if (this.seabed?.[q] && h[q] < low && !pointInRing(pts, this.x0 + ii * cell, this.z0 + jj * cell)) low = h[q];
+            if (sea?.[q]) { if (h[q] < low) low = h[q]; } else if (h[q] > y - 2) land = true;
           }
-          if (low < y) drop.push([o, low]);
+          if (low < h[o] && !land) drop.push([o, low]);
         }
       }
       for (const [o, low] of drop) h[o] = low;
-      const area = { name: a.name, pts, y, box };
+      const area = { name: a.name, pts, y, box, boardwalk: a.boardwalk };
       this.levels.push(area);
       // grid cells a level area touches: heightAt looks for level areas only there
       if (!this.levelCell) this.levelCell = new Uint8Array(nx * nz);

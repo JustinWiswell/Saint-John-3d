@@ -4,6 +4,7 @@
 // World axes: x = east, z = south (so north is -z), y = up. Units are metres.
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
+import { waterRuns } from './wharf.js';
 import { ground, onGround, decksFromData, onOtherLine, shadeSlope } from './ground.js';
 import { joinBridgeWays } from './road-join.js';
 import { blocks, lattice } from './terrain-tiers.js';
@@ -199,6 +200,50 @@ function addFlatPolygon(b, outer, holes, y = 0) {
 }
 
 const SLAB_TILE = 60; // metres covered by one copy of the surface texture
+const PLANK_TILE = 4; // metres of boardwalk covered by one copy of the plank texture
+const RAIL_TILE = 2.4; // metres of railing per copy of its texture (one post)
+
+/** Weathered timber decking: boards across the walk, with dark gaps and a little grain. */
+function plankTexture() {
+  const N = 256;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const c = cv.getContext('2d');
+  let seed = 11;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const boards = 28; // boards per texture copy (about 14 cm each over PLANK_TILE)
+  const bh = N / boards;
+  for (let b = 0; b < boards; b++) {
+    const t = rnd();
+    c.fillStyle = `rgb(${150 + t * 30},${118 + t * 24},${84 + t * 18})`;
+    c.fillRect(0, b * bh, N, bh);
+    c.fillStyle = 'rgba(60,44,30,0.08)';
+    for (let g = 0; g < 4; g++) c.fillRect(0, b * bh + rnd() * bh, N, 0.6);
+    c.fillStyle = 'rgba(55,40,28,0.7)';
+    c.fillRect(0, b * bh + bh - 1.2, N, 1.2);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** A dark steel railing: a post, a top rail and a mid rail; the rest see-through. */
+function railTexture() {
+  const W = 64; const H = 32;
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#2f3437';
+  c.fillRect(0, 0, W, 3); // top rail
+  c.fillRect(0, H * 0.5, W, 2); // mid rail
+  c.fillRect(0, 0, 3, H); // post
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 /**
  * Seamless cool grey pavement seen in overcast light (the terminal has no slab joints): an even
@@ -245,6 +290,7 @@ export function levelAreas(list = [], origin) {
   return list.map((a) => ({
     name: a.name,
     level: a.level,
+    boardwalk: a.boardwalk,
     pts: a.polygon.map(([lat, lon]) => [(lon - origin.lon) * origin.mLon, -(lat - origin.lat) * origin.mLat]),
   }));
 }
@@ -455,6 +501,72 @@ export class World {
     this.scene.add(mesh);
     this.levelDecks = mesh;
     this.wallFoot = wallFoot;
+    this.addBoardwalks(levels);
+  }
+
+  /**
+   * Timber boardwalk along the water edge of the decks that have one (levelAreas boardwalk: its
+   * width in metres; the uptown Harbour Passage by Market Square), with a railing at the edge.
+   * Only edges that face the harbour get it: an edge is on the water when the ground just outside
+   * it is down at the seabed (the deck's landward sides stay plain concrete).
+   */
+  addBoardwalks(levels) {
+    const pos = [];
+    const uv = [];
+    const idx = [];
+    const rPos = [];
+    const rUv = [];
+    const rIdx = [];
+    for (const { pts, y, boardwalk } of levels) {
+      if (!boardwalk) continue;
+      const ring = areaXZ(pts) < 0 ? pts.slice().reverse() : pts; // (-dz, dx) along an edge points inside
+      for (const run of waterRuns(ring, y, (x, z) => ground.heightAt(x, z))) {
+        const k0 = pos.length / 3;
+        const r0 = rPos.length / 3;
+        let along = 0;
+        for (let i = 0; i < run.length; i++) {
+          const [px, pz] = run[i];
+          // inward normal at the point: average of the two edges' (mitred, capped at 2x)
+          const nrm = (a, b) => { const dx = b[0] - a[0]; const dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; return [-dz / l, dx / l]; };
+          const n0 = i > 0 ? nrm(run[i - 1], run[i]) : null;
+          const n1 = i < run.length - 1 ? nrm(run[i], run[i + 1]) : null;
+          let [nx, nz] = n0 && n1 ? [n0[0] + n1[0], n0[1] + n1[1]] : (n0 || n1);
+          const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
+          const cos = n0 && n1 ? Math.max(0.5, nx * n0[0] + nz * n0[1]) : 1;
+          const w = boardwalk / cos;
+          if (i > 0) along += Math.hypot(px - run[i - 1][0], pz - run[i - 1][1]);
+          // planks run across the walk (texture v along the edge)
+          pos.push(px, y + 0.03, pz, px + nx * w, y + 0.03, pz + nz * w);
+          uv.push(0, along / PLANK_TILE, boardwalk / PLANK_TILE, along / PLANK_TILE);
+          // railing just inside the edge, 1.1 m high
+          const ex = px + nx * 0.3; const ez = pz + nz * 0.3;
+          rPos.push(ex, y, ez, ex, y + 1.1, ez);
+          rUv.push(along / RAIL_TILE, 0, along / RAIL_TILE, 1);
+          if (i > 0) {
+            const a = k0 + (i - 1) * 2; const b = k0 + i * 2;
+            idx.push(a, b, a + 1, b, b + 1, a + 1);
+            const c = r0 + (i - 1) * 2; const d = r0 + i * 2;
+            rIdx.push(c, d, c + 1, d, d + 1, c + 1);
+          }
+        }
+      }
+    }
+    if (!idx.length) return;
+    const mk = (P, U, I, mat, order) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+      geo.setIndex(I);
+      geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = order;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrixWorld(true);
+      this.scene.add(mesh);
+      return mesh;
+    };
+    this.boardwalks = mk(pos, uv, idx, onGround(new THREE.MeshBasicMaterial({ map: plankTexture(), side: THREE.DoubleSide }), 0.0012), LAYERS.path.order - 0.4);
+    this.railings = mk(rPos, rUv, rIdx, new THREE.MeshBasicMaterial({ map: railTexture(), side: THREE.DoubleSide, alphaTest: 0.5 }), LAYERS.barrier.order);
   }
 
   /**

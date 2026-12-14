@@ -19,3 +19,16 @@ test('a level area flattens the ground inside it and never leaves old ground pok
   assert.equal(ground.levelAt(10, 10), null);
   assert.equal(ground.addLevelAreas([{ pts: [[30, 30], [60, 30], [60, 60]], level: 6.5 }])[0].y, 6.5);
 });
+
+test('a boardwalk runs only along the sides of a deck that face the water', async () => {
+  const { waterRuns } = await import('../src/wharf.js');
+  // harbour east of x = 100 (seabed at -8), land at 8 m elsewhere; a deck 0..100 x 0..50
+  const heightAt = (x) => (x > 100 ? -8 : 8);
+  const ring = [[0, 0], [100, 0], [100, 50], [0, 50]]; // positive area in x/z
+  const runs = waterRuns(ring, 8, heightAt);
+  assert.equal(runs.length, 1);
+  assert.deepEqual(runs[0], [[100, 0], [100, 50]]);
+  // all round the water (a pier end): one closed run
+  assert.equal(waterRuns(ring, 8, () => -8)[0].length, 5);
+  assert.equal(waterRuns(ring, 8, () => 8).length, 0);
+});
