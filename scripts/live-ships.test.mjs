@@ -184,3 +184,29 @@ test('a ship AIS heard lying at a berth gets that berth, before last run\'s pick
   const out = assignBerths(calls, berths, () => false, (c) => (c.name === 'OTHER' ? 'rodney' : 'rodney2'), (c) => (c.name === 'CMA CGM HOMERE' ? 'rodney' : null));
   assert.deepEqual(out.map((c) => `${c.name}:${c.berth}`).sort(), ['CMA CGM HOMERE:rodney', 'OTHER:rodney2']);
 });
+
+test('MSC ZONDA III (Dec 14): one still report or the receiver\'s track is enough to see which berth it lies at', async () => {
+  const { trackFixes } = await import('./live-ships.mjs');
+  const berths = [
+    { id: 'rodney', ships: 'container', lat: 45.266445, lon: -66.067419 },
+    { id: 'rodney2', ships: 'container', lat: 45.26371, lon: -66.064549 },
+  ];
+  const T = Date.parse('2026-12-14T10:00:50Z');
+  // what this job remembered: one report out in the Bay, one lying at the north berth
+  const fixes = [[T - 10.5 * H, 44.36855, -66.48544, 6.6, 46.4], [T, 45.26685, -66.06825, 0, 211.5]];
+  assert.equal(mooredAt({ fixes }, berths, T - 12 * H, T + H), 'rodney');
+  // one slow report 200 m off a berth isn't enough
+  assert.equal(mooredAt({ fixes: [[T, 45.2682, -66.0663, 0.3, 0]] }, berths, T - 12 * H, T + H), null);
+  // the receiver's track (ais.json) as fixes
+  const ais = { tracks: [[255802470, { type: 'Feature', geometry: { type: 'LineString', coordinates: [[-66.06825, 45.26685], [-66.06827, 45.26682]] }, properties: { times: ['2026-12-14T09:57:50Z', '2026-12-14T10:00:50Z'], sog: [0, 0], cog: [211, 211] } }]] };
+  const tr = trackFixes(ais).get(255802470);
+  assert.equal(tr.length, 2);
+  assert.deepEqual(tr[1], [T, 45.26682, -66.06827, 0, 211]);
+  // the north berth wins over last run's south pick and over a DP World call not heard yet
+  const calls = [
+    { name: 'MAERSK FLINDERS', kind: 'container', berth: 'rodney', arrive: T + 2 * H, depart: T + 17 * H },
+    { name: 'MSC ZONDA III', kind: 'container', berth: 'rodney', arrive: T - 0.5 * H, depart: T + 18 * H },
+  ];
+  const out = assignBerths(calls, berths, () => false, (c) => (c.name === 'MSC ZONDA III' ? 'rodney2' : 'rodney'), (c) => (c.name === 'MSC ZONDA III' ? mooredAt({ fixes }, berths, 0, 1e15) : null));
+  assert.deepEqual(out.map((c) => `${c.name}:${c.berth}`).sort(), ['MAERSK FLINDERS:rodney2', 'MSC ZONDA III:rodney']);
+});
