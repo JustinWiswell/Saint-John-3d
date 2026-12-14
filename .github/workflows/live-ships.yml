@@ -66,19 +66,20 @@ jobs:
           node /tmp/dpw/port-report.mjs report.json || true
         continue-on-error: true
 
+      # A copy of the last day of the harbour AIS receiver, for phones that can't reach Open Waters
+      # (strict work networks); the app reads it from the site's live/ais.json (src/ais.js).
+      # Read first: live-ships.mjs also uses its tracks to see which berth each ship lies at.
+      - name: Harbour AIS copy
+        run: mkdir -p out && node scripts/ais-snapshot.mjs out/ais.json
+        continue-on-error: true
+
       - name: Work out ships in port
-        run: node scripts/live-ships.mjs prev.json out/ships.json dpw.json report.json
+        run: node scripts/live-ships.mjs prev.json out/ships.json dpw.json report.json out/ais.json
 
       # Official CHS tide predictions for Saint John (scripts/tides.mjs): downloaded about once a
       # day (the previous copy is kept while it is fresh, or if the download fails).
       - name: Tide predictions
         run: node scripts/tides.mjs out/tides.json prev-tides.json
-        continue-on-error: true
-
-      # A copy of the last day of the harbour AIS receiver, for phones that can't reach Open Waters
-      # (strict work networks); the app reads it from the site's live/ais.json (src/ais.js).
-      - name: Harbour AIS copy
-        run: node scripts/ais-snapshot.mjs out/ais.json
         continue-on-error: true
 
       - name: Publish to the live-data branch

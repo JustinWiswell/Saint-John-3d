@@ -245,6 +245,12 @@ class Ship {
     if (!st) { this.mesh.visible = false; this.pos.offMap = true; if (this.deck) this.deck.visible = false; return; }
     const { path, s, dir } = st;
     const p = path.at(s);
+    // where the harbour receiver heard it lying alongside (see addBerthShip), eased in as it swings in
+    if (st.shift && st.swing > 0) {
+      const e = st.swing * st.swing * (3 - 2 * st.swing);
+      p.x += st.shift.x * e;
+      p.z += st.shift.z * e;
+    }
     this.pos.x = p.x;
     this.pos.z = p.z;
     const on = this.layer.onMap(p.x, p.z);
@@ -262,7 +268,8 @@ class Ship {
       // Alongside, the ship lies on the quay line, facing whichever way along it is nearer the
       // way it came in. Coming in it eases round onto that line; leaving it eases back off it.
       let berth = st.bh;
-      if (Math.cos(berth - along) < 0) berth += Math.PI;
+      // (at a spot heard on AIS it lies exactly as the real ship did)
+      if (!st.shift && Math.cos(berth - along) < 0) berth += Math.PI;
       let diff = Math.atan2(Math.sin(ang - berth), Math.cos(ang - berth));
       if (diff < -0.9 * Math.PI) diff += 2 * Math.PI; // near a half turn, always turn the same way (no flicker)
       const e = st.swing * st.swing * (3 - 2 * st.swing);
@@ -280,7 +287,8 @@ class Ship {
       const sx = z.length / this.length;
       const sz = z.beam / this.beam;
       sy = Math.min(1.6, Math.max(0.7, Math.sqrt(sx * sz)));
-      if (st.bh != null && st.swing > 0) {
+      // (not at a spot heard on AIS: that's already the real hull's middle)
+      if (st.bh != null && st.swing > 0 && !st.shift) {
         const e = st.swing * st.swing * (3 - 2 * st.swing);
         const off = ((z.beam - this.beam) / 2) * e;
         px -= Math.cos(st.bh + Math.PI / 2) * off;
@@ -698,6 +706,7 @@ export class TrafficLayer {
     const realKinds = new Set((h.calls || []).map((c) => c.kind));
     this.realCalls = [];
     this.liveCalls = [];
+    this.berthSpots = []; // where each berth's lane ends (the ship's spot alongside), by kind of ship
     const liveFresh = isLiveFresh(this.live, Date.now());
     this.liveFresh = liveFresh;
     // How far the real ship data reaches: from the first arrival in it to the last known sailing.
@@ -718,6 +727,7 @@ export class TrafficLayer {
       // the lane starts near the harbour mouth: carry it back out past the edge of the map
       const path = new Path(extendFlat(b.lane, 2500, 0));
       const trip = trapezoid(path.len, v, v / 300);
+      this.berthSpots.push({ id: b.id, ships: b.ships, ...path.at(path.len) });
       const ships = [];
       let realSched = null;
       if (real.has(b.id)) {
@@ -755,16 +765,33 @@ export class TrafficLayer {
   addBerthShip(b, path, trip, { sched, type, kind }) {
     // over the last few hundred metres the ship swings round to lie alongside the quay
     const swing = (s) => Math.min(1, Math.max(0, 1 - (path.len - s) / 400));
+    const end = path.at(path.len);
+    // Where the harbour receiver heard this call's ship lying alongside, if that's at a berth for
+    // its kind of ship (this one or the other container berth): it's drawn there, not at the berth
+    // the lists gave it. Dec 14: MSC ZONDA III lay at the north container berth on AIS while the
+    // lists had it at the south one, so it jumped south whenever its schedule drew it (times
+    // ahead of now, or the receiver quiet for 2 hours) and back north when AIS drew it.
+    const aisBerth = (c) => {
+      const p = c.aisSpot;
+      if (!p) return null;
+      const near = (this.berthSpots || []).some((o) => o.ships === b.ships && Math.hypot(o.x - p.x, o.z - p.z) < 250);
+      return near ? { dx: p.x - end.x, dz: p.z - end.z, bh: p.hdg != null ? ((90 - p.hdg) * Math.PI) / 180 : b.bh } : null;
+    };
+    const st = (c, s, dir, phase, w) => {
+      const a = aisBerth(c);
+      // eases from the lane onto the real spot over the last few hundred metres, as it swings in
+      return a ? { path, s, dir, phase, c, bh: a.bh, swing: w, shift: { x: a.dx, z: a.dz } } : { path, s, dir, phase, c, bh: b.bh, swing: w };
+    };
     const ship = new Ship(this, {
       name: type.label, kind, length: type.length, beam: type.beam,
       solve: (t) => {
         const c = sched.at(t);
         if (!c || c.notShip) return null;
         if (c.real) ship.name = c.ship;
-        if (t < c.arrive) { const s = trip.at(t - c.start); return { path, s, dir: 1, phase: 'in', c, bh: b.bh, swing: swing(s) }; }
-        if (t < c.depart) return { path, s: path.len, dir: 1, phase: 'berth', c, bh: b.bh, swing: 1 };
+        if (t < c.arrive) { const s = trip.at(t - c.start); return st(c, s, 1, 'in', swing(s)); }
+        if (t < c.depart) return st(c, path.len, 1, 'berth', 1);
         const s = path.len - trip.at(t - c.depart);
-        return { path, s, dir: -1, phase: 'out', c, bh: b.bh, swing: swing(s) };
+        return st(c, s, -1, 'out', swing(s));
       },
       describe: (st, t, fmt) => {
         if (!st) return 'At sea';
@@ -1067,7 +1094,8 @@ export class TrafficLayer {
       if (stay) {
         const mid = this.ais.stateAt(v, stay.stopped + Math.min(30 * 60e3, ((stay.left ?? now) - stay.stopped) / 2));
         const spot = mid ? { x: mid.x, z: mid.z } : { x: stay.x, z: stay.z };
-        if (!c.aisSpot || Math.hypot(c.aisSpot.x - spot.x, c.aisSpot.z - spot.z) > 1) { c.aisSpot = spot; changed = true; }
+        spot.hdg = mid?.hdg ?? null; // its heading there, so a schedule-drawn hull lies the same way
+        if (!c.aisSpot || Math.hypot(c.aisSpot.x - spot.x, c.aisSpot.z - spot.z) > 1 || c.aisSpot.hdg !== spot.hdg) { c.aisSpot = spot; changed = true; }
       }
       if (!stay?.left || stay.left > now) continue;
       const left = localSeconds(stay.left);

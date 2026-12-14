@@ -163,11 +163,13 @@ export function assignBerths(calls, berths, heard = () => false, wasAt = () => n
 
 /**
  * The berth a vessel lay at between from and to (ms): the one nearest the middle of its still
- * reports (sog under 0.6 kn, at least 3 of them), if within within metres; else null.
+ * reports (sog under 0.6 kn), if within within metres; else null. With only one or two still
+ * reports it must be closer (150 m), so a ship slowing past a berth isn't put there.
  */
 export function mooredAt(v, berths, from, to, within = 250) {
   const still = (v.fixes || []).filter(([t, , , sog]) => t >= from && t <= to && sog != null && sog < 0.6);
-  if (still.length < 3) return null;
+  if (!still.length) return null;
+  if (still.length < 3) within = Math.min(within, 150);
   const med = (k) => { const o = still.map((f) => f[k]).sort((a, b) => a - b); return o[o.length >> 1]; };
   const lat = med(1); const lon = med(2);
   let best = null;
@@ -220,7 +222,7 @@ export function merge(vessels, features, now) {
  * pilot: { jobs: parsed page rows, or null if the page couldn't be read; mapping: berth text -> id }.
  * Pilot jobs win: a ship on the pilot board isn't also placed from the AIS guess.
  */
-export function buildState(prev, features, berths, now, ok = true, pilot = {}, dp = null, report = null) {
+export function buildState(prev, features, berths, now, ok = true, pilot = {}, dp = null, report = null, tracks = null) {
   const vessels = merge({ ...(prev.vessels || {}) }, ok ? features : [], now);
   const pilotOk = Array.isArray(pilot.jobs);
   const jobs = rememberJobs(prev.pilotJobs || [], pilotOk ? pilot.jobs : [], now);
@@ -271,9 +273,15 @@ export function buildState(prev, features, berths, now, ok = true, pilot = {}, d
   // due Dec 11, still listed on Dec 13 and pushed to "in an hour" each run): heard leaving since = gone
   const gone = (c) => c.report && !c.open && Number.isFinite(c.eta) && c.eta < now
     && Object.values(vessels).some((v) => v.name && sameShip(v.name, c.name) && leftAt(v, c.eta - 12 * HOUR));
+  // (with the receiver's full tracks where we have them: this job only keeps one report a run, and
+  // GitHub runs it every few hours at times, so MSC ZONDA III, lying at the north berth since 09:06Z
+  // Dec 14, had one still report by the 10:02Z run and stayed at the south berth all day)
   const aisAt = (c) => {
     const v = Object.values(vessels).find((x) => x.name && sameShip(x.name, c.name));
-    return v ? mooredAt(v, berths, c.arrive - 6 * HOUR, Math.min(now, c.depart + 6 * HOUR)) : null;
+    if (!v) return null;
+    const more = tracks?.get(Number(v.mmsi)) || [];
+    const fixes = more.length ? [...v.fixes, ...more].sort((a, b) => a[0] - b[0]) : v.fixes;
+    return mooredAt({ fixes }, berths, c.arrive - 6 * HOUR, Math.min(now, c.depart + 6 * HOUR));
   };
   const calls = assignBerths(joinVisits([...dpCalls, ...pilotCalls, ...aisCalls]).filter((c) => c.depart > now - 6 * HOUR && !service(c) && !gone(c)), berths, heard, wasAt, aisAt).map((c) => ({
     ...c,
@@ -321,7 +329,28 @@ export function sizesToLookUp(prevList = [], calls, known = {}, now = Date.now()
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function main([prevFile, outFile, dpFile, reportFile]) {
+/**
+ * The harbour receiver's tracks from scripts/ais-snapshot.mjs's ais.json, as
+ * Map(mmsi -> [[t, lat, lon, sog, cog], ...]) like the remembered vessels' fixes.
+ */
+export function trackFixes(ais) {
+  const out = new Map();
+  for (const [mmsi, tr] of ais?.tracks || []) {
+    const f = tr?.type === 'FeatureCollection' ? tr.features?.[0] : tr;
+    const p = f?.properties || {};
+    const g = f?.geometry;
+    const c = g?.type === 'Point' ? [g.coordinates] : g?.coordinates || [];
+    const fixes = [];
+    c.forEach(([lon, lat], i) => {
+      const t = Date.parse(p.times?.[i]);
+      if (Number.isFinite(t) && Number.isFinite(lat) && Number.isFinite(lon)) fixes.push([t, lat, lon, p.sog?.[i] ?? null, p.cog?.[i] ?? null]);
+    });
+    if (fixes.length) out.set(Number(mmsi), fixes);
+  }
+  return out;
+}
+
+async function main([prevFile, outFile, dpFile, reportFile, aisFile]) {
   const prev = prevFile && existsSync(prevFile) ? JSON.parse(readFileSync(prevFile, 'utf8') || '{}') : {};
   const cfg = JSON.parse(readFileSync(new URL('../traffic.config.json', import.meta.url), 'utf8'));
   const berths = cfg.harbour.berths;
@@ -355,7 +384,12 @@ async function main([prevFile, outFile, dpFile, reportFile]) {
   if (reportFile && existsSync(reportFile)) {
     try { report = JSON.parse(readFileSync(reportFile, 'utf8')); } catch { report = null; }
   }
-  const state = buildState(prev, features, berths, Date.now(), ok, { jobs, mapping: cfg.harbour.pilotBerths || {} }, dp, report);
+  // the harbour receiver's last day of tracks (ais-snapshot.mjs, run just before): where ships lie
+  let tracks = null;
+  if (aisFile && existsSync(aisFile)) {
+    try { tracks = trackFixes(JSON.parse(readFileSync(aisFile, 'utf8'))); } catch { tracks = null; }
+  }
+  const state = buildState(prev, features, berths, Date.now(), ok, { jobs, mapping: cfg.harbour.pilotBerths || {} }, dp, report, tracks);
   state.needsSize = sizesToLookUp(prev.needsSize, state.calls, cfg.harbour.shipSizes || {});
   if (state.needsSize.length) console.log(`Ships to look up (no real size in harbour.shipSizes yet): ${state.needsSize.map((n) => n.name).join(', ')}`);
   mkdirSync(dirname(outFile), { recursive: true });
