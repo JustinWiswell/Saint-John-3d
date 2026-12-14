@@ -237,11 +237,7 @@ async function load() {
 
   // every building, nearest the start view first, in long stretches (nothing is drawn meanwhile)
   progress(0.44, 'Raising buildings…');
-  await world.streamBuildings(() => controls.target, () => {}, { burst: () => 150, onProgress: (f) => progress(0.44 + f * 0.32) });
-  // property lines, and the layers' data
-  progress(0.76, 'Drawing property lines…');
-  await breathe();
-  await startProperty();
+  await world.streamBuildings(() => controls.target, () => {}, { burst: () => 150, onProgress: (f) => progress(0.44 + f * 0.4) });
   progress(0.84, 'Planting trees…');
   await breathe();
   trees.setAreas(data.green);
@@ -260,8 +256,14 @@ async function load() {
 
   show('loading', false);
   setMode('map');
-  if (propertyOn) showHint(true);
   startTraffic();
+  // Property lines and the layers' data come just after the map is on screen (Dec 13: building
+  // them behind the loader too was more memory at once than an iPhone allows, and it closed the
+  // page at "Drawing property lines"). The first frames hand the map to the graphics chip, which
+  // lets the page drop its own copy (gpu-only.js) before the lot outlines are read.
+  await breathe();
+  await breathe();
+  await startProperty();
 }
 
 load().catch((err) => {
