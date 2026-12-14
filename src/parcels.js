@@ -1,10 +1,11 @@
 // Property lines on the ground, and lookup of the property under a tap.
 import { fetchOnce } from './prefetch.js';
-import { unpack } from './packed.js';
+import { compactShapes, unpack } from './packed.js';
 import * as THREE from 'three';
+import { gpuOnly } from './gpu-only.js';
 import { ground, onGround } from './ground.js';
 
-const LINE_STEP = 12; // metres: lot lines are split this finely so they follow the hills
+const LINE_STEP = 20; // metres: lot lines are split this finely so they follow the hills (the ground's own grid step)
 export const onLot = (x, z) => ground.heightAt(x, z) + 0.3;
 
 const CELL = 500; // decimetres (50 m) per index cell
@@ -21,9 +22,21 @@ export class ParcelLayer {
   async load(url) {
     const res = await fetchOnce(url);
     if (!res.ok) throw new Error(`Property data not found (${res.status})`);
-    const data = unpack(await res.json());
+    const data = compactShapes(unpack(await res.json()), ['parcels']);
     this.data = data;
-    const pos = [];
+    // straight into a typed array of exactly the right size (counted first): growing one, or a
+    // plain array, held two or three copies at once, enough to tip an iPhone over
+    const stepsOf = (ax, az, bx, bz) => (ground.ready ? Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / LINE_STEP)) : 1);
+    let total = 0;
+    for (const p of data.parcels) {
+      const pts = p.p; const n = pts.length / 2;
+      for (let k = 0; k < n; k++) {
+        const j = (k + 1) % n;
+        total += stepsOf(pts[k * 2] / 10, -pts[k * 2 + 1] / 10, pts[j * 2] / 10, -pts[j * 2 + 1] / 10);
+      }
+    }
+    let pos = new Float32Array(total * 6);
+    let n6 = 0;
     data.parcels.forEach((p, i) => {
       const pts = p.p;
       let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
@@ -33,12 +46,12 @@ export class ParcelLayer {
         const j = (k + 1) % n;
         const ax = x / 10; const az = -y / 10;
         const bx = pts[j * 2] / 10; const bz = -pts[j * 2 + 1] / 10;
-        const steps = ground.ready ? Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / LINE_STEP)) : 1;
+        const steps = stepsOf(ax, az, bx, bz);
         let px = ax; let pz = az; let py = onLot(ax, az);
         for (let s = 1; s <= steps; s++) {
           const qx = ax + ((bx - ax) * s) / steps; const qz = az + ((bz - az) * s) / steps;
           const qy = onLot(qx, qz);
-          pos.push(px, py, pz, qx, qy, qz);
+          pos[n6++] = px; pos[n6++] = py; pos[n6++] = pz; pos[n6++] = qx; pos[n6++] = qy; pos[n6++] = qz;
           px = qx; pz = qz; py = qy;
         }
         if (x < minX) minX = x; if (x > maxX) maxX = x;
@@ -59,8 +72,9 @@ export class ParcelLayer {
       this.unitGrid.get(k).push(u);
     }
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    this.lines = new THREE.LineSegments(geo, onGround(new THREE.LineBasicMaterial({ color: 0xfff3c4 })));
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    pos = null;
+    this.lines = new THREE.LineSegments(gpuOnly(geo), onGround(new THREE.LineBasicMaterial({ color: 0xfff3c4 })));
     this.lines.visible = this.visible;
     this.scene.add(this.lines);
 

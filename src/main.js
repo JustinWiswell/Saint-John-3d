@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { fetchOnce, fromPhone, prefetch, tidyStore } from './prefetch.js';
-import { unpack } from './packed.js';
+import { compactShapes, unpack } from './packed.js';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
 import { ground, onGround } from './ground.js';
@@ -33,6 +33,11 @@ const SKY = HAZE; // the sky's horizon haze (src/look.js)
 
 // ---------- renderer, scene, camera ----------
 const canvas = $('view');
+// The ground, parks, roads and property lines live only on the graphics chip (gpu-only.js). If the
+// phone takes the chip away (memory pressure while in the background) and gives it back, they
+// can't be re-sent, so start again.
+canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
+canvas.addEventListener('webglcontextrestored', () => location.reload());
 const dpr = window.devicePixelRatio || 1;
 // Logarithmic depth: even depth precision near and far. iPhones (Metal) show the ground poking
 // through roads with the ordinary depth buffer; this keeps roads cleanly on top of the hills.
@@ -205,7 +210,8 @@ async function load() {
   const text = new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
   progress(0.22, 'Unfolding the map…');
   await breathe();
-  const data = unpack(JSON.parse(text));
+  const data = compactShapes(unpack(JSON.parse(text)), ['buildings', 'green', 'water', 'land']);
+  chunks.length = 0; // the downloaded bytes aren't needed once read
   if (data.terrain) {
     // real ground heights; without them the ground is simply flat
     progress(0.26, 'Shaping the hills…');
@@ -231,11 +237,7 @@ async function load() {
 
   // every building, nearest the start view first, in long stretches (nothing is drawn meanwhile)
   progress(0.44, 'Raising buildings…');
-  await world.streamBuildings(() => controls.target, () => {}, { burst: () => 150, onProgress: (f) => progress(0.44 + f * 0.32) });
-  // property lines, and the layers' data
-  progress(0.76, 'Drawing property lines…');
-  await breathe();
-  await startProperty();
+  await world.streamBuildings(() => controls.target, () => {}, { burst: () => 150, onProgress: (f) => progress(0.44 + f * 0.4) });
   progress(0.84, 'Planting trees…');
   await breathe();
   trees.setAreas(data.green);
@@ -254,8 +256,14 @@ async function load() {
 
   show('loading', false);
   setMode('map');
-  if (propertyOn) showHint(true);
   startTraffic();
+  // Property lines and the layers' data come just after the map is on screen (Dec 13: building
+  // them behind the loader too was more memory at once than an iPhone allows, and it closed the
+  // page at "Drawing property lines"). The first frames hand the map to the graphics chip, which
+  // lets the page drop its own copy (gpu-only.js) before the lot outlines are read.
+  await breathe();
+  await breathe();
+  await startProperty();
 }
 
 load().catch((err) => {
@@ -830,7 +838,7 @@ canvas.addEventListener('pointerdown', (e) => {
 /** The building standing on a point, for outlining it with the lot (or null). */
 function buildingOnLot(x, z) {
   raycaster.set(new THREE.Vector3(x, 2000, z), new THREE.Vector3(0, -1, 0));
-  const hits = raycaster.intersectObjects(world.buildingMeshes, false);
+  const hits = raycaster.intersectObjects(world.buildingMeshes.filter((m) => m.visible), false);
   return hits.length ? world.buildingAt(hits[0].point.x, hits[0].point.y, hits[0].point.z) : null;
 }
 
@@ -1231,6 +1239,7 @@ renderer.setAnimationLoop(() => {
     }
     if (frame % 15 === 0) world.updateVisibility(car.x, car.z, 1500);
     if (frame % 15 === 7) world.updateDetails(car.x, car.z, true);
+    world.updateWindow(car.x, car.z);
     shadows.update(car.x, car.z);
     trees.update(car.x, car.z, camera.position);
   } else if (mode !== 'loading') {
@@ -1251,6 +1260,7 @@ renderer.setAnimationLoop(() => {
     vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
     if (frame % 15 === 7) world.updateDetails(controls.target.x, controls.target.z, dist < 1100);
+    world.updateWindow(controls.target.x, controls.target.z);
     // shadows and trees near the view: built a little each frame, faded in, thinned with distance
     shadows.update(controls.target.x, controls.target.z);
     trees.update(controls.target.x, controls.target.z, camera.position);

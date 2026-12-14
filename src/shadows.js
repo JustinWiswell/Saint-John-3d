@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { ground, onGround } from './ground.js';
 import { SUN } from './look.js';
+import { pairsOf } from './packed.js';
 
 const OPACITY = 0.36;
 const PART = 40; // buildings per piece of a block's shadows
@@ -65,7 +66,8 @@ export function buildShadows(list) {
   const pos = [];
   const idx = [];
   const vert = (x, z) => { pos.push(x, ground.heightAt(x, z) + LIFT, z); return pos.length / 3 - 1; };
-  for (const { outer, base, top } of list) {
+  for (const { pts, outer: given, base, top } of list) {
+    const outer = given || pairsOf(pts);
     const h = top - base;
     if (h < 2 || outer.length < 3) continue;
     const dx = DX * h; const dz = DZ * h;
@@ -143,6 +145,7 @@ export class Shadows {
   /** Build the next piece of the current block. */
   step() {
     const { c } = this.job;
+    if (!c.shadowSrc) { this.job = null; return; } // its block went back to plain boxes (world.dropDetail)
     const g = buildShadows(c.shadowSrc.slice(this.job.i, this.job.i + PART));
     this.job.i += PART;
     if (g) {
