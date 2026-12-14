@@ -5,6 +5,7 @@
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
 import { gpuOnly } from './gpu-only.js';
+import { pairsOf } from './packed.js';
 import { ground, onGround, decksFromData, onOtherLine, shadeSlope } from './ground.js';
 import { joinBridgeWays } from './road-join.js';
 import { blocks, lattice } from './terrain-tiers.js';
@@ -59,6 +60,10 @@ const SHORE = mixRGB(GRASS, lin(0xb3a88f), 0.75);
 const MUD_C = lin(0x8a7a66);
 // ground outside the city limits: times the green ground colour, a plain grey
 const OUTSIDE = [0.86, 0.76, 0.98];
+// Woods and scrub are painted into the ground's own colours (addTerrain) rather than laid over it as
+// meshes of their own: across the whole city those meshes were ~650k triangles and ~47 MB of
+// graphics memory, enough to tip iPhones over. Parks and pitches (small, sharp edges) stay meshes.
+const PAINTED = { wood: lin(0x6f9a5c), scrub: lin(0x93a970) };
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
 const RAISE = { bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
 
@@ -313,7 +318,16 @@ export class World {
     // greyed outside the city limits. The grass's drift between lusher and drier, and bare rock
     // on steep slopes, are worked out by the graphics chip (look.js groundGrain), not here.
     const PALETTE = [GRASS, MUD_C, SHORE].flatMap((c) => [c, [c[0] * OUTSIDE[0], c[1] * OUTSIDE[1], c[2] * OUTSIDE[2]]]);
-    const groundColour = (o) => PALETTE[(mud[o] ? 2 : shore[o] ? 4 : 0) + (ground.outside?.[o] ? 1 : 0)];
+    const painted = this.paintGreen(nx, nz, cell, x0, z0);
+    const kinds = Object.values(PAINTED);
+    const groundColour = (o) => {
+      let c = PALETTE[(mud[o] ? 2 : shore[o] ? 4 : 0) + (ground.outside?.[o] ? 1 : 0)];
+      if (painted[o] && !mud[o]) {
+        c = kinds[painted[o] - 1];
+        if (ground.outside?.[o]) c = [c[0] * OUTSIDE[0], c[1] * OUTSIDE[1], c[2] * OUTSIDE[2]];
+      }
+      return c;
+    };
     // tiered ground (src/terrain-tiers.js): each block is drawn on its own kept points only
     const list = ground.steps ? blocks(nx, nz, ground.block) : blocks(nx, nz, B);
     for (const blk of list) {
@@ -585,6 +599,43 @@ export class World {
     onProgress(1, 'Ready');
   }
 
+  /**
+   * Which ground grid points lie in a wood (1) or scrub (2): each map.json "green" outline of those
+   * kinds filled row by row (even-odd, so holes stay open).
+   */
+  paintGreen(nx, nz, cell, x0, z0) {
+    const out = new Uint8Array(nx * nz);
+    const keys = Object.keys(PAINTED);
+    for (const w of this.data?.green || []) {
+      const v = keys.indexOf(w.c) + 1;
+      if (!v) continue;
+      const rings = [toXZ(w.p), ...(w.h || []).map(toXZ)].filter((r) => r.length >= 3);
+      if (!rings.length) continue;
+      let minZ = Infinity; let maxZ = -Infinity;
+      for (const [, z] of rings[0]) { minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); }
+      const j0 = Math.max(0, Math.ceil((minZ - z0) / cell));
+      const j1 = Math.min(nz - 1, Math.floor((maxZ - z0) / cell));
+      const xs = [];
+      for (let j = j0; j <= j1; j++) {
+        const z = z0 + j * cell;
+        xs.length = 0;
+        for (const r of rings) {
+          for (let a = 0, b = r.length - 1; a < r.length; b = a++) {
+            const [ax, az] = r[a]; const [bx, bz] = r[b];
+            if ((az > z) !== (bz > z)) xs.push(ax + ((z - az) / (bz - az)) * (bx - ax));
+          }
+        }
+        xs.sort((p, q) => p - q);
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+          const i0 = Math.max(0, Math.ceil((xs[k] - x0) / cell));
+          const i1 = Math.min(nx - 1, Math.floor((xs[k + 1] - x0) / cell));
+          for (let i = i0; i <= i1; i++) out[j * nx + i] = v;
+        }
+      }
+    }
+    return out;
+  }
+
   /** Turn a chunk's finished geometry into meshes (anything added later gets meshes of its own). */
   flushChunk(c) {
     for (const [layer, b] of Object.entries(c.builders)) {
@@ -633,6 +684,7 @@ export class World {
     const buckets = new Map(); // chunk key (as builder() files it) -> { areas, blds }
     const put = (k) => { if (!buckets.has(k)) buckets.set(k, { areas: [], blds: [] }); return buckets.get(k); };
     for (const w of this.data?.green || []) {
+      if (ground.ready && PAINTED[w.c]) continue; // in the ground's colours (paintGreen)
       const outer = toXZ(w.p);
       if (outer.length < 3) continue;
       let cx = 0; let cz = 0; let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
@@ -1074,16 +1126,17 @@ export class World {
     const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift });
     const eave = kit.eave;
     // for its shadow on the ground (shadows.js), made when the camera comes near
-    (this.chunk(cx, cz).shadowSrc ||= []).push({ outer, base, top });
+    // outlines kept flat (x, z, x, z …): nested [x, z] pairs for every building cost ~45 MB
+    const flat = new Float32Array(outer.length * 2);
+    outer.forEach(([x, z], i) => { flat[i * 2] = x; flat[i * 2 + 1] = z; });
+    (this.chunk(cx, cz).shadowSrc ||= []).push({ pts: flat, base, top });
     // doors, steps, porches and bay windows: kept as a recipe, built when the camera comes near
     if ((style === 'h' || style === 'o' || style === 'w' || style === 'b') && !holes.length && Math.abs(areaXZ(outer)) < 600 && lift < 1) {
       const c = this.chunk(cx, cz);
-      (c.details ||= []).push({ outer, style, hash, eave, top, bottom, floorH: kit.floorH, wallHex: kit.wallHex });
+      (c.details ||= []).push({ pts: flat, style, hash, eave, top, bottom, floorH: kit.floorH, wallHex: kit.wallHex });
     }
 
     // collision index (outer ring only)
-    const flat = new Float32Array(outer.length * 2);
-    outer.forEach(([x, z], i) => { flat[i * 2] = x; flat[i * 2 + 1] = z; });
     const bld = { pts: flat, minX, maxX, minZ, maxZ, bottom, top, eave, lift };
     const g = this.gridSize;
     for (let x = Math.floor(minX / g); x <= Math.floor(maxX / g); x++) {
@@ -1212,7 +1265,7 @@ export class World {
     for (const [, c] of want.slice(0, 2)) {
       const b = new GeoBuilder(true, true);
       const near = (px, pz, m) => this.nearestRoad(px, pz, m, 25);
-      for (const h of c.details) addHouseDetails(b, h, (px, pz) => ground.heightAt(px, pz), near);
+      for (const h of c.details) addHouseDetails(b, { ...h, outer: pairsOf(h.pts) }, (px, pz) => ground.heightAt(px, pz), near);
       if (b.empty) { c.details = null; continue; }
       const mesh = new THREE.Mesh(b.toGeometry(), kitMaterial(this.renderer, { doubleSided: true }));
       mesh.matrixAutoUpdate = false;
