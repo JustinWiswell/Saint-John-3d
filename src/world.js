@@ -5,6 +5,7 @@
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
 import { waterRuns } from './wharf.js';
+import { gpuOnly } from './gpu-only.js';
 import { ground, onGround, decksFromData, onOtherLine, shadeSlope } from './ground.js';
 import { joinBridgeWays } from './road-join.js';
 import { blocks, lattice } from './terrain-tiers.js';
@@ -440,7 +441,7 @@ export class World {
         far.boundingSphere = geo.boundingSphere;
         const block = { cx: x0 + ((bi + i1) / 2) * cell, cz: z0 + ((bj + j1) / 2) * cell, r: ((i1 - bi) * cell) / 2, meshes: [] };
         for (const g of [geo, far]) {
-          const m = new THREE.Mesh(g, mat);
+          const m = new THREE.Mesh(gpuOnly(g), mat);
           m.renderOrder = LAYERS.terrain.order;
           m.matrixAutoUpdate = false;
           m.updateMatrixWorld(true);
@@ -702,7 +703,8 @@ export class World {
       if (b.empty) continue;
       if (ground.ready && RAISE[layer] != null) b.raiseAbove((x, z) => ground.heightAt(x, z), RAISE[layer]);
       const bld = layer === 'buildings';
-      const mesh = new THREE.Mesh(b.toGeometry(), bld ? kitMaterial(this.renderer) : this.material(layer));
+      // buildings keep their shape in the page (taps ray-cast against it), the rest lives on the GPU
+      const mesh = new THREE.Mesh(gpuOnly(b.toGeometry(), bld ? ['position', 'index'] : []), bld ? kitMaterial(this.renderer) : this.material(layer));
       if (!bld) mesh.renderOrder = LAYERS[layer].order;
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrixWorld(true);

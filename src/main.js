@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { fetchOnce, fromPhone, prefetch, tidyStore } from './prefetch.js';
-import { unpack } from './packed.js';
+import { compactShapes, unpack } from './packed.js';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
 import { ground, onGround } from './ground.js';
@@ -33,6 +33,11 @@ const SKY = HAZE; // the sky's horizon haze (src/look.js)
 
 // ---------- renderer, scene, camera ----------
 const canvas = $('view');
+// The ground, parks, roads and property lines live only on the graphics chip (gpu-only.js). If the
+// phone takes the chip away (memory pressure while in the background) and gives it back, they
+// can't be re-sent, so start again.
+canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
+canvas.addEventListener('webglcontextrestored', () => location.reload());
 const dpr = window.devicePixelRatio || 1;
 // Logarithmic depth: even depth precision near and far. iPhones (Metal) show the ground poking
 // through roads with the ordinary depth buffer; this keeps roads cleanly on top of the hills.
@@ -205,7 +210,8 @@ async function load() {
   const text = new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
   progress(0.22, 'Unfolding the map…');
   await breathe();
-  const data = unpack(JSON.parse(text));
+  const data = compactShapes(unpack(JSON.parse(text)), ['buildings', 'green', 'water', 'land']);
+  chunks.length = 0; // the downloaded bytes aren't needed once read
   if (data.terrain) {
     // real ground heights; without them the ground is simply flat
     progress(0.26, 'Shaping the hills…');
