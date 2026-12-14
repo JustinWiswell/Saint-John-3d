@@ -225,6 +225,7 @@ export class Trees {
           const pick = rnd(); const size = rnd(); const shade = rnd(); const rank = rnd();
           if (!pointInFlat(px, pz, a.ring)) continue;
           if (this.world.hitsBuilding(px, pz, 4) || this.world.nearestRoad(px, pz, 7)) continue;
+          if (ground.levelAt(px, pz) != null) continue; // not on the wharves' concrete decks
           const y = ground.heightAt(px, pz);
           if (y < 4) continue; // not on the shore or the mud
           const conifer = a.kind === 'wood' ? pick < 0.45 : a.kind === 'scrub' ? pick < 0.3 : pick < 0.15;
