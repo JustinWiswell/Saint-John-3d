@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { fetchOnce, fromPhone, prefetch, tidyStore } from './prefetch.js';
-import { unpack } from './packed.js';
+import { compactShapes, unpack } from './packed.js';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
 import { ground, onGround } from './ground.js';
@@ -210,7 +210,8 @@ async function load() {
   const text = new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
   progress(0.22, 'Unfolding the map…');
   await breathe();
-  const data = unpack(JSON.parse(text));
+  const data = compactShapes(unpack(JSON.parse(text)), ['buildings', 'green', 'water', 'land']);
+  chunks.length = 0; // the downloaded bytes aren't needed once read
   if (data.terrain) {
     // real ground heights; without them the ground is simply flat
     progress(0.26, 'Shaping the hills…');
