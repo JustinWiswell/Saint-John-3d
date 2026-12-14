@@ -49,3 +49,10 @@ export function compactShapes(data, sections) {
   }
   return data;
 }
+
+/** Flat [x, z, x, z, …] outline back to [[x, z], …] pairs, for code that walks rings. */
+export function pairsOf(flat) {
+  const out = new Array(flat.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = [flat[i * 2], flat[i * 2 + 1]];
+  return out;
+}
