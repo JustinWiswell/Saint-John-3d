@@ -33,6 +33,11 @@ const SKY = HAZE; // the sky's horizon haze (src/look.js)
 
 // ---------- renderer, scene, camera ----------
 const canvas = $('view');
+// The ground, parks, roads and property lines live only on the graphics chip (gpu-only.js). If the
+// phone takes the chip away (memory pressure while in the background) and gives it back, they
+// can't be re-sent, so start again.
+canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
+canvas.addEventListener('webglcontextrestored', () => location.reload());
 const dpr = window.devicePixelRatio || 1;
 // Logarithmic depth: even depth precision near and far. iPhones (Metal) show the ground poking
 // through roads with the ordinary depth buffer; this keeps roads cleanly on top of the hills.

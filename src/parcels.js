@@ -2,6 +2,7 @@
 import { fetchOnce } from './prefetch.js';
 import { unpack } from './packed.js';
 import * as THREE from 'three';
+import { gpuOnly } from './gpu-only.js';
 import { ground, onGround } from './ground.js';
 
 const LINE_STEP = 12; // metres: lot lines are split this finely so they follow the hills
@@ -60,7 +61,7 @@ export class ParcelLayer {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    this.lines = new THREE.LineSegments(geo, onGround(new THREE.LineBasicMaterial({ color: 0xfff3c4 })));
+    this.lines = new THREE.LineSegments(gpuOnly(geo), onGround(new THREE.LineBasicMaterial({ color: 0xfff3c4 })));
     this.lines.visible = this.visible;
     this.scene.add(this.lines);
 
