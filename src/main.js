@@ -168,12 +168,14 @@ function setMode(m) {
 // from the start view is made behind it (buildings, trees, shadows, property lines, gulls), so
 // nothing pops in once the map shows. Each step's share of the ring is about its share of the
 // time on a phone.
-const RING = 2 * Math.PI * 52;
+const logoNodes = Array.from(document.querySelectorAll('.sj-node'));
+const loadingProgress = document.querySelector('#loading [role=progressbar]');
 let ringShown = 0;
 function progress(f, label) {
   f = Math.max(ringShown, Math.min(1, f)); // never runs backwards
   ringShown = f;
-  $('loading-ring').style.strokeDashoffset = `${RING * (1 - f)}`;
+  logoNodes.forEach((node,i)=>node.style.setProperty('--node-level',String(Math.max(0,Math.min(1,f*logoNodes.length-i)))));
+  loadingProgress.setAttribute('aria-valuenow', String(Math.floor(f*100)));
   $('loading-pct').textContent = `${Math.floor(f * 100)}%`;
   if (label && label !== $('loading-label').textContent) {
     $('loading-label').textContent = label;
@@ -276,6 +278,7 @@ load().catch((err) => {
   // Usually a strict work or school network turning the page's data away (nothing is saved to the
   // phone, but some filters still refuse it), or no signal.
   $('loading-label').textContent = 'The map couldn\u2019t load on this connection. Try again on another network (for example mobile data instead of work Wi\u2011Fi).';
+  ringShown = 0;
   progress(0);
 });
 

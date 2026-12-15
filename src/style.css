@@ -7,21 +7,20 @@ button { font: inherit; border: 0; border-radius: 14px; padding: 12px 18px; back
 button.primary { background: #1f6feb; color: #fff; font-weight: 600; }
 button.round { width: 44px; height: 44px; padding: 0; border-radius: 50%; font-weight: 700; font-size: 18px; }
 
-#loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(169,200,232,.85); z-index: 20; padding: 20px; }
+#loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: #fff; z-index: 20; padding: 20px; }
 .card { background: #fff; border-radius: 18px; padding: 20px 22px; max-width: 420px; width: 100%; box-shadow: 0 8px 30px rgba(0,0,0,.2); }
 .card h1, .card h2 { margin: 0 0 8px; font-size: 22px; }
 .card p { line-height: 1.4; }
 .card .small { font-size: 13px; color: #556; }
 .bar { height: 8px; background: #e3e8ef; border-radius: 4px; overflow: hidden; }
-/* the loading screen: a ring that fills as the map is made, with what's happening under it */
-.card.loader { text-align: center; max-width: 320px; }
-.loader .ring { position: relative; width: 150px; height: 150px; margin: 14px auto 6px; }
-.loader svg { width: 100%; height: 100%; transform: rotate(-90deg); }
-.loader circle { fill: none; stroke-width: 9; }
-.loader .track { stroke: #e3e8ef; }
-.loader .fill { stroke: #1f6feb; stroke-linecap: round; stroke-dasharray: 326.73; stroke-dashoffset: 326.73; transition: stroke-dashoffset .35s ease-out; }
-#loading-pct { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; color: #1f2a37; }
-#loading-label { min-height: 2.8em; margin: 6px 0 0; color: #445; }
+/* Loading progress is represented by the network nodes in the SJ emblem. */
+#loading .loader { text-align:center; width:min(85vw, 390px, calc(100dvh - 130px)); min-width:150px; }
+.sj-logo { display:block; width:100%; height:auto; overflow:visible; }
+.sj-node-core { fill:var(--node-color); opacity:calc(.34 + .66 * var(--node-level)); filter:brightness(calc(.94 + .19 * var(--node-level))); transition:opacity .25s ease-out,filter .25s ease-out; }
+.sj-node-halo { fill:var(--node-color); opacity:calc(.68 * var(--node-level)); filter:blur(9px); transform-box:fill-box; transform-origin:center; transform:scale(calc(1 + .9 * var(--node-level))); transition:opacity .3s ease-out,transform .3s ease-out; }
+#loading-pct { display:block; margin:18px 0 0; font-size:16px; font-weight:600; color:#0876a3; font-variant-numeric:tabular-nums; }
+#loading-label { min-height:2.8em; margin:6px 0 0; color:#445; font-size:14px; line-height:1.4; }
+@media(prefers-reduced-motion:reduce){.sj-node-core,.sj-node-halo{transition:none;}}
 
 .topbar { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
 .topbar > * { pointer-events: auto; }
