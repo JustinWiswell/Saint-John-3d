@@ -1,0 +1,3 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {routePose,ROUTE_MS,WARMUP_MS} from '../src/shadow-benchmark.js';
+test('route is closed, deterministic and clamped',()=>{assert.deepEqual(routePose(0),routePose(ROUTE_MS));assert.deepEqual(routePose(-1),routePose(0));assert.deepEqual(routePose(70000),routePose(60000));assert.deepEqual(routePose(20000),routePose(20000));assert.equal(WARMUP_MS,10000);});
+test('route moves and zooms continuously',()=>{assert.notDeepEqual(routePose(12000),routePose(0));for(let t=12000;t<60000;t+=12000)assert.ok(Math.hypot(...routePose(t-1).map((v,i)=>v-routePose(t+1)[i]))<1);});
