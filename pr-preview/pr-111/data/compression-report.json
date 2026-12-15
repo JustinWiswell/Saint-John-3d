@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "files": {
+    "map.json": {
+      "selected": "rows",
+      "candidates": {
+        "baseline": {
+          "jsonBytes": 7231942,
+          "gzipBytes": 2247092,
+          "brotliBytes": 2248124
+        },
+        "rows": {
+          "jsonBytes": 6881710,
+          "gzipBytes": 2244384,
+          "brotliBytes": 2240256
+        },
+        "columns": {
+          "jsonBytes": 7098687,
+          "gzipBytes": 2272436,
+          "brotliBytes": 2269500
+        },
+        "varint": {
+          "jsonBytes": 5388251,
+          "gzipBytes": 2255969,
+          "brotliBytes": 2193827
+        }
+      },
+      "exactRoundTrip": true
+    },
+    "parcels.json": {
+      "selected": "rows",
+      "candidates": {
+        "baseline": {
+          "jsonBytes": 4712468,
+          "gzipBytes": 1361691,
+          "brotliBytes": 1274604
+        },
+        "rows": {
+          "jsonBytes": 4297939,
+          "gzipBytes": 1336976,
+          "brotliBytes": 1254152
+        },
+        "columns": {
+          "jsonBytes": 4447890,
+          "gzipBytes": 1396336,
+          "brotliBytes": 1311132
+        },
+        "varint": {
+          "jsonBytes": 3913089,
+          "gzipBytes": 1427702,
+          "brotliBytes": 1304943
+        }
+      },
+      "exactRoundTrip": true
+    }
+  },
+  "notes": "Compressed sizes estimated locally; actual HTTP encoding may differ. Existing packed JSON is baseline. Choose only candidates smaller in both gzip and Brotli; otherwise retain baseline."
+}
