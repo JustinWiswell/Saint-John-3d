@@ -42,7 +42,7 @@ test('interleaved attributes share one buffer and instance matrices count', () =
 test('chunk counts separate allocated and populated chunks', () => {
   const world = { chunks: new Map([[1, { meshes: [{}], detailed: true }], [2, { meshes: [] }]]) };
   assert.deepEqual(chunkCounts(world, { cells: new Map([[1, {}]]) }, { live: new Set([1, 2]) }), {
-    cityChunks: 2, populatedChunks: 1, detailedChunks: 1, treeCells: 1, shadowBlocks: 2,
+    cityChunks: 2, populatedChunks: 1, detailedChunks: 1, staticBatchSize: 500, staticBatches: 0, treeCells: 1, shadowBlocks: 2,
   });
 });
 
@@ -75,4 +75,23 @@ test('subsystems attribute owned meshes and inherited vehicle children', () => {
   const result = subsystemGeometry(app);
   assert.equal(result.buildings.geometryBytes, 36);
   assert.equal(result.vehiclesAndPort.residentTriangles, 1);
+});
+
+test('chunk counts report optimized static batch size and registry count', () => {
+  const world = { chunks: new Map(), staticBatchSize: 1000, staticBatches: new Map([['0,0:road', {}], ['0,0:park', {}]]) };
+  const counts = chunkCounts(world, { cells: new Map() }, { live: new Set() });
+  assert.equal(counts.staticBatchSize, 1000);
+  assert.equal(counts.staticBatches, 2);
+});
+test('optimized static batches are attributed to surface geometry', () => {
+  const mesh = { isObject3D: true, isMesh: true, children: [], geometry: {
+    attributes: { position: { array: new Float32Array(9), count: 3, itemSize: 3 } }
+  } };
+  const app = { scene: { children: [mesh] }, THREE: {},
+    world: { chunks: new Map(), staticBatches: new Map([['0,0:road', { meshes: [mesh] }]]) },
+    trees: { cells: new Map() }, shadows: { live: new Set() }, traffic: {}, parcels: {}, car: {} };
+  const result = subsystemGeometry(app);
+  assert.equal(result.roadsWaterParks.geometryBytes, 36);
+  assert.equal(result.roadsWaterParks.meshes, 1);
+  assert.equal(result.roadsWaterParks.residentTriangles, 1);
 });
