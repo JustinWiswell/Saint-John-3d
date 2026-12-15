@@ -28,6 +28,7 @@ import { HAZE, SUN, createSky, lookTime } from './look.js';
 import { Trees } from './trees.js';
 import { Shadows } from './shadows.js';
 import { PerformanceDiagnostics } from './perf-diagnostics.js';
+import { routePose, WARMUP_MS } from './cpu-profile.js';
 import { recordPhase } from './perf-metrics.js';
 
 const $ = (id) => document.getElementById(id);
@@ -183,6 +184,7 @@ function progress(f, label) {
 const loadTimes = (window.__loadTimes = []);
 const perfStartup = { mapSource: 'unknown', firstFrameMs: null, propertyReadyMs: null };
 let diagnostics = null;
+let cpuBenchmark = null;
 /** Let the page draw the ring before the next stretch of work. */
 const breathe = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 // world.build's own step names, in the loading screen's words
@@ -1225,33 +1227,54 @@ let frame = 0;
 let lastStreet = '';
 renderer.setAnimationLoop(() => {
   if (mode === 'loading') return; // nothing to see behind the loading screen: all the time goes to building
-  const idle = (mode === 'map' || mode === 'place') && !fly && !scrub && performance.now() > activeUntil;
+  const now=performance.now();
+  if(cpuBenchmark&&(mode!=='map'||following||fly||scrub))diagnostics.cancelCpuBenchmark('interrupted: map mode changed');
+  if(cpuBenchmark){
+    const elapsed=now-cpuBenchmark.started;
+    if(elapsed>=WARMUP_MS&&!diagnostics.recording)diagnostics.beginCpuRecording();
+  }
+  const profiler=diagnostics?.recording ? diagnostics.cpu : null;
+  if(diagnostics?.collecting)diagnostics.callback(now);
+  const idle = (mode === 'map' || mode === 'place') && !fly && !scrub && (!cpuBenchmark||cpuBenchmark.kind==='stationary') && now > activeUntil;
   if (idle && (tick++ & 1)) return;
+  const frameStart=profiler?.start();
+  let stamp;
   clock.update();
   const dt = Math.min(0.05, clock.getDelta());
   frame++;
   lookTime.value = clock.getElapsed(); // the water's ripples
   if (mode === 'drive') {
+    stamp=profiler?.start();
     car.update(dt, {
       gas: isDown('gas') ? 1 : 0,
       brake: isDown('brake') ? 1 : 0,
       steer: (isDown('left') ? 1 : 0) - (isDown('right') ? 1 : 0),
     });
     updateDriveCamera(dt);
+    profiler?.end('camera',stamp);
+    stamp=profiler?.start();
     if (frame % 6 === 0) {
       $('speed').textContent = Math.round(Math.abs(car.speed) * 3.6);
       const street = car.onRoad ? world.roadName(car.onRoad.road) || 'Unnamed road' : 'Off road';
       if (street !== lastStreet) { $('street').textContent = street; lastStreet = street; }
     }
-    if (frame % 15 === 0) world.updateVisibility(car.x, car.z, 1500);
-    if (frame % 15 === 7) world.updateDetails(car.x, car.z, true);
-    world.updateWindow(car.x, car.z);
-    shadows.update(car.x, car.z, camera.position);
-    trees.update(car.x, car.z, camera.position);
+    profiler?.end('ui',stamp);
+    if (frame % 15 === 0) {stamp=profiler?.start();world.updateVisibility(car.x, car.z, 1500);profiler?.end('visibility',stamp);}
+    if (frame % 15 === 7) {stamp=profiler?.start();world.updateDetails(car.x, car.z, true);profiler?.end('buildings',stamp);}
+    stamp=profiler?.start();world.updateWindow(car.x, car.z);profiler?.end('buildings',stamp);
+    stamp=profiler?.start();shadows.update(car.x, car.z, camera.position);profiler?.end('shadows',stamp);
+    stamp=profiler?.start();trees.update(car.x, car.z, camera.position);profiler?.end('vegetation',stamp);
   } else if (mode !== 'loading') {
-    if (fly) updateFly(dt);
-    controls.update();
-    if (!fly) followGround(dt);
+    stamp=profiler?.start();
+    if(cpuBenchmark){
+      const [dx,dz,r]=routePose(now-cpuBenchmark.started-WARMUP_MS,cpuBenchmark.kind==='stationary');
+      const x=cpuBenchmark.x+dx,z=cpuBenchmark.z+dz,y=ground.heightAt(x,z);
+      controls.target.set(x,y,z);camera.position.set(x+r*.42,y+r*.65,z+r*.70);camera.lookAt(controls.target);
+    }else{
+      if (fly) updateFly(dt);
+      controls.update();
+      if (!fly) followGround(dt);
+    }
     const dist = camera.position.distanceTo(controls.target);
     // nearer clipping plane when zoomed out: sharper depth, so hills hide what is behind them cleanly
     const near = Math.min(20, Math.max(0.5, dist * 0.005));
@@ -1260,35 +1283,57 @@ renderer.setAnimationLoop(() => {
     scene.fog.near = dist * 1.6 + 1100;
     scene.fog.far = dist * 4 + 4500;
     chasePos.set(0, 0, 0);
+    profiler?.end('camera',stamp);
+    stamp=profiler?.start();
     parcels.update(clock.getElapsed(), dist);
     projects.update(camera, canvas.clientHeight);
     if (!vehicleSparkle) vehicleSparkle = new VehicleSparkle(scene);
     vehicleSparkle.update(clock.getElapsed(), dist);
-    if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
-    if (frame % 15 === 7) world.updateDetails(controls.target.x, controls.target.z, dist < 1100);
-    world.updateWindow(controls.target.x, controls.target.z);
+    profiler?.end('effects',stamp);
+    if (frame % 15 === 0) {stamp=profiler?.start();world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);profiler?.end('visibility',stamp);}
+    if (frame % 15 === 7) {stamp=profiler?.start();world.updateDetails(controls.target.x, controls.target.z, dist < 1100);profiler?.end('buildings',stamp);}
+    stamp=profiler?.start();world.updateWindow(controls.target.x, controls.target.z);profiler?.end('buildings',stamp);
     // shadows and trees near the view: built a little each frame, faded in, thinned with distance
-    shadows.update(controls.target.x, controls.target.z, camera.position);
-    trees.update(controls.target.x, controls.target.z, camera.position);
-    if (labels) labels.update(camera, canvas.clientWidth, canvas.clientHeight);
+    stamp=profiler?.start();shadows.update(controls.target.x, controls.target.z, camera.position);profiler?.end('shadows',stamp);
+    stamp=profiler?.start();trees.update(controls.target.x, controls.target.z, camera.position);profiler?.end('vegetation',stamp);
+    if (labels) {stamp=profiler?.start();labels.update(camera, canvas.clientWidth, canvas.clientHeight);profiler?.end('ui',stamp);}
   }
+  stamp=profiler?.start();
   gulls.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target));
   // the tide at the clock's time (to the centimetre): harbour water, quay walls and ships
   const sea = Math.round(tides.levelAt(traffic.loaded ? traffic.now() : Date.now()) * 100) / 100;
   if (sea !== traffic.seaY) { traffic.seaY = sea; world.setTide(sea); }
-  traffic.update(); // always running (does nothing until loaded)
+  profiler?.end('effects',stamp);
+  stamp=profiler?.start();traffic.update();profiler?.end('trafficAIS',stamp); // always running (does nothing until loaded)
+  stamp=profiler?.start();
   ugwug.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target), traffic.loaded ? traffic.now() : Date.now(), traffic.seaY || 0, tides);
+  profiler?.end('effects',stamp);
+  stamp=profiler?.start();
   if (traffic.loaded) {
     if (frame % (scrub ? 3 : 10) === 0) { updateTrafficClock(); updateHops(); }
   }
   if (following && mode === 'map') followVehicle();
   if (following && frame % 10 === 0) updateCard();
-  renderer.render(scene, camera);
+  profiler?.end('ui',stamp);
+  stamp=profiler?.start();renderer.render(scene, camera);profiler?.end('renderer',stamp);
+  profiler?.end('frame',frameStart);
   if (perfStartup.firstFrameMs === null) perfStartup.firstFrameMs = Math.round(performance.now());
   if (diagnostics?.collecting) diagnostics.frame(performance.now(), idle);
 });
 // Handy for debugging from the browser console.
 window.__app = { trees, shadows, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
+window.__app.cpuBenchmarkStart=kind=>{
+  if(mode!=='map'||following||fly||scrub||world.buildingsLoading||cpuBenchmark)return false;
+  const [sx,sy]=world.data.start||[0,0];
+  cpuBenchmark={kind,x:sx/10,z:-sy/10,started:performance.now(),eye:camera.position.clone(),target:controls.target.clone(),enabled:controls.enabled,ratio:renderer.getPixelRatio()};
+  controls.enabled=false;renderer.setPixelRatio(2);return true;
+};
+window.__app.cpuBenchmarkStop=()=>{
+  if(!cpuBenchmark)return;
+  const b=cpuBenchmark;cpuBenchmark=null;renderer.setPixelRatio(b.ratio);
+  camera.position.copy(b.eye);controls.target.copy(b.target);controls.enabled=b.enabled;controls.update();wake();
+};
+canvas.addEventListener('pointerdown',()=>{if(cpuBenchmark)diagnostics.cancelCpuBenchmark('interrupted: map touched');},{passive:true});
 function openDiagnostics() {
   show('info', false);
   diagnostics ||= new PerformanceDiagnostics(window.__app, perfStartup, loadTimes);
