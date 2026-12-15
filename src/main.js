@@ -27,6 +27,7 @@ import mapConfig from '../map.config.json';
 import { HAZE, SUN, createSky, lookTime } from './look.js';
 import { Trees } from './trees.js';
 import { Shadows } from './shadows.js';
+import { IdleCadence } from './idle-cadence.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = HAZE; // the sky's horizon haze (src/look.js)
@@ -1206,21 +1207,21 @@ function updateDriveCamera(dt) {
 }
 
 // ---------- main loop ----------
-// While nobody is touching the map, it is drawn 30 times a second instead of 60: ships and trains
-// still move smoothly, and the phone's GPU (and battery) does half the work. Touching, the camera
-// glide, the time lever and driving all get the full 60.
+// Target 30 rendered frames per second while idle, without halving an already slow device.
+// Touching, camera glides, the time lever and driving bypass the idle limiter.
 let activeUntil = 0;
 const wake = () => { activeUntil = performance.now() + 1200; }; // covers the camera's glide to a stop
 for (const ev of ['pointerdown', 'pointermove', 'wheel']) canvas.addEventListener(ev, wake, { passive: true });
 window.addEventListener('keydown', wake);
-let tick = 0;
+const idleCadence = new IdleCadence(30);
 const clock = new THREE.Timer();
 let frame = 0;
 let lastStreet = '';
 renderer.setAnimationLoop(() => {
   if (mode === 'loading') return; // nothing to see behind the loading screen: all the time goes to building
-  const idle = (mode === 'map' || mode === 'place') && !fly && !scrub && performance.now() > activeUntil;
-  if (idle && (tick++ & 1)) return;
+  const now = performance.now();
+  const idle = (mode === 'map' || mode === 'place') && !fly && !scrub && now > activeUntil;
+  if (!idleCadence.shouldRender(now, idle)) return;
   clock.update();
   const dt = Math.min(0.05, clock.getDelta());
   frame++;
