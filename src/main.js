@@ -1240,7 +1240,7 @@ renderer.setAnimationLoop(() => {
     if (frame % 15 === 0) world.updateVisibility(car.x, car.z, 1500);
     if (frame % 15 === 7) world.updateDetails(car.x, car.z, true);
     world.updateWindow(car.x, car.z);
-    shadows.update(car.x, car.z);
+    shadows.update(car.x, car.z, camera.position);
     trees.update(car.x, car.z, camera.position);
   } else if (mode !== 'loading') {
     if (fly) updateFly(dt);
@@ -1262,7 +1262,7 @@ renderer.setAnimationLoop(() => {
     if (frame % 15 === 7) world.updateDetails(controls.target.x, controls.target.z, dist < 1100);
     world.updateWindow(controls.target.x, controls.target.z);
     // shadows and trees near the view: built a little each frame, faded in, thinned with distance
-    shadows.update(controls.target.x, controls.target.z);
+    shadows.update(controls.target.x, controls.target.z, camera.position);
     trees.update(controls.target.x, controls.target.z, camera.position);
     if (labels) labels.update(camera, canvas.clientWidth, canvas.clientHeight);
   }
