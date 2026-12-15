@@ -6,7 +6,7 @@ export function splitParcels(data){
   const field=section==='parcels'?'p':'c';
   for(const row of data[section]){
    if(!Array.isArray(row[field])||!Object.hasOwn(row,'n'))throw Error('invalid parcel geometry');
-   geometry[section].push({[field]:row[field],n:row.n});
+   geometry[section].push({[field]:row[field].slice(),n:row.n});
    records[section].push(Object.fromEntries(Object.entries(row).filter(([k])=>k!==field&&k!=='n')));
   }
  }
