@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { fetchOnce, fromPhone, prefetch, tidyStore } from './prefetch.js';
+import { decodeTile,tileKey } from './baked-road.js';
 import { compactShapes, unpack } from './packed.js';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
@@ -223,7 +224,36 @@ async function load() {
     await breathe();
     try { await ground.load(`${import.meta.env.BASE_URL}data/${data.terrain.file}`, data.terrain); } catch (err) { console.warn('No terrain, flat ground', err); }
   }
+  const pocMode=new URLSearchParams(location.search).get('roadBake');
+  let pocInfo=null;
+  if(pocMode==='baked'||pocMode==='runtime'){
+    try{
+      const [sx,sy]=data.start||[0,0],tile=tileKey(sx/10,-sy/10);
+      const infoRes=await fetchOnce(import.meta.env.BASE_URL+'data/baked-road-report.json');
+      if(!infoRes.ok)throw Error('missing bake report');
+      pocInfo=await infoRes.json();
+      let baked=null,decodeMs=0,fetchMs=0,source='not requested';
+      if(pocMode==='baked'){
+        if(!ground.ready)throw Error('terrain unavailable');
+        const t=performance.now(),res=await fetchOnce(import.meta.env.BASE_URL+'data/baked-road-tile.json');
+        if(!res.ok)throw Error('missing baked tile');
+        source=fromPhone(res)?'phone cache':'network path (HTTP cache possible)';
+        const payload=await res.text();fetchMs=performance.now()-t;
+        const d=performance.now(),j=JSON.parse(payload);
+        if(j.tile!==tile||pocInfo.tile!==tile)throw Error('tile mismatch');
+        baked=decodeTile(j);decodeMs=performance.now()-d;
+        if([...baked.keys()].sort().join(',')!==pocInfo.layers.slice().sort().join(','))throw Error('layer mismatch');
+      }
+      world.roadPoc={tile,baked,pieces:0,sources:new Set(),pieceMs:0,flushMs:0,meshes:0};
+      perfStartup.roadBake={mode:pocMode,tile,decodeMs,fetchMs,source,buildReport:pocInfo};
+    }catch(e){console.warn('Road bake POC unavailable; normal geometry used',e);perfStartup.roadBake={mode:'fallback',error:String(e)};}
+  }
   await world.build(data, (f, label) => progress(0.3 + f * 0.14, BUILD_WORDS[label] || (label === 'Ready' ? null : `${label}…`)));
+  if(world.roadPoc){
+    const p=world.roadPoc;
+    Object.assign(perfStartup.roadBake,{pieces:p.pieces,sourceRoads:p.sources.size,pieceMs:p.pieceMs,flushMs:p.flushMs,meshes:p.meshes});
+    world.roadPoc=null;
+  }
   if (data.origin) labels = new NeighbourhoodLabels(canvas, data.origin);
   // the steel arch under the Reversing Falls road bridge (the rail truss comes with the railway decks)
   mapOrigin = data.origin;
