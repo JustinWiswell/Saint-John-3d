@@ -16,6 +16,8 @@ import { addHouseDetails } from './building-details.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
 
+import { staticBatchKey, staticBatchVisible, staticBatchFor } from './static-batch.js';
+
 const CHUNK = 500; // metres per side of a mesh chunk
 
 const ASPHALT = 0x45484e;
@@ -314,6 +316,7 @@ export class World {
   constructor(scene) {
     this.scene = scene;
     this.chunks = new Map(); // key -> { cx, cz, meshes: [] }
+    this.staticBatches = new Map(); // 1 km, one material/layer per batch
     this.roadGrid = new Map();
     this.bldGrid = new Map();
     this.gridSize = 40;
@@ -655,7 +658,9 @@ export class World {
   }
 
   builder(x, z, layer, global = false) {
-    const c = this.chunk(x, z, global);
+    const source = this.chunk(x, z, global);
+    const key = staticBatchKey(x, z, layer, global);
+    const c = key === null ? source : staticBatchFor(this.staticBatches, key, source, layer);
     if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings');
     return c.builders[layer];
   }
@@ -713,6 +718,7 @@ export class World {
 
     this.uploading = true;
     for (const c of this.chunks.values()) this.flushChunk(c);
+    for (const c of this.staticBatches.values()) this.flushChunk(c);
     this.uploading = false;
     this.uploadPending();
     // the tide may have been set before the water existed
@@ -880,6 +886,14 @@ export class World {
     }
     for (const c of this.chunks.values()) this.flushChunk(c); // any that landed in a block already done
     this.uploadPending();
+    // Green-area buckets are visited in 500 m order. Finish their 1 km batches once,
+    // after every contributing bucket has been visited, during the startup loading screen.
+    for (const c of this.staticBatches.values()) {
+      if (!Object.keys(c.builders).length) continue;
+      this.flushChunk(c);
+      this.uploadPending();
+      await pause();
+    }
     await this.buildBasic(pause);
     this.buildingsLoading = false;
     this.lastVis = null;
@@ -1587,6 +1601,10 @@ export class World {
       const vis = Math.hypot(c.cx - x, c.cz - z) < lim;
       c.inView = vis;
       for (const m of c.meshes) m.visible = vis && this.shows(m);
+    }
+    for (const c of this.staticBatches.values()) {
+      const vis = staticBatchVisible(c.cells, x, z, lim);
+      for (const m of c.meshes) m.visible = vis;
     }
     // the ground: full detail nearby, half detail further away
     const fine = Math.max(1800, maxDist * 0.35);
