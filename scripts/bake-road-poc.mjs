@@ -6,30 +6,25 @@ import * as THREE from 'three';
 const dir=resolve(process.argv[2]||'dist/data');
 const server=await createServer({server:{middlewareMode:true},appType:'custom'});
 const oldFetch=globalThis.fetch;
-globalThis.requestAnimationFrame=fn=>setImmediate(()=>fn(performance.now()));
 globalThis.fetch=async url=>{const name=String(url).split('/').pop();return new Response(await readFile(resolve(dir,name)),{status:200});};
 try{
  const {World}=await server.ssrLoadModule('/src/world.js');
  const {ground}=await server.ssrLoadModule('/src/ground.js');
  const {unpack}=await server.ssrLoadModule('/src/packed.js');
- const {encodeGeometry,decodeGeometry,tileKey,ROAD_LAYERS}=await server.ssrLoadModule('/src/baked-road.js');
+ const {encodeGeometry,decodeGeometry,tileKey}=await server.ssrLoadModule('/src/baked-road.js');
  const data=unpack(JSON.parse(await readFile(resolve(dir,'map.json'),'utf8')));
  if(!data.terrain)throw Error('real terrain required');
  await ground.load('./data/'+data.terrain.file,data.terrain);
  const [sx,sy]=data.start||[0,0],tile=tileKey(sx/10,-sy/10);
  const world=new World(new THREE.Scene());
- const p=world.roadPoc={tile,baked:null,pieces:0,sources:new Set(),pieceMs:0,flushMs:0,meshes:0};
- await world.build(data);
+ const {meshes:generated,stats:p}=world.bakeRoadTile(data,tile);
  const meshes=[];
- for(const layer of ROAD_LAYERS){
-  const c=world.staticBatches.get(tile+':'+layer);
-  if(!c)continue;
-  for(const m of c.meshes){
+ for(const m of generated){
+   const layer=m.layer;
    const geometry=encodeGeometry(m.geometry),decoded=decodeGeometry(geometry);
    for(const [k,a] of Object.entries(m.geometry.attributes))if(!Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength).equals(Buffer.from(decoded.attributes[k].array.buffer)))throw Error('attribute mismatch '+k);
    if(!Buffer.from(m.geometry.index.array.buffer).equals(Buffer.from(decoded.index.array.buffer)))throw Error('index mismatch');
-   meshes.push({layer,geometry});decoded.dispose();
-  }
+   meshes.push({layer,geometry});decoded.dispose();m.geometry.dispose();
  }
  if(!meshes.length)throw Error('empty downtown tile');
  const payload=JSON.stringify({version:1,tile,meshes});

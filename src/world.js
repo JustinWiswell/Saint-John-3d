@@ -666,6 +666,36 @@ export class World {
     return c.builders[layer];
   }
 
+  /** Shared terrain conditioning; no meshes, materials or DOM required. */
+  prepareRoadGround(data) {
+    return ground.ready && data.origin ? ground.addLevelAreas(levelAreas(mapConfig.levelAreas, data.origin)) : [];
+  }
+
+  /** Headless bake: run the same road tessellation and height correction, but only for
+   * the selected static batch. No terrain meshes, port textures, scene upload or browser APIs. */
+  bakeRoadTile(data, tile) {
+    if (!ground.ready) throw new Error('real terrain required');
+    this.data = data;
+    this.prepareRoadGround(data);
+    this.bridgeRoads = [];
+    this.roadPoc = {tile, baked:null, pieces:0, sources:new Set(), pieceMs:0, flushMs:0, meshes:0, headless:true};
+    for (const road of joinBridgeWays(data.roads || [])) {
+      if (!((road.f || 0) & 2)) this.addRoad(road);
+    }
+    const meshes = [];
+    for (const layer of ['road','major','path','marking']) {
+      const b = this.staticBatches.get(tile+':'+layer)?.builders[layer];
+      if (!b || b.empty) continue;
+      const start = performance.now();
+      if (RAISE[layer] != null) b.raiseAbove((x,z)=>ground.heightAt(x,z),RAISE[layer]);
+      const geometry = b.toGeometry();
+      this.roadPoc.flushMs += performance.now()-start;
+      this.roadPoc.meshes++;
+      meshes.push({layer, geometry});
+    }
+    return {meshes, stats:this.roadPoc};
+  }
+
   /** Build everything. onProgress(fraction, label) lets the UI update between steps. */
   async build(data, onProgress = () => {}) {
     this.data = data;
@@ -687,7 +717,7 @@ export class World {
     plane.renderOrder = LAYERS.ground.order;
     this.scene.add(plane);
     // level paved areas (the container terminal deck) flatten the ground before it is drawn
-    const levels = ground.ready && data.origin ? ground.addLevelAreas(levelAreas(mapConfig.levelAreas, data.origin)) : [];
+    const levels = this.prepareRoadGround(data);
     if (ground.ready) this.addTerrain();
     if (levels.length) this.addLevelDecks(levels);
     this.addBridges(data.roads || [], data.decks);
@@ -963,7 +993,7 @@ export class World {
     // stretches under buildings (which are raised over them).
     const all = toXZ(road.p);
     if (all.length < 2) return;
-    if (!(f & 8)) this.indexRoad(road, all);
+    if (!(f & 8) && !this.roadPoc?.headless) this.indexRoad(road, all);
     const bridge = ground.ready && f & 2;
     // short pieces so the ribbon follows the hills; bridges (ramps) are also rounded through
     // their bends so the deck and its barriers curve smoothly
@@ -1203,6 +1233,7 @@ export class World {
     const hw = road.w / 2;
     const mid = pts[Math.floor(pts.length / 2)];
     const inPoc = !bridge && this.roadPoc && tileKey(mid[0],mid[1])===this.roadPoc.tile;
+    if(this.roadPoc?.headless && !inPoc) return;
     const startPoc = inPoc ? performance.now() : 0;
     if(inPoc){this.roadPoc.pieces++;this.roadPoc.sources.add(road);}
     if(inPoc && this.roadPoc.baked){
