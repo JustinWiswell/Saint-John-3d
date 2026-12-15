@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FrameSamples, estimateScene, chunkCounts } from '../src/perf-metrics.js';
+import { FrameSamples, estimateScene, chunkCounts, ModeSamples, recordPhase, subsystemGeometry } from '../src/perf-metrics.js';
 
 test('frame intervals produce rendered FPS and nearest-rank percentiles', () => {
   const s = new FrameSamples(8);
@@ -44,4 +44,35 @@ test('chunk counts separate allocated and populated chunks', () => {
   assert.deepEqual(chunkCounts(world, { cells: new Map([[1, {}]]) }, { live: new Set([1, 2]) }), {
     cityChunks: 2, populatedChunks: 1, detailedChunks: 1, treeCells: 1, shadowBlocks: 2,
   });
+});
+
+test('active and idle cadence exclude transition intervals', () => {
+  const s = new ModeSamples(8);
+  s.add(0, false); s.add(20, false); s.add(60, true); s.add(100, true);
+  assert.equal(s.summary().active.fps, 50);
+  assert.equal(s.summary().idle.fps, 25);
+  assert.equal(s.summary().all.samples, 3);
+  s.reset(); assert.equal(s.summary().all, null);
+});
+test('download phase is consolidated without losing endpoints', () => {
+  const p = [];
+  recordPhase(p, 100, 'Downloading Saint John… 0.1 MB');
+  recordPhase(p, 200, 'Downloading Saint John… 7.3 MB');
+  recordPhase(p, 250, 'Unfolding the map…');
+  assert.deepEqual(p, [[100, 'Downloading Saint John… 7.3 MB', 200], [250, 'Unfolding the map…']]);
+});
+test('subsystems attribute owned meshes and inherited vehicle children', () => {
+  const mesh = () => ({ isObject3D: true, isMesh: true, children: [], geometry: {
+    attributes: { position: { array: new Float32Array(9), count: 3, itemSize: 3 } }
+  } });
+  const building = mesh(); building.userData = { look: 'basic' };
+  const vehicle = mesh();
+  const group = { isObject3D: true, children: [vehicle] };
+  const app = { scene: { children: [building, group] }, THREE: {},
+    world: { chunks: new Map([[1, { meshes: [building] }]]) },
+    trees: { cells: new Map() }, shadows: { live: new Set() },
+    traffic: { group }, parcels: {}, car: {} };
+  const result = subsystemGeometry(app);
+  assert.equal(result.buildings.geometryBytes, 36);
+  assert.equal(result.vehiclesAndPort.residentTriangles, 1);
 });

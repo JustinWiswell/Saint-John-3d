@@ -106,3 +106,76 @@ export function chunkCounts(world, trees, shadows) {
   return { cityChunks: world.chunks.size, populatedChunks: populated, detailedChunks: detailed,
     treeCells: trees.cells.size, shadowBlocks: shadows.live.size };
 }
+
+/** Intervals spanning a change of mode are counted overall, not in either mode. */
+export class ModeSamples {
+  constructor(capacity = 16384) {
+    this.all = new FrameSamples(capacity);
+    this.active = new FrameSamples(capacity);
+    this.idle = new FrameSamples(capacity);
+    this.reset();
+  }
+  reset() { this.all.clear(); this.active.clear(); this.idle.clear(); this.last = null; this.wasIdle = null; }
+  add(now, idle) {
+    if (this.last !== null) {
+      const ms = now - this.last;
+      this.all.add(ms);
+      if (idle === this.wasIdle) (idle ? this.idle : this.active).add(ms);
+    }
+    this.last = now; this.wasIdle = idle;
+  }
+  summary() { return { all: this.all.summary(), active: this.active.summary(), idle: this.idle.summary() }; }
+}
+
+/** Consolidate consecutive byte-progress messages; retain first/last time and final byte label. */
+export function recordPhase(phases, ms, label) {
+  const download = /^Downloading Saint John…/.test(label);
+  const last = phases[phases.length - 1];
+  if (download && last && /^Downloading Saint John…/.test(last[1])) {
+    last[1] = label; last[2] = ms;
+  } else phases.push([ms, label]);
+}
+
+/** Attribute resident scene geometry to known subsystem roots, not actual rendered draw calls.
+ * Each subsystem deduplicates its resources independently; shared resources can overlap rows.
+ */
+export function subsystemGeometry(app) {
+  const { scene, THREE, world, trees, shadows, traffic, parcels, car } = app;
+  const roots = new Map();
+  const mark = (o, name) => { if (o?.isObject3D) roots.set(o, name); };
+  for (const c of world.chunks.values()) {
+    for (const m of c.meshes || []) mark(m, m.userData?.look ? 'buildings' : 'roadsWaterParks');
+    mark(c.detailMesh, 'buildings');
+    for (const m of c.shadowMeshes || []) mark(m, 'shadows');
+  }
+  for (const b of world.terrainBlocks || []) for (const m of b.meshes || []) mark(m, 'terrain');
+  for (const c of trees.cells.values()) for (const m of c.meshes || []) mark(m, 'vegetation');
+  for (const c of shadows.live) for (const m of c.shadowMeshes || []) mark(m, 'shadows');
+  mark(traffic.group, 'vehiclesAndPort');
+  mark(car.object, 'vehiclesAndPort');
+  mark(parcels.lines, 'parcels'); mark(parcels.highlight, 'parcels');
+  const groups = {};
+  const visit = (o, inherited = 'other') => {
+    const name = roots.get(o) || inherited;
+    (groups[name] ||= []).push(o);
+    for (const child of o.children || []) visit(child, name);
+  };
+  visit(scene);
+  const result = {};
+  for (const [name, objects] of Object.entries(groups)) {
+    const m = estimateScene({ traverse: fn => objects.forEach(fn) }, THREE);
+    let meshes = 0, triangles = 0;
+    for (const o of objects) {
+      if (!o.isMesh || !o.geometry) continue;
+      meshes++;
+      const g = o.geometry;
+      const count = g.index?.count ?? g.attributes?.position?.count ?? 0;
+      const start = Math.min(count, g.drawRange?.start || 0);
+      const used = Math.min(count - start, g.drawRange?.count ?? Infinity);
+      triangles += Math.floor(Math.max(0, used) / 3) * (o.isInstancedMesh ? o.count : 1);
+    }
+    result[name] = { geometryBytes: m.geometryBytes, cpuArrayBytes: m.cpuArrayBytes,
+      geometries: m.sceneGeometries, meshes, residentTriangles: triangles };
+  }
+  return result;
+}

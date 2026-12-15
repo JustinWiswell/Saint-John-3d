@@ -1,4 +1,4 @@
-import { FrameSamples, estimateScene, chunkCounts } from './perf-metrics.js';
+import { ModeSamples, estimateScene, chunkCounts, subsystemGeometry } from './perf-metrics.js';
 
 const mb = (bytes) => (bytes / 1048576).toFixed(1) + ' MiB';
 const n = (x) => Number.isFinite(x) ? x.toFixed(1) : 'n/a';
@@ -10,8 +10,11 @@ export class PerformanceDiagnostics {
     this.app = app;
     this.startup = startup;
     this.phases = phases;
-    this.live = new FrameSamples(240);
-    this.record = new FrameSamples();
+    this.live = new ModeSamples(240);
+    this.record = new ModeSamples();
+    this.originalRatio = null;
+    this.comparison = {};
+    this.runRatio = null;
     this.enabled = false;
     this.recording = false;
     this.lastReport = null;
@@ -25,7 +28,7 @@ export class PerformanceDiagnostics {
     this.root.hidden = true;
     // Independent of the map UI layout; compact, touch-sized, scrollable even in landscape.
     this.root.style.cssText = 'position:fixed;z-index:1000;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));width:min(340px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;box-sizing:border-box;padding:10px;background:#14232eee;color:#fff;border:1px solid #8299aa;border-radius:12px;font:13px/1.4 system-ui,sans-serif;touch-action:pan-y;overscroll-behavior:contain;box-shadow:0 4px 18px #0005';
-    this.root.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between"><strong>Performance diagnostics</strong><button type="button" data-action="close" aria-label="Close diagnostics">✕</button></div><pre data-output style="white-space:pre-wrap;margin:6px 0;font:12px/1.45 ui-monospace,monospace"></pre><div style="display:flex;flex-wrap:wrap;gap:6px"><button type="button" data-action="record">Record 60 s</button><button type="button" data-action="memory">Refresh memory</button><button type="button" data-action="report">Copy report</button></div><p data-status role="status" style="margin:6px 0"></p><textarea data-report hidden readonly aria-label="Diagnostic report" style="width:100%;height:100px;box-sizing:border-box;font-size:12px"></textarea>';
+    this.root.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between"><strong>Performance diagnostics</strong><button type="button" data-action="close" aria-label="Close diagnostics">✕</button></div><pre data-output style="white-space:pre-wrap;margin:6px 0;font:12px/1.45 ui-monospace,monospace"></pre><div style="display:flex;flex-wrap:wrap;gap:6px"><button type="button" data-action="record">Record 60 s</button><button type="button" data-action="ratio2">2× test</button><button type="button" data-action="ratio15">1.5× test</button><button type="button" data-action="ratio1">1× test</button><button type="button" data-action="memory">Refresh memory</button><button type="button" data-action="report">Copy report</button></div><p data-status role="status" style="margin:6px 0"></p><textarea data-report hidden readonly aria-label="Diagnostic report" style="width:100%;height:100px;box-sizing:border-box;font-size:12px"></textarea>';
     for (const b of this.root.querySelectorAll('button')) b.style.cssText = 'min-height:44px;padding:6px 10px;border:1px solid #91a5b5;border-radius:8px;background:#253c4d;color:white;font:inherit;cursor:pointer';
     this.output = this.root.querySelector('[data-output]');
     this.status = this.root.querySelector('[data-status]');
@@ -37,47 +40,69 @@ export class PerformanceDiagnostics {
     this.recordButton.addEventListener('click', () => this.recording ? this.finish('stopped manually') : this.start());
     this.memoryButton.addEventListener('click', () => { this.refreshMemory(); this.updateUi(); });
     this.copyButton.addEventListener('click', () => this.copy());
-    document.body.append(this.root);
+    this.ratioButtons = [2, 1.5, 1].map((ratio, i) => {
+      const button = this.root.querySelector('[data-action=ratio' + ['2','15','1'][i] + ']');
+      button.addEventListener('click', () => this.start(ratio));
+      return button;
+    });
+    this.chip = document.createElement('button');
+    this.chip.type = 'button';
+    this.chip.hidden = true;
+    this.chip.style.cssText = 'position:fixed;z-index:1000;right:max(8px,env(safe-area-inset-right));top:max(72px,calc(env(safe-area-inset-top) + 65px));min-height:44px;padding:8px 12px;background:#14232e;color:#fff;border:1px solid #8299aa;border-radius:10px;font:13px system-ui';
+    this.chip.addEventListener('click', () => this.open());
+    document.body.append(this.root, this.chip);
     document.addEventListener('visibilitychange', () => {
-      if (!this.enabled) return;
+      if (!this.collecting) return;
       this.last = 0;
-      this.live.clear();
+      this.live.reset();
       if (document.hidden && this.recording) this.finish('interrupted: page hidden');
     });
   }
+  get collecting() { return this.enabled || this.recording; }
   open() {
     if (this.enabled) return;
     this.enabled = true;
     this.root.hidden = false;
     this.last = this.nextUi = 0;
-    this.live.clear();
-    this.refreshMemory();
+    this.live.reset();
+    this.chip.hidden = true;
+    if (!this.recording) this.refreshMemory();
     this.updateUi();
   }
   close() {
-    if (this.recording) this.finish('interrupted: panel closed');
     this.enabled = false;
     this.root.hidden = true;
+    this.chip.hidden = !this.recording;
+    if (this.recording) this.chip.textContent = '● Recording… tap to open';
     this.last = 0;
   }
   refreshMemory() {
     const { scene, THREE, renderer, world, trees, shadows } = this.app;
     const mem = performance.memory; // non-standard Chromium only; Safari usually has no value.
     this.snapshot = { atMs: Math.round(performance.now()), ...estimateScene(scene, THREE),
-      ...chunkCounts(world, trees, shadows), rendererGeometries: renderer.info.memory.geometries,
+      ...chunkCounts(world, trees, shadows), subsystems: subsystemGeometry(this.app), rendererGeometries: renderer.info.memory.geometries,
       rendererTextures: renderer.info.memory.textures,
       jsHeapBytes: Number.isFinite(mem?.usedJSHeapSize) ? mem.usedJSHeapSize : null };
   }
-  start() {
+  start(ratio = null) {
+    if (this.recording) return;
+    this.runRatio = ratio;
+    if (ratio !== null) {
+      this.originalRatio = this.app.renderer.getPixelRatio();
+      this.app.renderer.setPixelRatio(ratio);
+    }
     this.refreshMemory();
     this.startMemory = this.snapshot;
-    this.record.clear();
+    this.record.reset();
+    this.live.reset();
+    this.sampleRatio = this.app.renderer.getPixelRatio();
     this.recording = true;
     this.started = performance.now();
     this.recordLast = 0;
     this.rendered = this.idleFrames = this.callsSum = this.trianglesSum = this.maxCalls = this.maxTriangles = 0;
     this.lastReport = null;
     this.reportBox.hidden = true;
+    for (const b of this.ratioButtons) b.disabled = true;
     this.recordButton.textContent = 'Stop recording';
     this.memoryButton.disabled = this.copyButton.disabled = true;
     this.status.textContent = 'Pan or drive normally for 60 seconds. Keep this page visible.';
@@ -90,12 +115,25 @@ export class PerformanceDiagnostics {
     this.refreshMemory();
     this.lastReport = {
       reason, elapsedMs, renderedFrames: this.rendered, idleFrames: this.idleFrames,
-      intervals: this.record.summary(),
+      pixelRatio: this.sampleRatio,
+      intervals: this.record.summary().all,
+      activeIntervals: this.record.summary().active,
+      idleIntervals: this.record.summary().idle,
       meanDrawCalls: this.rendered ? this.callsSum / this.rendered : null,
       meanTriangles: this.rendered ? this.trianglesSum / this.rendered : null,
       maxDrawCalls: this.maxCalls, maxTriangles: this.maxTriangles,
       startMemory: this.startMemory, endMemory: this.snapshot,
     };
+    if (this.runRatio !== null) this.comparison[String(this.runRatio)] = this.lastReport;
+    if (this.originalRatio !== null) {
+      this.app.renderer.setPixelRatio(this.originalRatio);
+      this.originalRatio = null;
+      this.live.reset();
+    }
+    this.runRatio = null;
+    for (const b of this.ratioButtons) b.disabled = false;
+    this.chip.textContent = '✓ Recording finished · report';
+    this.chip.hidden = this.enabled;
     this.recordButton.textContent = 'Record 60 s';
     this.memoryButton.disabled = this.copyButton.disabled = false;
     this.status.textContent = reason + ' · ' + (elapsedMs / 1000).toFixed(1) + ' s · ' + timing(this.lastReport.intervals);
@@ -103,13 +141,13 @@ export class PerformanceDiagnostics {
   }
   // Called after actual rendered frames only, never on skipped idle frames.
   frame(now, idle) {
-    if (!this.enabled || document.hidden) return;
-    if (this.last) this.live.add(now - this.last);
+    if (!this.collecting || document.hidden) return;
+    if (this.enabled) this.live.add(now, idle);
     this.last = now;
     this.lastIdle = idle;
     const r = this.app.renderer.info.render;
     if (this.recording) {
-      if (this.recordLast) this.record.add(now - this.recordLast);
+      this.record.add(now, idle);
       this.recordLast = now;
       this.rendered++;
       if (idle) this.idleFrames++;
@@ -124,15 +162,20 @@ export class PerformanceDiagnostics {
     }
     if (now >= this.nextUi) {
       this.nextUi = now + 1000;
-      this.updateUi();
+      if (this.enabled) this.updateUi();
+      else if (this.recording) this.chip.textContent = '● Recording ' + Math.min(60, Math.floor((now - this.started) / 1000)) + '/60 s';
     }
   }
   updateUi() {
     const { renderer, world, trees, shadows } = this.app;
     const r = renderer.info.render, c = chunkCounts(world, trees, shadows), s = this.snapshot;
     const st = this.startup;
+    const live = this.live.summary();
     this.output.textContent = [
-      timing(this.live.summary()) + (this.lastIdle ? ' (idle cap)' : ''),
+      timing(live.all) + (this.lastIdle ? ' (idle cap)' : ''),
+      'Active: ' + timing(live.active),
+      'Idle: ' + timing(live.idle),
+      'Pixel ratio: ' + renderer.getPixelRatio() + '×',
       'Draw calls ' + r.calls + ' · triangles ' + r.triangles.toLocaleString(),
       'Chunks ' + c.populatedChunks + '/' + c.cityChunks + ' · detailed ' + c.detailedChunks,
       'Trees ' + c.treeCells + ' · shadows ' + c.shadowBlocks,
@@ -141,21 +184,25 @@ export class PerformanceDiagnostics {
       ' Geometry ' + mb(s.geometryBytes) + ' · CPU arrays ' + mb(s.cpuArrayBytes),
       ' Textures ' + mb(s.textureBytes) + ' + ' + s.unknownTextures + ' unknown',
       ' JS heap ' + (s.jsHeapBytes === null ? 'unavailable' : mb(s.jsHeapBytes)),
-      'Startup: ' + st.mapSource + ' · first frame ' + n(st.firstFrameMs / 1000) + ' s',
+      ...Object.entries(s.subsystems).map(([key, value]) => ' ' + key + ': ' + mb(value.geometryBytes) + ' / ' + value.meshes + ' meshes'),
+      ...Object.entries(this.comparison).map(([key, value]) => key + '× test: ' + timing(value.activeIntervals) + ' (' + (value.elapsedMs / 1000).toFixed(0) + ' s)'),
+      'Startup: ' + st.mapSource + ' · first frame ' + (st.firstFrameMs === null ? 'not ready' : n(st.firstFrameMs / 1000)) + ' s',
       'Property ready ' + (st.propertyReadyMs === null ? 'not ready' : n(st.propertyReadyMs / 1000) + ' s'),
       this.recording ? 'Recording ' + Math.min(60, Math.floor((performance.now() - this.started) / 1000)) + '/60 s' : '',
     ].filter(Boolean).join('\n');
   }
   report() {
     return {
-      version: 1, capturedAt: new Date().toISOString(),
+      version: 2, capturedAt: new Date().toISOString(),
       viewport: { width: innerWidth, height: innerHeight, pixelRatio: this.app.renderer.getPixelRatio() },
-      startup: { ...this.startup, phases: this.phases.map(([ms, label]) => ({ ms, label })) },
-      liveIntervals: this.live.summary(), memorySnapshot: this.snapshot, recording: this.lastReport,
+      startup: { ...this.startup, phases: this.phases.map(([ms, label, endMs]) => ({ ms, label, ...(endMs === undefined ? {} : { endMs }) })) },
+      liveIntervals: this.live.summary().all, liveByMode: this.live.summary(), memorySnapshot: this.snapshot, recording: this.lastReport, resolutionComparison: this.comparison,
       notes: ['Frame intervals measure rendered cadence, not GPU execution time; idle frames intentionally throttled.',
         'Memory estimates count scene-referenced geometry and known RGBA8 textures, including hidden/not-yet-uploaded assets; not actual VRAM.',
         'CPU arrays are a subset of JS heap, not additive. Unknown textures, driver overhead, targets and detached caches are excluded.',
-        'Map source describes the main map response only, not all browser caches. Timings are milliseconds since navigation start.'],
+        'Map source describes the main map response only, not all browser caches. Timings are milliseconds since navigation start.',
+        'Mode transitions excluded from active/idle statistics. Subsystem estimates include hidden assets; shared resources can overlap rows; resident triangles are not rendered triangles.',
+        'Resolution tests are manual 60-second runs; repeat the same route and camera motion for each. Original pixel ratio restored at completion or interruption.'],
     };
   }
   async copy() {

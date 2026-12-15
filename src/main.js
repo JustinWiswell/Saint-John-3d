@@ -28,6 +28,7 @@ import { HAZE, SUN, createSky, lookTime } from './look.js';
 import { Trees } from './trees.js';
 import { Shadows } from './shadows.js';
 import { PerformanceDiagnostics } from './perf-diagnostics.js';
+import { recordPhase } from './perf-metrics.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = HAZE; // the sky's horizon haze (src/look.js)
@@ -176,7 +177,7 @@ function progress(f, label) {
   $('loading-pct').textContent = `${Math.floor(f * 100)}%`;
   if (label && label !== $('loading-label').textContent) {
     $('loading-label').textContent = label;
-    loadTimes.push([Math.round(performance.now()), label]); // window.__loadTimes: where startup time goes
+    recordPhase(loadTimes, Math.round(performance.now()), label); // window.__loadTimes: where startup time goes
   }
 }
 const loadTimes = (window.__loadTimes = []);
@@ -1284,7 +1285,7 @@ renderer.setAnimationLoop(() => {
   if (following && frame % 10 === 0) updateCard();
   renderer.render(scene, camera);
   if (perfStartup.firstFrameMs === null) perfStartup.firstFrameMs = Math.round(performance.now());
-  if (diagnostics?.enabled) diagnostics.frame(performance.now(), idle);
+  if (diagnostics?.collecting) diagnostics.frame(performance.now(), idle);
 });
 // Handy for debugging from the browser console.
 window.__app = { trees, shadows, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
