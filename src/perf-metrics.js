@@ -148,6 +148,7 @@ export function subsystemGeometry(app) {
     mark(c.detailMesh, 'buildings');
     for (const m of c.shadowMeshes || []) mark(m, 'shadows');
   }
+  for (const c of world.staticBatches?.values() || []) for (const m of c.meshes || []) mark(m,'roadsWaterParks');
   for (const b of world.terrainBlocks || []) for (const m of b.meshes || []) mark(m, 'terrain');
   for (const c of trees.cells.values()) for (const m of c.meshes || []) mark(m, 'vegetation');
   for (const c of shadows.live) for (const m of c.shadowMeshes || []) mark(m, 'shadows');
