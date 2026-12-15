@@ -5,11 +5,30 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+// Only these top-level fields are build timestamps, not source observation dates.
+const GENERATED = new Set(['map.json','parcels.json','bulk.json','traffic.json']);
+export function contentVersion(name, bytes) {
+  let body=bytes;
+  if(GENERATED.has(name)){
+    const data=JSON.parse(bytes.toString('utf8'));
+    if(Object.hasOwn(data,'generated')){delete data.generated;body=JSON.stringify(data);}
+  }
+  return createHash('sha256').update(body).digest('hex').slice(0,16);
+}
+export function generationDates(dir) {
+  const dates={};
+  for(const name of GENERATED){
+    if(!readdirSync(dir).includes(name))continue;
+    const data=JSON.parse(readFileSync(join(dir,name),'utf8'));
+    if(typeof data.generated==='string')dates[name]=data.generated;
+  }
+  return dates;
+}
 export function fingerprints(dir) {
   const files = {};
   for (const name of readdirSync(dir).sort()) {
     if (!name.endsWith('.json') || name === 'version.json') continue;
-    files[name] = createHash('sha256').update(readFileSync(join(dir, name))).digest('hex').slice(0, 16);
+    files[name] = contentVersion(name,readFileSync(join(dir,name)));
   }
   return files;
 }
@@ -17,6 +36,6 @@ export function fingerprints(dir) {
 if (import.meta.url === `file://${process.argv[1]}`) {
   const dir = process.argv[2] || 'dist/data';
   const files = fingerprints(dir);
-  writeFileSync(join(dir, 'version.json'), JSON.stringify({ files }));
+  writeFileSync(join(dir, 'version.json'), JSON.stringify({ files, generated:generationDates(dir) }));
   console.log(`version.json: ${Object.keys(files).length} files`);
 }
