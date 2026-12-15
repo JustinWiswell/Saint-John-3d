@@ -1,3 +1,4 @@
+import { decodeDataset } from './packed-v2.js';
 // Smaller map files: shape coordinates stored as steps from the previous point instead of whole
 // numbers. Saint John's corners sit a few metres apart, so "+34, -12" is much shorter than
 // "-21854, -12110", and it compresses better too (map.json about 37% smaller over the wire).
@@ -25,6 +26,7 @@ export function pack(data, sections) {
 
 /** Undo pack() in place (does nothing to a file that isn't packed). */
 export function unpack(data) {
+  decodeDataset(data);
   for (const s of data?.packed || []) {
     for (const it of data[s] || []) {
       const p = it.p;
