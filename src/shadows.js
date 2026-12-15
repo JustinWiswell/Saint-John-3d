@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { ground, onGround } from './ground.js';
 import { SUN } from './look.js';
 import { pairsOf } from './packed.js';
+import { shadowBatchEnd, joinShadowGeometry, shadowFullyFaded } from './shadow-batch.js';
 
 const OPACITY = 0.36;
 const PART = 40; // buildings per piece of a block's shadows
@@ -110,7 +111,7 @@ export class Shadows {
   }
 
   /** Every frame. (x, z): the view's centre (blocks are made round it). */
-  update(x, z) {
+  update(x, z, eye) {
     const w = this.world;
     const now = performance.now();
     if (now > this.nextPlan) {
@@ -123,7 +124,7 @@ export class Shadows {
     const show = !w.buildingsHidden;
     for (const c of this.live) {
       const vis = show && c.meshes.some((m) => m.visible);
-      for (const m of c.shadowMeshes) m.visible = vis;
+      for (const m of c.shadowMeshes) m.visible = vis && !shadowFullyFaded(m.geometry.boundingSphere, eye, FADE1);
     }
   }
 
@@ -138,7 +139,7 @@ export class Shadows {
     if (!best) return false;
     best.shadowMeshes = [];
     this.live.add(best);
-    this.job = { c: best, i: 0 };
+    this.job = { c: best, i: 0, compactAt: null };
     return true;
   }
 
@@ -146,18 +147,47 @@ export class Shadows {
   step() {
     const { c } = this.job;
     if (!c.shadowSrc) { this.job = null; return; } // its block went back to plain boxes (world.dropDetail)
+    if (this.job.compactAt !== null) { this.compactStep(); return; }
     const g = buildShadows(c.shadowSrc.slice(this.job.i, this.job.i + PART));
     this.job.i += PART;
     if (g) {
-      const mesh = new THREE.Mesh(g, shadowMaterial());
-      mesh.renderOrder = 5;
-      mesh.matrixAutoUpdate = false;
-      mesh.updateMatrixWorld(true);
-      mesh.visible = !this.world.buildingsHidden;
-      this.scene.add(mesh);
-      c.shadowMeshes.push(mesh);
+      c.shadowMeshes.push(this.addMesh(g));
     }
-    if (this.job.i >= c.shadowSrc.length) this.job = null;
+    if (this.job.i >= c.shadowSrc.length) {
+      if (c.shadowMeshes.length > 1) this.job.compactAt = 0;
+      else this.job = null;
+    }
+  }
+
+  addMesh(g) {
+    const mesh = new THREE.Mesh(g, shadowMaterial());
+    mesh.renderOrder = 5;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrixWorld(true);
+    mesh.visible = !this.world.buildingsHidden;
+    this.scene.add(mesh);
+    return mesh;
+  }
+
+  /** Swap one bounded run of finished pieces atomically. Never hide partial construction,
+   * and never hold duplicate merged geometry beyond this step. Large chunks retain several
+   * batches to limit transient memory and work per step. */
+  compactStep() {
+    const job = this.job, meshes = job.c.shadowMeshes;
+    const start = job.compactAt;
+    const end = shadowBatchEnd(meshes, start);
+    if (end - start > 1) {
+      const pieces = meshes.slice(start, end);
+      const g = joinShadowGeometry(pieces, THREE);
+      if (g) {
+        const merged = this.addMesh(g);
+        merged.visible = pieces.some(m => m.visible);
+        meshes.splice(start, pieces.length, merged);
+        for (const m of pieces) { this.scene.remove(m); m.geometry.dispose(); }
+        job.compactAt = start + 1;
+      } else job.compactAt = end;
+    } else job.compactAt = end;
+    if (job.compactAt >= meshes.length) this.job = null;
   }
 
   /** Behind the loading screen: at once, every block whose shadows show from the start view. */
