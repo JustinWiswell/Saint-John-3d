@@ -66,7 +66,7 @@ controls.minDistance = 40;
 controls.maxDistance = 9000;
 controls.zoomToCursor = true;
 
-const world = new World(scene);
+const world = new World(scene, new URLSearchParams(location.search).get('staticBatch'));
 world.renderer = renderer; // for the building kit's texture sharpness
 const car = new Car(world);
 scene.add(car.object);
@@ -1299,6 +1299,8 @@ renderer.setAnimationLoop(() => {
   if (following && frame % 10 === 0) updateCard();
   shadows.measure=!!diagnostics?.collecting;
   shadows.drawCalls=0;
+  world.surfaceDraws.enabled=!!diagnostics?.collecting;
+  world.surfaceDraws.reset();
   renderer.render(scene, camera);
   if (perfStartup.firstFrameMs === null) perfStartup.firstFrameMs = Math.round(performance.now());
   if (diagnostics?.collecting) diagnostics.frame(performance.now(), idle);
@@ -1328,6 +1330,14 @@ $('btn-perf').addEventListener('click', openDiagnostics);
 // Optional URL flag for repeatable preview runs; ordinary visits remain off by default.
 if (new URLSearchParams(location.search).get('perf') === '1') {
   // Wait for the first map frame; avoid scanning the scene during initial construction.
-  const wait = () => perfStartup.firstFrameMs === null ? requestAnimationFrame(wait) : openDiagnostics();
+  const wait = () => {
+    if(perfStartup.firstFrameMs===null){requestAnimationFrame(wait);return;}
+    openDiagnostics();
+    const url=new URL(location.href);
+    if(url.searchParams.get('staticRun')==='1'){
+      url.searchParams.delete('staticRun');history.replaceState(null,'',url);
+      diagnostics.startStaticBenchmark(world.staticBatchSize);
+    }
+  };
   requestAnimationFrame(wait);
 }

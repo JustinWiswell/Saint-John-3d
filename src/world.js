@@ -16,6 +16,10 @@ import { addHouseDetails } from './building-details.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
 
+import { staticBatchKey, staticBatchVisible, staticBatchFor } from './static-batch.js';
+
+import { SurfaceDraws, staticSize } from './static-benchmark.js';
+
 const CHUNK = 500; // metres per side of a mesh chunk
 
 const ASPHALT = 0x45484e;
@@ -311,9 +315,12 @@ function chunkKey(x, z) {
 }
 
 export class World {
-  constructor(scene) {
+  constructor(scene, batchSize = 500) {
     this.scene = scene;
     this.chunks = new Map(); // key -> { cx, cz, meshes: [] }
+    this.staticBatchSize = staticSize(batchSize);
+    this.surfaceDraws = new SurfaceDraws();
+    this.staticBatches = new Map(); // 1 km, one material/layer per batch
     this.roadGrid = new Map();
     this.bldGrid = new Map();
     this.gridSize = 40;
@@ -461,6 +468,7 @@ export class World {
         const block = { cx: x0 + ((bi + i1) / 2) * cell, cz: z0 + ((bj + j1) / 2) * cell, r: ((i1 - bi) * cell) / 2, meshes: [] };
         for (const g of [geo, far]) {
           const m = new THREE.Mesh(gpuOnly(g), mat);
+          this.surfaceDraws.watch(m,'terrain');
           m.renderOrder = LAYERS.terrain.order;
           m.matrixAutoUpdate = false;
           m.updateMatrixWorld(true);
@@ -655,7 +663,9 @@ export class World {
   }
 
   builder(x, z, layer, global = false) {
-    const c = this.chunk(x, z, global);
+    const source = this.chunk(x, z, global);
+    const key = this.staticBatchSize === 1000 ? staticBatchKey(x, z, layer, global) : null;
+    const c = key === null ? source : staticBatchFor(this.staticBatches, key, source, layer);
     if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings');
     return c.builders[layer];
   }
@@ -677,6 +687,7 @@ export class World {
     const groundGeo = new THREE.ShapeGeometry(outer);
     groundGeo.rotateX(Math.PI / 2); // shape (x, y) -> world (x, z)
     const plane = new THREE.Mesh(groundGeo, this.material('ground'));
+    this.surfaceDraws.watch(plane,'ground');
     plane.position.set(R.minX, ground.ready ? -3 : 0, R.minZ);
     plane.renderOrder = LAYERS.ground.order;
     this.scene.add(plane);
@@ -713,6 +724,7 @@ export class World {
 
     this.uploading = true;
     for (const c of this.chunks.values()) this.flushChunk(c);
+    for (const c of this.staticBatches.values()) this.flushChunk(c);
     this.uploading = false;
     this.uploadPending();
     // the tide may have been set before the water existed
@@ -765,7 +777,7 @@ export class World {
       const bld = layer === 'buildings';
       // buildings keep their shape in the page (taps ray-cast against it), the rest lives on the GPU
       const mesh = new THREE.Mesh(gpuOnly(b.toGeometry(), bld ? ['position', 'index'] : []), bld ? kitMaterial(this.renderer) : this.material(layer));
-      if (!bld) mesh.renderOrder = LAYERS[layer].order;
+      if (!bld) { mesh.renderOrder = LAYERS[layer].order; this.surfaceDraws.watch(mesh,layer); }
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrixWorld(true);
       if (bld) {
@@ -880,6 +892,14 @@ export class World {
     }
     for (const c of this.chunks.values()) this.flushChunk(c); // any that landed in a block already done
     this.uploadPending();
+    // Green-area buckets are visited in 500 m order. Finish their 1 km batches once,
+    // after every contributing bucket has been visited, during the startup loading screen.
+    for (const c of this.staticBatches.values()) {
+      if (!Object.keys(c.builders).length) continue;
+      this.flushChunk(c);
+      this.uploadPending();
+      await pause();
+    }
     await this.buildBasic(pause);
     this.buildingsLoading = false;
     this.lastVis = null;
@@ -1587,6 +1607,10 @@ export class World {
       const vis = Math.hypot(c.cx - x, c.cz - z) < lim;
       c.inView = vis;
       for (const m of c.meshes) m.visible = vis && this.shows(m);
+    }
+    for (const c of this.staticBatches.values()) {
+      const vis = staticBatchVisible(c.cells, x, z, lim);
+      for (const m of c.meshes) m.visible = vis;
     }
     // the ground: full detail nearby, half detail further away
     const fine = Math.max(1800, maxDist * 0.35);
