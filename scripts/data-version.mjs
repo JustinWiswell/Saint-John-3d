@@ -13,6 +13,10 @@ export function contentVersion(name, bytes) {
     const data=JSON.parse(bytes.toString('utf8'));
     if(Object.hasOwn(data,'generated')){delete data.generated;body=JSON.stringify(data);}
   }
+  if(name==='parcels-records.json'){
+    const data=JSON.parse(bytes.toString('utf8'));
+    if(data.meta&&Object.hasOwn(data.meta,'generated')){delete data.meta.generated;body=JSON.stringify(data);}
+  }
   return createHash('sha256').update(body).digest('hex').slice(0,16);
 }
 export function generationDates(dir) {

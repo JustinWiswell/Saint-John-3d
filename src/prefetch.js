@@ -29,6 +29,12 @@ function loadVersions() {
   return versions;
 }
 
+/** Split data only when all requested parts are advertised by the current manifest. */
+export async function hasPublishedData(urls){
+ const files=await loadVersions();
+ return !!files&&urls.every(url=>Object.hasOwn(files,dataName(url)));
+}
+
 /** url from the phone's copy if it is current, else downloaded (and the copy refreshed). */
 async function fetchData(url, opts) {
   const name = dataName(url);
