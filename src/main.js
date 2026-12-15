@@ -28,6 +28,7 @@ import { HAZE, SUN, createSky, lookTime } from './look.js';
 import { Trees } from './trees.js';
 import { Shadows } from './shadows.js';
 import { PerformanceDiagnostics } from './perf-diagnostics.js';
+import { routePose,WARMUP_MS } from './shadow-benchmark.js';
 import { recordPhase } from './perf-metrics.js';
 
 const $ = (id) => document.getElementById(id);
@@ -183,6 +184,7 @@ function progress(f, label) {
 const loadTimes = (window.__loadTimes = []);
 const perfStartup = { mapSource: 'unknown', firstFrameMs: null, propertyReadyMs: null };
 let diagnostics = null;
+let benchmark=null;
 /** Let the page draw the ring before the next stretch of work. */
 const breathe = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 // world.build's own step names, in the loading screen's words
@@ -1225,7 +1227,19 @@ let frame = 0;
 let lastStreet = '';
 renderer.setAnimationLoop(() => {
   if (mode === 'loading') return; // nothing to see behind the loading screen: all the time goes to building
-  const idle = (mode === 'map' || mode === 'place') && !fly && !scrub && performance.now() > activeUntil;
+  const now=performance.now();
+  if(diagnostics?.collecting)diagnostics.callback(now);
+  if(benchmark && (mode!=='map'||following||fly||scrub))diagnostics.cancelBenchmark('interrupted: map mode changed');
+  if(benchmark){
+    const elapsed=now-benchmark.started;
+    const [dx,dz,r]=routePose(Math.max(0,elapsed-WARMUP_MS));
+    const x=benchmark.x+dx,z=benchmark.z+dz,y=ground.heightAt(x,z);
+    controls.target.set(x,y,z);
+    camera.position.set(x+r*.42,y+r*.65,z+r*.70);
+    camera.lookAt(controls.target);
+    if(elapsed>=WARMUP_MS&&!diagnostics.recording)diagnostics.beginBenchmarkRecording();
+  }
+  const idle = !benchmark && (mode === 'map' || mode === 'place') && !fly && !scrub && now > activeUntil;
   if (idle && (tick++ & 1)) return;
   clock.update();
   const dt = Math.min(0.05, clock.getDelta());
@@ -1246,12 +1260,12 @@ renderer.setAnimationLoop(() => {
     if (frame % 15 === 0) world.updateVisibility(car.x, car.z, 1500);
     if (frame % 15 === 7) world.updateDetails(car.x, car.z, true);
     world.updateWindow(car.x, car.z);
-    shadows.update(car.x, car.z);
+    shadows.update(car.x, car.z,camera.position);
     trees.update(car.x, car.z, camera.position);
   } else if (mode !== 'loading') {
     if (fly) updateFly(dt);
-    controls.update();
-    if (!fly) followGround(dt);
+    if(!benchmark)controls.update();
+    if (!fly&&!benchmark) followGround(dt);
     const dist = camera.position.distanceTo(controls.target);
     // nearer clipping plane when zoomed out: sharper depth, so hills hide what is behind them cleanly
     const near = Math.min(20, Math.max(0.5, dist * 0.005));
@@ -1268,7 +1282,7 @@ renderer.setAnimationLoop(() => {
     if (frame % 15 === 7) world.updateDetails(controls.target.x, controls.target.z, dist < 1100);
     world.updateWindow(controls.target.x, controls.target.z);
     // shadows and trees near the view: built a little each frame, faded in, thinned with distance
-    shadows.update(controls.target.x, controls.target.z);
+    shadows.update(controls.target.x, controls.target.z,camera.position);
     trees.update(controls.target.x, controls.target.z, camera.position);
     if (labels) labels.update(camera, canvas.clientWidth, canvas.clientHeight);
   }
@@ -1283,12 +1297,28 @@ renderer.setAnimationLoop(() => {
   }
   if (following && mode === 'map') followVehicle();
   if (following && frame % 10 === 0) updateCard();
+  shadows.measure=!!diagnostics?.collecting;
+  shadows.drawCalls=0;
   renderer.render(scene, camera);
   if (perfStartup.firstFrameMs === null) perfStartup.firstFrameMs = Math.round(performance.now());
   if (diagnostics?.collecting) diagnostics.frame(performance.now(), idle);
 });
 // Handy for debugging from the browser console.
 window.__app = { trees, shadows, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
+window.__app.benchmarkStart=optimized=>{
+  if(mode!=='map'||following||fly||scrub||world.buildingsLoading||benchmark)return false;
+  const [sx,sy]=world.data.start||[0,0];
+  benchmark={x:sx/10,z:-sy/10,started:performance.now(),eye:camera.position.clone(),target:controls.target.clone(),enabled:controls.enabled,ratio:renderer.getPixelRatio(),optimized:shadows.optimized};
+  controls.enabled=false; renderer.setPixelRatio(2); shadows.setOptimized(optimized);
+  return true;
+};
+window.__app.benchmarkStop=()=>{
+  if(!benchmark)return;
+  const b=benchmark;benchmark=null;
+  shadows.setOptimized(b.optimized);renderer.setPixelRatio(b.ratio);
+  camera.position.copy(b.eye);controls.target.copy(b.target);controls.enabled=b.enabled;controls.update();wake();
+};
+canvas.addEventListener('pointerdown',()=>{if(benchmark)diagnostics.cancelBenchmark('interrupted: map touched');},{passive:true});
 function openDiagnostics() {
   show('info', false);
   diagnostics ||= new PerformanceDiagnostics(window.__app, perfStartup, loadTimes);

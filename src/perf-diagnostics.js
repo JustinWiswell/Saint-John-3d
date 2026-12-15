@@ -13,6 +13,8 @@ export class PerformanceDiagnostics {
     this.live = new ModeSamples(240);
     this.record = new ModeSamples();
     this.originalRatio = null;
+    this.rawLive=new ModeSamples(240);this.rawRecord=new ModeSamples();
+    this.benchmarkMode=null;this.shadowComparison={};this.shadowSum=this.shadowMax=0;
     this.comparison = {};
     this.runRatio = null;
     this.enabled = false;
@@ -28,7 +30,7 @@ export class PerformanceDiagnostics {
     this.root.hidden = true;
     // Independent of the map UI layout; compact, touch-sized, scrollable even in landscape.
     this.root.style.cssText = 'position:fixed;z-index:1000;left:max(8px,env(safe-area-inset-left));top:max(8px,env(safe-area-inset-top));width:min(340px,calc(100vw - 24px));max-height:calc(100dvh - 24px);overflow:auto;box-sizing:border-box;padding:10px;background:#14232eee;color:#fff;border:1px solid #8299aa;border-radius:12px;font:13px/1.4 system-ui,sans-serif;touch-action:pan-y;overscroll-behavior:contain;box-shadow:0 4px 18px #0005';
-    this.root.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between"><strong>Performance diagnostics</strong><button type="button" data-action="close" aria-label="Close diagnostics">✕</button></div><pre data-output style="white-space:pre-wrap;margin:6px 0;font:12px/1.45 ui-monospace,monospace"></pre><div style="display:flex;flex-wrap:wrap;gap:6px"><button type="button" data-action="record">Record 60 s</button><button type="button" data-action="ratio2">2× test</button><button type="button" data-action="ratio15">1.5× test</button><button type="button" data-action="ratio1">1× test</button><button type="button" data-action="memory">Refresh memory</button><button type="button" data-action="report">Copy report</button></div><p data-status role="status" style="margin:6px 0"></p><textarea data-report hidden readonly aria-label="Diagnostic report" style="width:100%;height:100px;box-sizing:border-box;font-size:12px"></textarea>';
+    this.root.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between"><strong>Performance diagnostics</strong><button type="button" data-action="close" aria-label="Close diagnostics">✕</button></div><pre data-output style="white-space:pre-wrap;margin:6px 0;font:12px/1.45 ui-monospace,monospace"></pre><div style="display:flex;flex-wrap:wrap;gap:6px"><button type="button" data-action="record">Record 60 s</button><button type="button" data-action="original">Original shadows A/B</button><button type="button" data-action="optimized">Batched shadows A/B</button><button type="button" data-action="cancelab">Cancel A/B</button><button type="button" data-action="ratio2">2× test</button><button type="button" data-action="ratio15">1.5× test</button><button type="button" data-action="ratio1">1× test</button><button type="button" data-action="memory">Refresh memory</button><button type="button" data-action="report">Copy report</button></div><p data-status role="status" style="margin:6px 0"></p><textarea data-report hidden readonly aria-label="Diagnostic report" style="width:100%;height:100px;box-sizing:border-box;font-size:12px"></textarea>';
     for (const b of this.root.querySelectorAll('button')) b.style.cssText = 'min-height:44px;padding:6px 10px;border:1px solid #91a5b5;border-radius:8px;background:#253c4d;color:white;font:inherit;cursor:pointer';
     this.output = this.root.querySelector('[data-output]');
     this.status = this.root.querySelector('[data-status]');
@@ -45,6 +47,12 @@ export class PerformanceDiagnostics {
       button.addEventListener('click', () => this.start(ratio));
       return button;
     });
+    this.abButtons=['original','optimized'].map(mode=>{
+      const b=this.root.querySelector('[data-action='+mode+']');
+      b.addEventListener('click',()=>this.startBenchmark(mode));return b;
+    });
+    this.cancelAB=this.root.querySelector('[data-action=cancelab]');this.cancelAB.hidden=true;
+    this.cancelAB.addEventListener('click',()=>this.cancelBenchmark('stopped manually'));
     this.chip = document.createElement('button');
     this.chip.type = 'button';
     this.chip.hidden = true;
@@ -55,25 +63,27 @@ export class PerformanceDiagnostics {
       if (!this.collecting) return;
       this.last = 0;
       this.live.reset();
-      if (document.hidden && this.recording) this.finish('interrupted: page hidden');
+      this.rawLive.reset();
+      if(document.hidden&&this.benchmarkMode)this.cancelBenchmark('interrupted: page hidden');
+      else if (document.hidden && this.recording) this.finish('interrupted: page hidden');
     });
   }
-  get collecting() { return this.enabled || this.recording; }
+  get collecting() { return this.enabled || this.recording || this.benchmarkMode!==null; }
   open() {
     if (this.enabled) return;
     this.enabled = true;
     this.root.hidden = false;
     this.last = this.nextUi = 0;
-    this.live.reset();
+    this.live.reset();this.rawLive.reset();
     this.chip.hidden = true;
-    if (!this.recording) this.refreshMemory();
+    if (!this.recording&&!this.benchmarkMode) this.refreshMemory();
     this.updateUi();
   }
   close() {
     this.enabled = false;
     this.root.hidden = true;
-    this.chip.hidden = !this.recording;
-    if (this.recording) this.chip.textContent = '● Recording… tap to open';
+    this.chip.hidden = !(this.recording||this.benchmarkMode);
+    if(this.recording||this.benchmarkMode)this.chip.textContent='● Benchmark / recording… tap to open';
     this.last = 0;
   }
   refreshMemory() {
@@ -84,6 +94,29 @@ export class PerformanceDiagnostics {
       rendererTextures: renderer.info.memory.textures,
       jsHeapBytes: Number.isFinite(mem?.usedJSHeapSize) ? mem.usedJSHeapSize : null };
   }
+  startBenchmark(mode){
+    if(this.recording||this.benchmarkMode)return;
+    if(!this.app.benchmarkStart(mode==='optimized')){this.status.textContent='Return to map; stop following vehicles first.';return;}
+    this.benchmarkMode=mode;this.cancelAB.hidden=false;
+    for(const b of [...this.abButtons,...this.ratioButtons,this.recordButton,this.memoryButton,this.copyButton])b.disabled=true;
+    this.status.textContent='10 s warm-up then automated 60 s route. Do not touch map.';this.close();
+  }
+  beginBenchmarkRecording(){this.start();this.status.textContent='Automated route — '+this.benchmarkMode;}
+  cancelBenchmark(reason){
+    if(!this.benchmarkMode)return;
+    if(this.recording){this.finish(reason);return;}
+    this.endBenchmark();this.status.textContent=reason;
+  }
+  endBenchmark(){
+    this.benchmarkMode=null;this.app.benchmarkStop();this.cancelAB.hidden=true;
+    for(const b of [...this.abButtons,...this.ratioButtons,this.recordButton,this.memoryButton,this.copyButton])b.disabled=false;
+    this.chip.textContent='Benchmark finished · tap for report';this.chip.hidden=this.enabled;
+  }
+  callback(now){
+    if(document.hidden)return;
+    if(this.enabled)this.rawLive.add(now,false);
+    if(this.recording)this.rawRecord.add(now,false);
+  }
   start(ratio = null) {
     if (this.recording) return;
     this.runRatio = ratio;
@@ -93,7 +126,7 @@ export class PerformanceDiagnostics {
     }
     this.refreshMemory();
     this.startMemory = this.snapshot;
-    this.record.reset();
+    this.record.reset();this.rawRecord.reset();this.shadowSum=this.shadowMax=0;
     this.live.reset();
     this.sampleRatio = this.app.renderer.getPixelRatio();
     this.recording = true;
@@ -102,7 +135,7 @@ export class PerformanceDiagnostics {
     this.rendered = this.idleFrames = this.callsSum = this.trianglesSum = this.maxCalls = this.maxTriangles = 0;
     this.lastReport = null;
     this.reportBox.hidden = true;
-    for (const b of this.ratioButtons) b.disabled = true;
+    for (const b of [...this.ratioButtons,...this.abButtons]) b.disabled = true;
     this.recordButton.textContent = 'Stop recording';
     this.memoryButton.disabled = this.copyButton.disabled = true;
     this.status.textContent = 'Pan or drive normally for 60 seconds. Keep this page visible.';
@@ -116,6 +149,8 @@ export class PerformanceDiagnostics {
     this.lastReport = {
       reason, elapsedMs, renderedFrames: this.rendered, idleFrames: this.idleFrames,
       pixelRatio: this.sampleRatio,
+      shadowMode:this.app.shadows.optimized?'optimized':'original',callbackIntervals:this.rawRecord.summary().all,
+      meanShadowDrawCalls:this.rendered?this.shadowSum/this.rendered:null,maxShadowDrawCalls:this.shadowMax,
       intervals: this.record.summary().all,
       activeIntervals: this.record.summary().active,
       idleIntervals: this.record.summary().idle,
@@ -124,6 +159,7 @@ export class PerformanceDiagnostics {
       maxDrawCalls: this.maxCalls, maxTriangles: this.maxTriangles,
       startMemory: this.startMemory, endMemory: this.snapshot,
     };
+    if(this.benchmarkMode){this.shadowComparison[this.benchmarkMode]=this.lastReport;this.endBenchmark();}
     if (this.runRatio !== null) this.comparison[String(this.runRatio)] = this.lastReport;
     if (this.originalRatio !== null) {
       this.app.renderer.setPixelRatio(this.originalRatio);
@@ -131,7 +167,7 @@ export class PerformanceDiagnostics {
       this.live.reset();
     }
     this.runRatio = null;
-    for (const b of this.ratioButtons) b.disabled = false;
+    for (const b of [...this.ratioButtons,...this.abButtons]) b.disabled = false;
     this.chip.textContent = '✓ Recording finished · report';
     this.chip.hidden = this.enabled;
     this.recordButton.textContent = 'Record 60 s';
@@ -151,6 +187,7 @@ export class PerformanceDiagnostics {
       this.recordLast = now;
       this.rendered++;
       if (idle) this.idleFrames++;
+      this.shadowSum+=this.app.shadows.drawCalls;this.shadowMax=Math.max(this.shadowMax,this.app.shadows.drawCalls);
       this.callsSum += r.calls;
       this.trianglesSum += r.triangles;
       this.maxCalls = Math.max(this.maxCalls, r.calls);
@@ -176,6 +213,9 @@ export class PerformanceDiagnostics {
       'Active: ' + timing(live.active),
       'Idle: ' + timing(live.idle),
       'Pixel ratio: ' + renderer.getPixelRatio() + '×',
+      'Raw callback: '+timing(this.rawLive.summary().all),
+      'Shadow draw calls: '+this.app.shadows.drawCalls,
+      ...Object.entries(this.shadowComparison).map(([k,v])=>k+': '+n(v.meanShadowDrawCalls)+' shadow calls · '+timing(v.intervals)),
       'Draw calls ' + r.calls + ' · triangles ' + r.triangles.toLocaleString(),
       'Chunks ' + c.populatedChunks + '/' + c.cityChunks + ' · detailed ' + c.detailedChunks,
       'Trees ' + c.treeCells + ' · shadows ' + c.shadowBlocks,
@@ -193,15 +233,16 @@ export class PerformanceDiagnostics {
   }
   report() {
     return {
-      version: 2, capturedAt: new Date().toISOString(),
+      version: 3, capturedAt: new Date().toISOString(),
       viewport: { width: innerWidth, height: innerHeight, pixelRatio: this.app.renderer.getPixelRatio() },
       startup: { ...this.startup, phases: this.phases.map(([ms, label, endMs]) => ({ ms, label, ...(endMs === undefined ? {} : { endMs }) })) },
-      liveIntervals: this.live.summary().all, liveByMode: this.live.summary(), memorySnapshot: this.snapshot, recording: this.lastReport, resolutionComparison: this.comparison,
+      liveIntervals: this.live.summary().all, liveByMode: this.live.summary(), memorySnapshot: this.snapshot, recording: this.lastReport, resolutionComparison: this.comparison,shadowComparison:this.shadowComparison,rawCallbackIntervals:this.rawLive.summary().all,
       notes: ['Frame intervals measure rendered cadence, not GPU execution time; idle frames intentionally throttled.',
         'Memory estimates count scene-referenced geometry and known RGBA8 textures, including hidden/not-yet-uploaded assets; not actual VRAM.',
         'CPU arrays are a subset of JS heap, not additive. Unknown textures, driver overhead, targets and detached caches are excluded.',
         'Map source describes the main map response only, not all browser caches. Timings are milliseconds since navigation start.',
         'Mode transitions excluded from active/idle statistics. Subsystem estimates include hidden assets; shared resources can overlap rows; resident triangles are not rendered triangles.',
+        'Shadow A/B: 10 s warm-up, fixed 60 s camera route at 2x. Live traffic, tide, streaming and thermal conditions not frozen. Shadow calls are renderer.info.render.calls deltas around each shadow object, including multiple passes.',
         'Resolution tests are manual 60-second runs; repeat the same route and camera motion for each. Original pixel ratio restored at completion or interruption.'],
     };
   }
