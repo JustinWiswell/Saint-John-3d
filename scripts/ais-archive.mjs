@@ -1,11 +1,14 @@
 // Offline archive core. Never infer a track's source from vessel metadata.
 export const DAY = 86400000;
 export const ALLOWED = new Set(['kystverket','barentswatch','digitraffic']);
+export function volunteer(source) {
+  return typeof source === 'string' && /^(?:udp|station|peer|mmsi):[^\s:]+$/.test(source);
+}
 export function observations(snapshot, allowed = ALLOWED) {
   const out = [];
   function add(id,t,xy,source,sog,cog,heading) {
     const ms=Date.parse(t);
-    if (!/^\d{9}$/.test(String(id)) || !allowed.has(source) || !Number.isFinite(ms) ||
+    if (!/^\d{9}$/.test(String(id)) || !(allowed.has(source) || volunteer(source)) || !Number.isFinite(ms) ||
         !Array.isArray(xy) || !Number.isFinite(xy[0]) || !Number.isFinite(xy[1]) ||
         xy[0]<-66.25 || xy[0]>-65.95 || xy[1]<45.15 || xy[1]>45.32) return;
     out.push({mmsi:String(id),t:ms,lon:xy[0],lat:xy[1],source,
