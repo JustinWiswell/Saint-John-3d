@@ -29,6 +29,7 @@ import { Trees } from './trees.js';
 import { Shadows } from './shadows.js';
 import { PerformanceDiagnostics } from './perf-diagnostics.js';
 import { recordPhase } from './perf-metrics.js';
+import {bindPropertySheet} from './property-sheet.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = HAZE; // the sky's horizon haze (src/look.js)
@@ -592,8 +593,23 @@ async function startProperty() {
   hint.textContent = 'Tap a building or lot for its tax info, or a ship, train or bus to follow it';
   showHint(mode === 'map');
 }
+let propertyFrame=null;
+const propertySheet=bindPropertySheet($('prop-card'),$('prop-handle'),[...$('prop-card').querySelectorAll('[data-sheet-state]')],()=>{
+ if(propertyFrame&&!$('prop-card').classList.contains('hidden'))frameSelection(propertyFrame,Infinity);
+},closeCard);
 $('prop-close').addEventListener('click', closeCard);
+$('prop-body').addEventListener('toggle',e=>{
+ if(e.target.tagName==='DETAILS'&&propertyFrame&&!$('prop-card').classList.contains('hidden'))frameSelection(propertyFrame,Infinity);
+},true);
+function propertySection(title,body,open=false){
+ return body?`<details class="property-section"${open?' open':''}><summary>${title}</summary><div class="property-section-content">${body}</div></details>`:'';
+}
+function propertyMetrics(p){
+ // Published levy only. Inferred municipal/provincial allocations are withheld pending authoritative account-level data.
+ return `<div class="property-metrics"><div><span>Assessed value${p.y?' · '+esc(p.y):''}</span><strong>${money(p.v)}</strong></div><div><span>Annual property tax</span><strong>${money2(p.x)}</strong></div></div>`;
+}
 function closeCard() {
+  propertyFrame=null;
   show('prop-card', false);
   parcels.clearHighlight();
   bulk.showDeal(null);
@@ -611,35 +627,34 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
   // with the tax layer on, the lot stands raised (and buildings are hidden): sparkle its top instead
   const bar = tax.barOf(p.n);
   if (bar) building = bar;
-  const rows = [
-    [`Assessed value${p.y ? ` (${p.y})` : ''}`, money(p.v)],
-    ['Property tax', p.x != null ? `${money2(p.x)} / year` : '—'],
-    ...taxSplitRows(p),
-    ['Last sale', p.s ? `${money(p.s)}${p.t ? ` on ${niceDate(p.t)}` : ''}` : '—'],
-    ['Account (PAN)', esc(p.n)],
-  ];
+  const rows = [...taxSplitRows(p).filter(([k])=>k==='Tax per m² of land'),['Account (PAN)',esc(p.n)]];
   // development projects on this lot (the one tapped or searched for first)
   const onLot = projects.onLot(p.p);
   if (project && !onLot.includes(project)) onLot.unshift(project);
   if (project) onLot.sort((a, b) => (b === project) - (a === project));
-  let html = onLot.map((pr) => projectHtml(pr, true)).join('');
-  html += `<h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
+  let html = `<div class="property-kicker">Property assessment</div><h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
   if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}${isVacant(p.d) ? ' <span class="tag-vacant">Vacant land</span>' : ''}</div>`;
-  html += mapButtons(p, x, z);
-  html += `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
-  html += bulkDealsHtml(p, hit.units);
+  html += propertyMetrics(p);
+  html += `<div class="property-overview property-last-sale"><span>Last recorded sale</span><strong>${p.s?money(p.s):'—'}</strong>${p.s&&p.t?`<small>${niceDate(p.t)}</small>`:''}</div>`;
+  html += '<div class="property-extra">';
+  html += propertySection('Property details',`<dl>${rows.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`+mapButtons(p,x,z),true);
+  html += propertySection('Bulk transactions',bulkDealsHtml(p,hit.units),false);
+  html += propertySection('Development projects',onLot.map(pr=>projectHtml(pr,true)).join(''),!!project);
+
   if (hit.units.length) {
     const u = hit.units.slice().sort((a, b) => String(a.a).localeCompare(String(b.a), 'en', { numeric: true }));
     const totV = u.reduce((t, x) => t + (x.v || 0), 0);
     const totX = u.reduce((t, x) => t + (x.x || 0), 0);
-    html += `<div class="units"><b>${u.length} condo unit${u.length > 1 ? 's' : ''}</b> · assessed ${money(totV)} · tax ${money2(totX)} / year<table>`;
-    html += u.slice(0, 60).map((x) => `<tr><td>${esc(titleCase(x.a))}</td><td class="n">${money(x.v)}</td><td class="n">${money2(x.x)}</td></tr>`).join('');
-    if (u.length > 60) html += `<tr><td colspan="3">…and ${u.length - 60} more</td></tr>`;
-    html += '</table></div>';
+    let unitHtml = `<div class="units"><b>${u.length} condo unit${u.length > 1 ? 's' : ''}</b> · assessed ${money(totV)} · tax ${money2(totX)} / year<table>`;
+    unitHtml += u.slice(0, 60).map((x) => `<tr><td>${esc(titleCase(x.a))}</td><td class="n">${money(x.v)}</td><td class="n">${money2(x.x)}</td></tr>`).join('');
+    if (u.length > 60) unitHtml += `<tr><td colspan="3">…and ${u.length - 60} more</td></tr>`;
+    unitHtml += '</table></div>';
+    html += propertySection(`Condo units (${u.length})`,unitHtml,false);
   }
   const date = parcels.data.generated ? ` Data downloaded ${parcels.data.generated.slice(0, 10)}.` : '';
   html += `<div class="src">Source: Service New Brunswick property assessment, Open Government Licence – New Brunswick.${date}</div>`;
-  $('prop-body').innerHTML = html;
+  $('prop-body').innerHTML = html+'</div>';
+  propertySheet.set('expanded',false);
   for (const a of $('prop-body').querySelectorAll('a.bulk-go')) a.addEventListener('click', (e) => { e.preventDefault(); goToPan(a.dataset.pan); });
   // outline the rest of this lot's newest bulk deal
   bulk.showDeal(bulkDealsOf(p, hit.units)[0]?.i ?? null);
@@ -662,6 +677,7 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
     for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, top, bz));
   }
   if (following) setFollowing(false);
+  propertyFrame=pts;
   frameSelection(pts, closer);
 }
 
@@ -701,11 +717,13 @@ function showProject(pr, fromSearch = false) {
   }
   closeCard();
   $('prop-body').innerHTML = projectHtml(pr);
+  propertySheet.set('expanded',false);
   show('prop-card', true);
   $('prop-card').scrollTop = 0;
   if (pl) {
     if (following) setFollowing(false);
-    frameSelection([new THREE.Vector3(pl.x, ground.heightAt(pl.x, pl.z), pl.z)], fromSearch ? { dist: 260, tilt: ADDRESS_VIEW.tilt } : Infinity);
+    propertyFrame=[new THREE.Vector3(pl.x, ground.heightAt(pl.x, pl.z), pl.z)];
+    frameSelection(propertyFrame, fromSearch ? { dist: 260, tilt: ADDRESS_VIEW.tilt } : Infinity);
   }
 }
 
