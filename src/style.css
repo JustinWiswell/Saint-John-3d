@@ -222,16 +222,11 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 
 /* Property sheet: three explicit sizes, touch handle and original property content. */
 #prop-card { --sheet-navy:#102741; --sheet-cyan:#087fa8; border-top:0; padding:0 16px calc(env(safe-area-inset-bottom) + 12px); max-height:min(44dvh,440px); color:var(--sheet-navy); overscroll-behavior:contain; }
-#prop-card[data-state="compact"] {max-height: min(28dvh,190px);}
 #prop-card[data-state="expanded"] {max-height: min(67dvh,720px);}
-#prop-card[data-state="compact"] .property-overview,#prop-card:not([data-state="expanded"]) .property-extra {display:none;}
-#prop-card .property-sheet-tools {position:sticky;top:0;z-index:2;background:#fff;display:flex;align-items:center;justify-content:space-between;gap:4px;padding:22px 0 6px;}
-#prop-card #prop-handle {position:absolute;top:0;left:50%;transform:translateX(-50%);height:24px;width:76px;padding:0;box-shadow:none;background:transparent;touch-action:none;}
+#prop-card .property-sheet-tools {position:sticky;top:0;z-index:2;background:#fff;display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:4px 0;}
+#prop-card #prop-handle {position:absolute;top:0;left:50%;transform:translateX(-50%);height:44px;width:76px;padding:0;box-shadow:none;background:transparent;touch-action:none;}
 #prop-handle span {display:block;margin:auto;width:36px;height:4px;background:#a6b5c1;border-radius:4px;}
 #prop-card #prop-close {position:static;flex:none;width:44px;height:44px;background:#eef4f7;color:var(--sheet-navy);}
-.property-sheet-states {display:flex;gap:3px;min-width:0;flex:1;}
-.property-sheet-states button {min-height:44px;padding:5px 9px;font-size:12px;box-shadow:none;border-radius:10px;background:#f1f5f8;color:#42586a;flex:1;touch-action:manipulation;}
-.property-sheet-states button[aria-pressed="true"] {background:#e0f3f8;color:#075e7b;font-weight:700;}
 #prop-body .property-kicker {font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#087196;font-weight:700;margin:2px 0 5px;}
 #prop-body h3 {margin:0 0 3px;font-size:20px;line-height:1.2;overflow-wrap:anywhere;}
 #prop-body .desc {margin-bottom:8px;}
@@ -254,7 +249,7 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #prop-body .property-section .maps-row {margin-top:12px;}
 #prop-body .property-section a.maps {min-height:44px;display:inline-flex;align-items:center;background:#102741;}
 #prop-body .src {color:#506779;}
-#prop-card[data-state="compact"] .property-metrics {padding:4px 0;}
-#prop-card[data-state="compact"] .desc {display:none;}
 @media (min-width:700px){#prop-card {width:380px;max-height:55vh;}#prop-card[data-state="expanded"]{max-height:80vh;}}
 @media (prefers-reduced-motion:reduce){#prop-card:not(.hidden){animation:none;}}
+
+.property-tax-note {display:block;color:#506779;font-size:12px;line-height:1.4;margin-top:7px;}
