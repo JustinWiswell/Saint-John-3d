@@ -606,8 +606,9 @@ function propertySection(title,body,open=false){
 }
 function propertyMetrics(p){
  const split=taxDistribution(p.x,tax.provShare(p.n));
+ const splitNote=tax.failed?'Tax distribution data could not be loaded.':p.x>0?'Municipal and provincial amounts cannot be reliably inferred from the available tax records.':'No positive annual tax amount available.';
  return `<div class="property-metrics"><div><span>Assessed value${p.y?' · '+esc(p.y):''}</span><strong>${money(p.v)}</strong></div><div><span>Annual property tax</span><strong>${money2(p.x)}</strong></div></div>`+
- (split?`<div class="property-tax-breakdown property-overview"><div class="property-kicker">Tax distribution</div><div class="property-tax-track" role="img" aria-label="Municipal ${split.cityPct.toFixed(1)} percent, provincial ${split.provincePct.toFixed(1)} percent"><span style="width:${split.cityPct}%"></span><span style="width:${split.provincePct}%"></span></div><div class="property-tax-labels"><div><span class="tax-city">Municipal · ${split.cityPct.toFixed(1)}%</span><b>${money2(split.city)}</b></div><div><span class="tax-prov">Provincial · ${split.provincePct.toFixed(1)}%</span><b>${money2(split.province)}</b></div></div></div>`:'');
+ (split?`<div class="property-tax-breakdown property-overview"><div class="property-kicker">Tax distribution</div><div class="property-tax-track" role="img" aria-label="Municipal ${split.cityPct.toFixed(1)} percent, provincial ${split.provincePct.toFixed(1)} percent"><span style="width:${split.cityPct}%"></span><span style="width:${split.provincePct}%"></span></div><div class="property-tax-labels"><div><span class="tax-city">Municipal · ${split.cityPct.toFixed(1)}%</span><b>${money2(split.city)}</b></div><div><span class="tax-prov">Provincial · ${split.provincePct.toFixed(1)}%</span><b>${money2(split.province)}</b></div></div><small class="property-tax-note">Calculated from tax rates and levy records.</small></div>`:`<div class="property-tax-breakdown"><div class="property-kicker">Tax distribution</div><small class="property-tax-note">${splitNote}</small></div>`);
 }
 function closeCard() {
   propertyFrame=null;
@@ -655,7 +656,7 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
   const date = parcels.data.generated ? ` Data downloaded ${parcels.data.generated.slice(0, 10)}.` : '';
   html += `<div class="src">Source: Service New Brunswick property assessment, Open Government Licence – New Brunswick.${date}</div>`;
   $('prop-body').innerHTML = html+'</div>';
-  propertySheet.set('standard',false);
+  propertySheet.set('expanded',false);
   for (const a of $('prop-body').querySelectorAll('a.bulk-go')) a.addEventListener('click', (e) => { e.preventDefault(); goToPan(a.dataset.pan); });
   // outline the rest of this lot's newest bulk deal
   bulk.showDeal(bulkDealsOf(p, hit.units)[0]?.i ?? null);
@@ -718,7 +719,7 @@ function showProject(pr, fromSearch = false) {
   }
   closeCard();
   $('prop-body').innerHTML = projectHtml(pr);
-  propertySheet.set('standard',false);
+  propertySheet.set('expanded',false);
   show('prop-card', true);
   $('prop-card').scrollTop = 0;
   if (pl) {
