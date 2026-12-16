@@ -29,7 +29,7 @@ import { Trees } from './trees.js';
 import { Shadows } from './shadows.js';
 import { PerformanceDiagnostics } from './perf-diagnostics.js';
 import { recordPhase } from './perf-metrics.js';
-import {bindPropertySheet,taxDistribution} from './property-sheet.js';
+import {bindPropertySheet} from './property-sheet.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = HAZE; // the sky's horizon haze (src/look.js)
@@ -605,10 +605,8 @@ function propertySection(title,body,open=false){
  return body?`<details class="property-section"${open?' open':''}><summary>${title}</summary><div class="property-section-content">${body}</div></details>`:'';
 }
 function propertyMetrics(p){
- const split=taxDistribution(p.x,tax.provShare(p.n));
- const splitNote=tax.failed?'Tax distribution data could not be loaded.':p.x>0?'Municipal and provincial amounts cannot be reliably inferred from the available tax records.':'No positive annual tax amount available.';
- return `<div class="property-metrics"><div><span>Assessed value${p.y?' · '+esc(p.y):''}</span><strong>${money(p.v)}</strong></div><div><span>Annual property tax</span><strong>${money2(p.x)}</strong></div></div>`+
- (split?`<div class="property-tax-breakdown property-overview"><div class="property-kicker">Tax distribution</div><div class="property-tax-track" role="img" aria-label="Municipal ${split.cityPct.toFixed(1)} percent, provincial ${split.provincePct.toFixed(1)} percent"><span style="width:${split.cityPct}%"></span><span style="width:${split.provincePct}%"></span></div><div class="property-tax-labels"><div><span class="tax-city">Municipal · ${split.cityPct.toFixed(1)}%</span><b>${money2(split.city)}</b></div><div><span class="tax-prov">Provincial · ${split.provincePct.toFixed(1)}%</span><b>${money2(split.province)}</b></div></div><small class="property-tax-note">Calculated from tax rates and levy records.</small></div>`:`<div class="property-tax-breakdown"><div class="property-kicker">Tax distribution</div><small class="property-tax-note">${splitNote}</small></div>`);
+ // Published levy only. Inferred municipal/provincial allocations are withheld pending authoritative account-level data.
+ return `<div class="property-metrics"><div><span>Assessed value${p.y?' · '+esc(p.y):''}</span><strong>${money(p.v)}</strong></div><div><span>Annual property tax</span><strong>${money2(p.x)}</strong></div></div>`;
 }
 function closeCard() {
   propertyFrame=null;
