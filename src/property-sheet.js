@@ -1,16 +1,16 @@
 // Property sheet UI helpers; no renderer or network dependency.
-export const STATES=['compact','standard','expanded'];
+export const STATES=['standard','expanded'];
 export function nextSheetState(state,dy){
  const i=STATES.indexOf(state);
  if(i<0||Math.abs(dy)<40)return state;
- return dy<0?STATES[Math.min(i+1,2)]:i===0?'dismiss':STATES[i-1];
+ return dy<0?STATES[Math.min(i+1,STATES.length-1)]:i===0?'dismiss':STATES[i-1];
 }
 export function taxDistribution(total,share){
  if(!Number.isFinite(total)||total<=0||!Number.isFinite(share)||share<0||share>1)return null;
  return {city:total*(1-share),province:total*share,cityPct:(1-share)*100,provincePct:share*100};
 }
 export function bindPropertySheet(card,handle,buttons,onChange,onDismiss){
- let state='standard',start=null,swiped=false;
+ let state='expanded',start=null,swiped=false;
  function set(next,notify=true){
   if(!STATES.includes(next))return;
   state=next;card.dataset.state=next;card.scrollTop=0;
@@ -28,7 +28,7 @@ export function bindPropertySheet(card,handle,buttons,onChange,onDismiss){
   swiped=true;const next=nextSheetState(state,dy);
   if(next==='dismiss')onDismiss();else set(next);
  });
- handle.addEventListener('click',()=>{if(swiped){swiped=false;return;}set(state==='expanded'?'compact':STATES[STATES.indexOf(state)+1]);});
- set('standard',false);
+ handle.addEventListener('click',()=>{if(swiped){swiped=false;return;}set(state==='expanded'?'standard':'expanded');});
+ set('expanded',false);
  return {set,get state(){return state;}};
 }
