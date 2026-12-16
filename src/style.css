@@ -253,3 +253,14 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 @media (prefers-reduced-motion:reduce){#prop-card:not(.hidden){animation:none;}}
 
 .property-tax-note {display:block;color:#506779;font-size:12px;line-height:1.4;margin-top:7px;}
+
+/* Focus mode: one card, two heights. Summary leaves room for the selected building. */
+#prop-card.property-focus[data-state="standard"] {max-height:min(35dvh,260px);}
+#prop-card.property-focus[data-state="standard"] .property-overview,
+#prop-card.property-focus[data-state="standard"] .property-extra {display:none;}
+#prop-card .property-expand {display:none;}
+#prop-card.property-focus[data-state="standard"] .property-expand {display:block;width:100%;min-height:44px;background:#102741;color:white;border-radius:12px;margin:0 0 4px;box-shadow:none;}
+#prop-card.property-focus[data-state="standard"] .property-sheet-tools {padding:0;}
+#prop-card.property-focus[data-state="standard"] .property-metrics {padding:4px 0 8px;}
+@media (max-width:699px) and (max-height:520px){#prop-card.property-focus[data-state="standard"]{max-height:43dvh;}}
+@media (min-width:700px){#prop-card.property-focus[data-state="standard"]{max-height:55vh;}}
