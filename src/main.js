@@ -594,12 +594,16 @@ async function startProperty() {
   showHint(mode === 'map');
 }
 let propertyFrame=null;
+let propertyReturn=null;
+function refocusProperty(){
+ if(propertyFrame&&!$('prop-card').classList.contains('hidden')&&propertySheet.state==='standard') frameSelection(propertyFrame,{dist:85,tilt:Math.PI*48/180,fit:true});
+}
 const propertySheet=bindPropertySheet($('prop-card'),$('prop-handle'),[...$('prop-card').querySelectorAll('[data-sheet-state]')],()=>{
- if(propertyFrame&&!$('prop-card').classList.contains('hidden'))frameSelection(propertyFrame,Infinity);
-},closeCard);
-$('prop-close').addEventListener('click', closeCard);
+ refocusProperty();
+},()=>closeCard(true));
+$('prop-close').addEventListener('click',()=>closeCard(true));
 $('prop-body').addEventListener('toggle',e=>{
- if(e.target.tagName==='DETAILS'&&propertyFrame&&!$('prop-card').classList.contains('hidden'))frameSelection(propertyFrame,Infinity);
+ // Expanding content must not zoom the map away from the property.
 },true);
 function propertySection(title,body,open=false){
  return body?`<details class="property-section"${open?' open':''}><summary>${title}</summary><div class="property-section-content">${body}</div></details>`:'';
@@ -608,8 +612,11 @@ function propertyMetrics(p){
  // Published levy only. Inferred municipal/provincial allocations are withheld pending authoritative account-level data.
  return `<div class="property-metrics"><div><span>Assessed value${p.y?' · '+esc(p.y):''}</span><strong>${money(p.v)}</strong></div><div><span>Annual property tax</span><strong>${money2(p.x)}</strong></div></div>`;
 }
-function closeCard() {
+function closeCard(restore=false) {
+  const previous=propertyReturn; propertyReturn=null;
+  if(restore && previous) startFly(previous.target,previous.position);
   propertyFrame=null;
+  $('prop-card').classList.remove('property-focus');
   show('prop-card', false);
   parcels.clearHighlight();
   bulk.showDeal(null);
@@ -623,6 +630,7 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
     toast('No property record here (streets and water have none).');
     return;
   }
+  if(!propertyReturn) propertyReturn={target:controls.target.clone(),position:camera.position.clone()};
   const p = hit.parcel;
   // with the tax layer on, the lot stands raised (and buildings are hidden): sparkle its top instead
   const bar = tax.barOf(p.n);
@@ -635,6 +643,7 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
   let html = `<div class="property-kicker">Property assessment</div><h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
   if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}${isVacant(p.d) ? ' <span class="tag-vacant">Vacant land</span>' : ''}</div>`;
   html += propertyMetrics(p);
+  html += '<button type="button" class="property-expand">View property details ↑</button>';
   html += `<div class="property-overview property-last-sale"><span>Last recorded sale</span><strong>${p.s?money(p.s):'—'}</strong>${p.s&&p.t?`<small>${niceDate(p.t)}</small>`:''}</div>`;
   html += '<div class="property-extra">';
   html += propertySection('Property details',`<dl>${rows.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`+mapButtons(p,x,z),true);
@@ -654,7 +663,9 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
   const date = parcels.data.generated ? ` Data downloaded ${parcels.data.generated.slice(0, 10)}.` : '';
   html += `<div class="src">Source: Service New Brunswick property assessment, Open Government Licence – New Brunswick.${date}</div>`;
   $('prop-body').innerHTML = html+'</div>';
-  propertySheet.set('expanded',false);
+  $('prop-card').classList.add('property-focus');
+  propertySheet.set('standard',false);
+  $('prop-body').querySelector('.property-expand').addEventListener('click',()=>propertySheet.set('expanded'));
   for (const a of $('prop-body').querySelectorAll('a.bulk-go')) a.addEventListener('click', (e) => { e.preventDefault(); goToPan(a.dataset.pan); });
   // outline the rest of this lot's newest bulk deal
   bulk.showDeal(bulkDealsOf(p, hit.units)[0]?.i ?? null);
@@ -671,14 +682,16 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
   const lotBox = new THREE.Box3().setFromPoints(pts);
   if (Math.max(lotBox.max.x - lotBox.min.x, lotBox.max.z - lotBox.min.z) > LARGE_LOT) pts = [new THREE.Vector3(x, ground.heightAt(x, z), z)];
   // the building's (or raised tax lot's) top too, unless it's very tall: then just its footprint
-  if (building) {
-    const gy = ground.heightAt(building.ring[0][0], building.ring[0][1]);
-    const top = building.top - gy > 120 ? gy : building.top;
-    for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, top, bz));
+  if (building?.ring?.length && !bar) {
+    pts=[];
+    for (const [bx,bz] of building.ring) {
+      pts.push(new THREE.Vector3(bx,ground.heightAt(bx,bz),bz));
+      if(Number.isFinite(building.top)) pts.push(new THREE.Vector3(bx,building.top,bz));
+    }
   }
   if (following) setFollowing(false);
   propertyFrame=pts;
-  frameSelection(pts, closer);
+  refocusProperty();
 }
 
 // ---------- development projects (🗂 Layers > Development projects, and 🔍 Search) ----------
@@ -937,7 +950,7 @@ function openArea() {
   }
   const card = $('prop-card').getBoundingClientRect();
   // (from its height, not its on-screen top: the card may still be sliding up)
-  if (!card.width) { /* no card open (a street from search): the whole screen below the top bar */ } else if (card.width > W * 0.6) a.bottom = Math.min(a.bottom, H - $('prop-card').offsetHeight); // phone: card along the bottom
+  if (!card.width) { /* no card open (a street from search): the whole screen below the top bar */ } else if (card.width > W * 0.6) a.bottom = Math.min(a.bottom, $('prop-card').offsetTop); // phone: card along the bottom
   else a.right = Math.min(a.right, card.left); // wide screen: card on the right
   const m = 18; // breathing room around the selection
   return { left: a.left + m, top: a.top + m, right: a.right - m, bottom: a.bottom - m, W, H };
@@ -976,8 +989,8 @@ function frameSelection(pts, closer = Infinity) {
   const v = new THREE.Vector3();
   // zooming out is only to fit the selection, and gently: never more than 1.5 times further than
   // now, and not at all with the tax layer on (its raised lots are tall; you'd have to zoom back in)
-  const maxDist = typeof closer === 'object' ? dist : tax.visible ? dist : Math.min(controls.maxDistance, Math.max(dist * 1.5, 120));
-  for (let i = 0; i < 4; i++) {
+  const maxDist = typeof closer === 'object' ? (closer.fit?Math.min(controls.maxDistance,Math.max(dist,1200)):dist) : tax.visible ? dist : Math.min(controls.maxDistance, Math.max(dist * 1.5, 120));
+  for (let i = 0; i < 6; i++) {
     // pan so the middle of the selection lands in the middle of the open area
     flyCam.position.copy(target).addScaledVector(dir, dist);
     flyCam.lookAt(target);
@@ -1002,7 +1015,7 @@ function frameSelection(pts, closer = Infinity) {
     let scale = minX === Infinity ? 1.5
       : Math.max((maxX - minX) / (area.right - area.left), (maxY - minY) / (area.bottom - area.top));
     if (behind) scale = Math.max(scale, 1.3);
-    if (scale <= 1 || dist >= maxDist) break;
+    if (scale <= 1 || dist >= maxDist || i===5) break;
     dist = Math.min(maxDist, dist * scale * 1.05);
   }
   startFly(target, target.clone().addScaledVector(dir, dist));
