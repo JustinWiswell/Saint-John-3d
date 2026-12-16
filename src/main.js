@@ -594,9 +594,10 @@ async function startProperty() {
   showHint(mode === 'map');
 }
 let propertyFrame=null;
+let propertyFocusDistance=85;
 let propertyReturn=null;
 function refocusProperty(){
- if(propertyFrame&&!$('prop-card').classList.contains('hidden')&&propertySheet.state==='standard') frameSelection(propertyFrame,{dist:85,tilt:Math.PI*48/180,fit:true});
+ if(propertyFrame&&!$('prop-card').classList.contains('hidden')&&propertySheet.state==='standard') frameSelection(propertyFrame,{dist:propertyFocusDistance,tilt:Math.PI*48/180,fit:true});
 }
 const propertySheet=bindPropertySheet($('prop-card'),$('prop-handle'),[...$('prop-card').querySelectorAll('[data-sheet-state]')],()=>{
  refocusProperty();
@@ -680,6 +681,9 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
   // For those, frame just the tapped spot (and building), keeping the zoom; the outline still
   // shows the whole lot.
   const lotBox = new THREE.Box3().setFromPoints(pts);
+  // Preserve the close residential view; allow more site context for exceptionally large lots.
+  const lotSpan=Math.max(lotBox.max.x-lotBox.min.x,lotBox.max.z-lotBox.min.z);
+  propertyFocusDistance=Number.isFinite(lotSpan)?85+Math.min(155,Math.max(0,lotSpan-200)*0.25):85;
   if (Math.max(lotBox.max.x - lotBox.min.x, lotBox.max.z - lotBox.min.z) > LARGE_LOT) pts = [new THREE.Vector3(x, ground.heightAt(x, z), z)];
   // the building's (or raised tax lot's) top too, unless it's very tall: then just its footprint
   if (building?.ring?.length && !bar) {
