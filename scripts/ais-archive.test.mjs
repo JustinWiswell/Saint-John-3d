@@ -17,3 +17,8 @@ test('reject invalid positions and dates',()=>{
  const f=feature('digitraffic');f.geometry.coordinates=[0,0];
  assert.equal(observations({list:{features:[f]}}).length,0);
 });
+
+test('accept volunteer receiver identifiers, reject unknown and restricted sources',()=>{
+ const sources=['udp:abc','station:abc','peer:abc','mmsi:123456789','aishub','aisstream','unknown','udp:'];
+ assert.deepEqual(observations({list:{features:sources.map(feature)}}).map(r=>r.source),sources.slice(0,4));
+});
