@@ -1,3 +1,4 @@
+import { fundyLayer, updateWakes } from './fundy.js';
 import * as THREE from 'three';
 import { fetchOnce, fromPhone, prefetch, tidyStore } from './prefetch.js';
 import { compactShapes, unpack } from './packed.js';
@@ -49,7 +50,7 @@ renderer.setPixelRatio(Math.min(dpr, 2));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.Fog(SKY, 3000, 9000);
-scene.add(createSky()); // blue overhead fading to haze at the horizon, a glow round the sun
+const sky = createSky(); scene.add(sky); // blue overhead fading to haze at the horizon, a glow round the sun
 const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 15000);
 
 // cool skylight from above, warm light bounced off the ground, and a warm afternoon sun
@@ -238,6 +239,10 @@ async function load() {
   start.y = ground.heightAt(start.x, start.z);
   controls.target.copy(start);
   camera.position.set(start.x + 350, start.y + 520, start.z + 650);
+  if (new URLSearchParams(location.search).get('view') === 'harbour') {
+    controls.target.set(-345, 12, -280);
+    camera.position.set(-780, 120, 245);
+  }
   controls.update();
   camera.updateMatrixWorld();
 
@@ -862,6 +867,7 @@ $('btn-search').addEventListener('click', () => { layers.close(); if (search.ope
 // ---------- 🗂 Layers: extra things drawn on the map, switched on and off ----------
 const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), list: $('layers-list') });
 layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
+layers.add(fundyLayer(scene, sun, sky));
 layers.add(projects);
 layers.add(new VacantLayer(scene, parcels));
 layers.add(bulk);
@@ -1312,6 +1318,7 @@ renderer.setAnimationLoop(() => {
   const sea = Math.round(tides.levelAt(traffic.loaded ? traffic.now() : Date.now()) * 100) / 100;
   if (sea !== traffic.seaY) { traffic.seaY = sea; world.setTide(sea); }
   traffic.update(); // always running (does nothing until loaded)
+  updateWakes(traffic, mode === 'drive' ? camera.position : controls.target);
   ugwug.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target), traffic.loaded ? traffic.now() : Date.now(), traffic.seaY || 0, tides);
   if (traffic.loaded) {
     if (frame % (scrub ? 3 : 10) === 0) { updateTrafficClock(); updateHops(); }
