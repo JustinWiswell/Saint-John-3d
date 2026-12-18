@@ -1,0 +1,30 @@
+name: AIS archive validation
+on:
+  pull_request:
+    paths:
+      - 'scripts/ais-archive*.mjs'
+      - '.github/workflows/ais-archive-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: node --test scripts/ais-archive.test.mjs
+      - name: Inspect existing same-origin snapshot
+        run: |
+          git fetch --depth 1 origin gh-pages
+          git show FETCH_HEAD:live/ais.json > /tmp/ais.json
+          node scripts/ais-archive-collect.mjs /tmp/ais.json /tmp/ais-archive
+          cat /tmp/ais-archive/report.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ais-archive-coverage-report
+          path: /tmp/ais-archive/report.json
+          retention-days: 7

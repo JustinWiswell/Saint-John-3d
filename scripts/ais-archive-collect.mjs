@@ -1,0 +1,20 @@
+import {readFile,writeFile,rename,mkdir} from 'node:fs/promises';
+import {join} from 'node:path';
+import {observations,mergeArchive,DAY} from './ais-archive.mjs';
+const [input,dir]=process.argv.slice(2);
+if(!input||!dir) throw Error('usage: node scripts/ais-archive-collect.mjs snapshot.json archive-dir');
+const snapshot=JSON.parse(await readFile(input,'utf8'));
+const now=Date.now(),at=Date.parse(snapshot.at);
+if(!Number.isFinite(at)||at>now+60000||at<now-DAY||!Array.isArray(snapshot.list?.features)) throw Error('missing or stale AIS snapshot');
+await mkdir(dir,{recursive:true});
+const path=join(dir,'observations.json');
+let previous=[];
+try {previous=JSON.parse(await readFile(path,'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}
+if(!Array.isArray(previous))throw Error('invalid archive');
+const incoming=observations(snapshot,new Set()).filter(r=>r.t<=at);
+const rows=mergeArchive(previous,incoming,now);
+const report={at:new Date(now).toISOString(),snapshotAt:snapshot.at,accepted:incoming.length,total:rows.length,vessels:new Set(rows.map(r=>r.mmsi)).size,earliest:rows[0]?.t??null,latest:rows.at(-1)?.t??null,tracksReturned:snapshot.tracks?.length??0,sourceCounts:Object.fromEntries([...new Set(incoming.map(r=>r.source))].map(s=>[s,incoming.filter(r=>r.source===s).length])),note:'Volunteer-only; historical points lacking explicit source are excluded. Not a measure of full receiver coverage.'};
+await writeFile(path+'.tmp',JSON.stringify(rows));await rename(path+'.tmp',path);
+await writeFile(join(dir,'report.json'),JSON.stringify(report,null,2));
+await writeFile(join(dir,'README.md'),'Contains information from the Open Waters AIS volunteer database, available under the Open Database License (ODbL) 1.0. https://openwaters.io/ais/ https://opendatacommons.org/licenses/odbl/1-0/\nNormalized coordinates and timestamps, geographically filtered, deduplicated, rolling 90 days. Not for navigation.\n');
+console.log(JSON.stringify(report));
