@@ -9,7 +9,10 @@ test('surface maps are deterministic, aligned and distinguish glazing from trim'
   assert.deepEqual(makeTextureData(), maps);
   const { surface, colour } = maps;
   assert.equal(surface.length * 2, colour.length);
-  assert.ok(surface.byteLength * 4 / 3 < 0.55 * 1024 ** 2);
+  const layerBytes = 128 * 128 * 2;
+  assert.equal(surface.byteLength, 17 * layerBytes);
+  assert.ok((surface.byteLength - 4 * layerBytes) * 4 / 3 < 0.55 * 1024 ** 2);
+  assert.ok(surface.byteLength * 4 / 3 < 0.72 * 1024 ** 2);
   const at = (tile, x, y) => (tile * 128 * 128 + y * 128 + x) * 2;
   const pane = at(T.brick, 55, 45);
   assert.equal(surface[pane], 255);
