@@ -83,12 +83,12 @@ export class VacantLayer {
     this.group = new THREE.Group();
     const fg = new THREE.BufferGeometry();
     fg.setAttribute('position', new THREE.Float32BufferAttribute(fill, 3));
-    this.group.add(new THREE.Mesh(fg, onGround(new THREE.MeshBasicMaterial({
+    this.group.add(new THREE.Mesh(fg, onGround(new THREE.MeshBasicMaterial({ toneMapped: false,
       color: VACANT_COLOUR, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false,
     }))));
     const lg = new THREE.BufferGeometry();
     lg.setAttribute('position', new THREE.Float32BufferAttribute(line, 3));
-    this.group.add(new THREE.LineSegments(lg, onGround(new THREE.LineBasicMaterial({ color: 0xffa040 }))));
+    this.group.add(new THREE.LineSegments(lg, onGround(new THREE.LineBasicMaterial({ toneMapped: false, color: 0xffa040 }))));
     this.group.visible = false;
     this.scene.add(this.group);
   }

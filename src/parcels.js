@@ -128,7 +128,7 @@ export class ParcelLayer {
     lotFill(shape, pos);
     const fill = new THREE.BufferGeometry();
     fill.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    this.highlight.add(new THREE.Mesh(fill, onGround(new THREE.MeshBasicMaterial({
+    this.highlight.add(new THREE.Mesh(fill, onGround(new THREE.MeshBasicMaterial({ toneMapped: false,
       color: 0xff2bd6, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
     }))));
     this.lot = new Sparkle(this.highlight, shape, onLot);
@@ -219,7 +219,7 @@ export class Sparkle {
     }
     this.shape = shape;
     this.glowWidth = 0; // rebuilt for the current zoom in update()
-    this.glow = new THREE.Mesh(new THREE.BufferGeometry(), onGround(new THREE.MeshBasicMaterial({
+    this.glow = new THREE.Mesh(new THREE.BufferGeometry(), onGround(new THREE.MeshBasicMaterial({ toneMapped: false,
       vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     })));
     group.add(this.glow);
@@ -244,7 +244,7 @@ export class Sparkle {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(count * 3), 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(count * 4), 4));
-    this.points = new THREE.Points(geo, new THREE.PointsMaterial({
+    this.points = new THREE.Points(geo, new THREE.PointsMaterial({ toneMapped: false,
       map: sparkTexture(), size: 2, sizeAttenuation: true, vertexColors: true, transparent: true,
       depthWrite: false, blending: THREE.AdditiveBlending,
     }));

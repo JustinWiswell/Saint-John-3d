@@ -52,7 +52,7 @@ function stopDiscs(stops, heightAt, R = STOP_R) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setAttribute('centre', new THREE.Float32BufferAttribute(ctr, 3));
-  const m = new THREE.MeshBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+  const m = new THREE.MeshBasicMaterial({ toneMapped: false, vertexColors: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
   // Painted flat on the street at its real size up close; seen from further off, each disc grows
   // about its own centre so it never shrinks below about 7 px across.
   m.onBeforeCompile = (sh) => {
@@ -345,7 +345,7 @@ export class BusFleet {
     // Drawn without a depth test, straight after the streets and before buildings and vehicles
     // (opaque, by render order): buildings still cover the line, but the street surface and the
     // ground under it never can, so it doesn't break up into dashes on phones.
-    const m = new LineMaterial({ color: this.data.routes[r]?.c || '#1b4a8d', linewidth: px, depthTest: false, depthWrite: false });
+    const m = new LineMaterial({ toneMapped: false, color: this.data.routes[r]?.c || '#1b4a8d', linewidth: px, depthTest: false, depthWrite: false });
     m.resolution.set(window.innerWidth, window.innerHeight);
     this.lineMats.add(m);
     const mesh = new LineSegments2(g, m);

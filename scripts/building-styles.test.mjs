@@ -163,7 +163,7 @@ test('a row of houses: one building, each house painted its own colour, windows 
   const ring = [[0, 0], [0, 10], [10, 10], [20, 10], [20, 0], [10, 0]];
   const houses = [0, 0, 1, 1, 1, 0];
   addKitBuilding(b, ring, [], { bottom: 0, top: 9, base: 0, style: 'w', hash: 11, houses });
-  const front = b.v.filter((p) => p.tile === STYLES.w.wall && Math.abs(p.z - 10) < 1e-9);
+  const front = b.v.filter((p) => (p.tile & 15) === STYLES.w.wall && Math.abs(p.z - 10) < 1e-9);
   const left = front.filter((p) => p.x < 10 - 1e-9).map((p) => p.c.join());
   const right = front.filter((p) => p.x > 10 + 1e-9).map((p) => p.c.join());
   assert.ok(left.length && right.length);
