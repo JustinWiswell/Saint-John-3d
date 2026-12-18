@@ -93,6 +93,9 @@ jobs:
       # the app adds them back up, nothing lost). map.json about 37% smaller over the wire.
       - run: node scripts/pack-data.mjs dist/data
 
+      # Experimental only: bake the downtown road tile before fingerprinting.
+      - run: node scripts/bake-road-poc.mjs dist/data
+
       # Fingerprints of the data files, so phones keep the data between visits and download only
       # what changed (src/prefetch.js). Must come last: it fingerprints the files as published.
       - run: node scripts/data-version.mjs dist/data
