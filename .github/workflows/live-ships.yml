@@ -55,9 +55,17 @@ jobs:
       - name: DP World berth schedule and the port's daily report (every 3 hours)
         id: dpw
         run: |
-          # On the schedule, only in the first run of every third hour; always on manual and PR runs.
-          if [ "${{ github.event_name }}" = schedule ] && { [ $(( 10#$(date -u +%H) % 3 )) -ne 0 ] || [ $(( 10#$(date -u +%M) )) -ge 15 ]; }; then
-            echo "Not this run."; exit 0
+          # On the schedule, only when the last copy of either is about 3 hours old or more; always on
+          # manual and PR runs. (It used to go by the clock, the first run of every third hour, but
+          # GitHub only runs this "every 15 minutes" schedule 4 or 5 times a day, at random-ish times,
+          # so that slot was almost never hit: DP World's list went 4 days without a refresh, Dec 2026.)
+          if [ "${{ github.event_name }}" = schedule ]; then
+            age=$(node -e '
+              const p = JSON.parse(require("fs").readFileSync("prev.json", "utf8"));
+              const t = (s) => Date.parse(s) || 0;
+              console.log(Math.round((Date.now() - Math.min(t(p.dpworldFetched), t(p.reportFetched))) / 60000));' || echo 99999)
+            echo "Oldest schedule copy: ${age} min."
+            if [ "$age" -lt 170 ]; then echo "Fresh enough; not this run."; exit 0; fi
           fi
           mkdir -p /tmp/dpw && cd /tmp/dpw && npm init -y >/dev/null && npm i --silent --no-audit --no-fund playwright@1 >/dev/null 2>&1 \
             && npx playwright install --with-deps chromium >/dev/null 2>&1 || { echo "Playwright install failed"; exit 0; }
