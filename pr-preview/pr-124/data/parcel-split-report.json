@@ -13,7 +13,7 @@
   "records": {
     "jsonBytes": 2508673,
     "gzipBytes": 471591,
-    "brotliBytes": 418843
+    "brotliBytes": 418844
   },
   "exactRoundTrip": true,
   "parcels": 25917,
