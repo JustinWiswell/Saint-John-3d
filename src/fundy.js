@@ -2,6 +2,8 @@
 import { Vector4 } from 'three';
 
 export const fundy = { value: 1, glsl: 'float' };
+// Shared by the sky, water, building kit and camera. The comparison never changes geometry.
+export const daylight = { value: 1, glsl: 'float' };
 export const maxWakes = 4;
 export const sterns = Array.from({ length: maxWakes }, () => new Vector4());
 export const wakes = Array.from({ length: maxWakes }, () => new Vector4());
@@ -35,22 +37,38 @@ export function updateWakes(traffic, focus) {
   }
 }
 
+const classic = { sun: 0xfff1dc, direct: 2.1, sky: 0xdde8f6, fill: 1.85, horizon: 0xd3dee6, zenith: 0x5f93cf };
+const afternoon = { sun: 0xffdbac, direct: 2.65, sky: 0xc9e1ff, fill: 1.54, horizon: 0xe6e0d8, zenith: 0x417fb6 };
+const clear = { sun: 0xfff0db, direct: 2.48, sky: 0xbcd9ff, fill: 1.13, horizon: 0x9fbfd7, zenith: 0x2361a1 };
+
 export function fundyLayer(scene, sun, sky) {
   const ambient = scene.children.find(o => o.isHemisphereLight);
-  function setVisible(on) {
-    fundy.value = +on;
-    sun.color.set(on ? 0xffdbac : 0xfff1dc);
-    sun.intensity = on ? 2.65 : 2.1;
-    ambient.color.set(on ? 0xc9e1ff : 0xdde8f6);
-    ambient.intensity = on ? 1.54 : 1.85;
-    scene.fog.color.set(on ? 0xe6e0d8 : 0xd3dee6);
+  let enhanced = true;
+  function apply() {
+    daylight.value = fundy.value && enhanced ? 1 : 0;
+    const p = !fundy.value ? classic : enhanced ? clear : afternoon;
+    sun.color.set(p.sun);
+    sun.intensity = p.direct;
+    ambient.color.set(p.sky);
+    ambient.intensity = p.fill;
+    scene.fog.color.set(p.horizon);
     scene.background.copy(scene.fog.color);
     sky.material.uniforms.haze.value.copy(scene.fog.color);
-    sky.material.uniforms.zenith.value.set(on ? 0x417fb6 : 0x5f93cf);
+    sky.material.uniforms.zenith.value.set(p.zenith);
+  }
+  function setVisible(on) {
+    fundy.value = +on;
+    apply();
     try { localStorage.setItem('fundy', on ? 'on' : 'off'); } catch { /* private browsing */ }
   }
-  setVisible(localStorage.getItem('fundy') !== 'off');
+  const compare = new URLSearchParams(location.search).get('compare') === '1';
+  fundy.value = +(compare || localStorage.getItem('fundy') !== 'off');
+  apply();
   return { id: 'fundy', setting: true, label: 'Fundy light', swatch: '#247d85',
     note: () => 'Simulated sky and AIS wakes · tilt up to hide lot lines',
-    isOn: () => !!fundy.value, setVisible };
+    isOn: () => !!fundy.value, setVisible,
+    comparison: compare && { id: 'daylight', setting: true, label: 'Clear daylight', swatch: '#366aa0',
+      note: () => 'Compare lighting and materials with the first Fundy preview',
+      isOn: () => !!daylight.value,
+      setVisible(on) { fundy.value = 1; enhanced = on; apply(); } } };
 }

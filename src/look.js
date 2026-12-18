@@ -1,4 +1,4 @@
-import { fundy, sterns, wakes, maxWakes, count } from './fundy.js';
+import { daylight, fundy, sterns, wakes, maxWakes, count } from './fundy.js';
 // The natural look: a soft architectural model in real daylight.
 //
 // - one sun for everything (the lights in main.js, the hill shading baked into the ground in
@@ -22,7 +22,7 @@ const ZENITH = 0x5f93cf;
 export function createSky() {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
-      fundy, lookT: lookTime, cloudTex: { value: grainTexture() },
+      daylight, fundy, lookT: lookTime, cloudTex: { value: grainTexture() },
       zenith: { value: new THREE.Color(ZENITH) },
       haze: { value: new THREE.Color(HAZE) },
       sunDir: { value: SUN },
@@ -35,12 +35,12 @@ export function createSky() {
         gl_Position.z = gl_Position.w * 0.99999; // always behind everything
       }`,
     fragmentShader: /* glsl */ `
-      uniform float fundy, lookT; uniform sampler2D cloudTex; uniform vec3 zenith; uniform vec3 haze; uniform vec3 sunDir;
+      uniform float fundy, lookT, daylight; uniform sampler2D cloudTex; uniform vec3 zenith; uniform vec3 haze; uniform vec3 sunDir;
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
         float up = clamp(d.y, 0.0, 1.0);
-        vec3 c = mix(haze, zenith, pow(up, 0.55));
+        vec3 c = mix(haze, zenith, pow(up, mix(0.55, 0.38, daylight)));
         float s = max(dot(d, sunDir), 0.0);
         c += vec3(1.0, 0.92, 0.78) * (pow(s, 8.0) * 0.18 + pow(s, 300.0) * 0.6);
         if (fundy > 0.5) {
@@ -51,7 +51,7 @@ export function createSky() {
           float detail = texture2D(cloudTex, uv * 2.7).b;
           float edge = bank + 0.24 * (detail - 0.5);
           vec3 cloud = mix(vec3(1.,0.92,0.81), vec3(0.51,0.62,0.73), smoothstep(0.50,0.78,edge));
-          c = mix(c, cloud, smoothstep(0.48,0.67,edge) * smoothstep(0.035,0.29,up) * 0.88);
+          c = mix(c, cloud, smoothstep(0.48,0.67,edge + daylight * 0.045) * smoothstep(0.035,0.29,up) * 0.88);
           c += vec3(1.,0.65,0.32) * pow(s,32.) * 0.25;
         }
         gl_FragColor = vec4(c, 1.0);
@@ -197,7 +197,7 @@ const wakeFragment = /* glsl */ `
 export function waterLook(material, tidal = false) {
   const grain = grainTexture();
   patch(material, tidal ? 'fundy' : 'water', {
-    fundy,
+    fundy, daylight,
     grainMap: { value: grain, glsl: 'sampler2D' },
     lookT: lookTime,
     sunDir: { value: SUN, glsl: 'vec3' },
@@ -220,8 +220,12 @@ export function waterLook(material, tidal = false) {
         vec3 water = mix(vec3(0.012,0.073,0.108),vec3(0.043,0.26,0.265),clamp(swell + rip*0.32,0.,1.));
         water *= 1.16 - 0.43 * smoothstep(0.36,0.65,bank);
         vec3 reflection = mix(vec3(0.19,0.43,0.66),vec3(1.,0.81,0.63),sky);
+        if (daylight > 0.5) {
+          water *= vec3(0.53, 0.46, 0.62);
+          reflection = mix(vec3(0.045,0.14,0.30), vec3(0.38,0.56,0.68), sky);
+        }
         float glint = max(0.,dot(ray,sunDir));
-        diffuseColor.rgb = mix(water,reflection,0.085 + 0.53 * sky * sky);
+        diffuseColor.rgb = mix(water,reflection,0.085 + mix(0.53,0.32,daylight) * sky * sky);
         diffuseColor.rgb += vec3(1.,0.76,0.43) * (0.29*pow(glint,12.) + 1.5*pow(glint,180.));
         ${tidal ? wakeFragment : ''}
       } else {
@@ -265,10 +269,10 @@ export function buildingLook(material) {
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lum) * vec3(1.04, 1.0, 0.95), 0.16) * 1.06;
+          if (daylight < 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lum) * vec3(1.04, 1.0, 0.95), 0.16) * 1.06;
           diffuseColor.rgb *= mix(0.6, 1.0, smoothstep(0.0, 4.0, vAbove));
         }`);
   };
   material.customProgramCacheKey = () => `${prevKey}|bldlook`;
-  return patch(material, 'cloud-shade', { fundy, lookT: lookTime, grainMap: { value: grainTexture(), glsl: 'sampler2D' } }, cloudShade);
+  return patch(material, 'cloud-shade', { daylight, fundy, lookT: lookTime, grainMap: { value: grainTexture(), glsl: 'sampler2D' } }, cloudShade);
 }
