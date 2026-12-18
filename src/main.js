@@ -27,7 +27,7 @@ import { BusStopsPanel } from './bus-card.js';
 import { ProjectsLayer } from './projects.js';
 import mapConfig from '../map.config.json';
 import { HAZE, SUN, createSky, lookTime } from './look.js';
-import { NightLayer, installNightToneMapping, nightSetting } from './night.js';
+import { NightLayer, installNightToneMapping } from './night.js';
 import { Trees } from './trees.js';
 import { Shadows } from './shadows.js';
 import { PerformanceDiagnostics } from './perf-diagnostics.js';
@@ -863,10 +863,9 @@ $('btn-search').addEventListener('click', () => { layers.close(); if (search.ope
 // ---------- 🗂 Layers: extra things drawn on the map, switched on and off ----------
 const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), list: $('layers-list') });
 layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
+// Fundy light and night are always on (the time ribbon drives them): not in Layers (Justin, Dec 18)
 const coastalLight = fundyLayer(scene, sun, sky);
-layers.add(coastalLight);
 const nightLayer = new NightLayer({ scene, renderer, sun, sky, world, traffic, ground, camera });
-layers.add(nightSetting(nightLayer));
 if (coastalLight.comparison) layers.add(coastalLight.comparison);
 layers.add(projects);
 layers.add(new VacantLayer(scene, parcels));

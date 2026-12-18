@@ -61,13 +61,41 @@ function mergeCorners(geo) {
   return g;
 }
 
+/**
+ * A crown with a trunk under it, as one shape (no extra draw call): the trunk is a thin
+ * four-sided post from `down` below the crown's base up into the crown, marked by a `bark`
+ * attribute (1) so the shader paints it brown instead of the tree's green. Sizes are in the
+ * crown's own units (the instance scale stretches both alike).
+ */
+function withTrunk(crown, r, down, up) {
+  const c = crown.attributes.position;
+  const pos = Array.from(c.array);
+  const idx = Array.from(crown.index.array);
+  const bark = new Array(c.count).fill(0);
+  const s = pos.length / 3;
+  for (const y of [-down, up]) for (const [x, z] of [[-r, -r], [r, -r], [r, r], [-r, r]]) { pos.push(x, y, z); bark.push(1); }
+  for (let k = 0; k < 4; k++) {
+    const a = s + k; const b = s + ((k + 1) % 4); const c2 = s + 4 + ((k + 1) % 4); const d = s + 4 + k;
+    idx.push(a, c2, b, a, d, c2); // outward faces
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(pos.length).fill(0), 3)); // flat shading ignores it
+  g.setAttribute('bark', new THREE.Float32BufferAttribute(bark, 1));
+  g.setIndex(idx);
+  return g;
+}
+
 function crownGeometries() {
   // leafy: a rough ball; spruce: a five-sided cone, each with its base at y = 0
-  // indexed (shared corners: 12 and 6 per tree), shaded flat by the material
-  const leafy = mergeCorners(new THREE.IcosahedronGeometry(1, 0));
-  leafy.translate(0, 1, 0);
-  const spruce = mergeCorners(new THREE.ConeGeometry(1, 1, 5, 1, true));
-  spruce.translate(0, 0.5, 0);
+  // indexed (shared corners: 12 and 6 per tree), shaded flat by the material; each with a trunk
+  // reaching down to the ground (leafy crowns sit 1.5-3 m up, cones 1.2 m: see makeCell)
+  const ball = mergeCorners(new THREE.IcosahedronGeometry(1, 0));
+  ball.translate(0, 1, 0);
+  const leafy = withTrunk(ball, 0.035, 1.15, 0.6);
+  const cone = mergeCorners(new THREE.ConeGeometry(1, 1, 5, 1, true));
+  cone.translate(0, 0.5, 0);
+  const spruce = withTrunk(cone, 0.045, 0.16, 0.25);
   return { leafy, spruce };
 }
 
@@ -83,8 +111,9 @@ export class Trees {
     const mat = new THREE.MeshLambertMaterial({ flatShading: true });
     mat.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float rank;')
+        .replace('#include <common>', '#include <common>\nattribute float rank;\nattribute float bark;\nvarying float vBark;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vBark = bark;
           {
             vec3 at = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
             float d = distance(at, cameraPosition);
@@ -93,8 +122,11 @@ export class Trees {
               : max(0.0, ${MIN_SHARE.toFixed(3)} * (1.0 - (d - ${THIN.toFixed(1)}) / ${(GONE - THIN).toFixed(1)}));
             transformed *= clamp((share - rank) / ${SOFT.toFixed(2)}, 0.0, 1.0);
           }`);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vBark;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\nif (vBark > 0.5) diffuseColor.rgb = vec3(0.1, 0.07, 0.045); // the trunk: bark, not leaves');
     };
-    mat.customProgramCacheKey = () => 'trees-lod';
+    mat.customProgramCacheKey = () => 'trees-lod-trunk';
     this.mat = mat;
   }
 
