@@ -925,6 +925,11 @@ export class TrafficLayer {
     if (t >= Math.max(r.max, Date.now()) - 1000) return 1;
     return 0;
   }
+  /** Put the sim clock at time ms (the ribbon keeps it inside the range). Keeps the speed. */
+  setTime(ms) {
+    this.anchorSim = ms;
+    this.anchorReal = Date.now();
+  }
   setSpeed(x) {
     this.anchorSim = this.now();
     this.anchorReal = Date.now();

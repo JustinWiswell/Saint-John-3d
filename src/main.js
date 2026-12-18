@@ -12,7 +12,7 @@ import { VehicleSparkle } from './vehicle-sparkle.js';
 import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './maplink.js';
 import { TrafficLayer } from './traffic.js';
 import { Tides } from './tides.js';
-import { createTelegraph } from './telegraph.js';
+import { createTimeRibbon } from './time-ribbon.js';
 import { localSeconds } from './traffic-sim.js';
 import { NeighbourhoodLabels } from './labels.js';
 import { Gulls } from './gulls.js';
@@ -321,23 +321,27 @@ function startTraffic() {
     trafficLoading = Promise.all([traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`), tidesLoading])
       .then(() => {
         try { scene.add(buildLandmarkBridges(mapConfig.landmarkBridges?.list, mapOrigin, 'rail')); } catch (err) { console.warn('No rail bridge steelwork', err); }
-        traffic.startAis(mapOrigin)?.then(() => updateTrafficClock()); traffic.ais?.onChange(() => { buildShipEvents(); updateHops(); }); traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', (traffic.realCalls || []).some((c) => traffic.range && c.arrive >= localSeconds(traffic.range.min) && c.arrive <= localSeconds(traffic.range.max))); return true; })
+        traffic.startAis(mapOrigin)?.then(() => updateTrafficClock()); traffic.ais?.onChange(() => buildShipEvents()); traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); ribbon.draw(); show('btn-cruise', (traffic.realCalls || []).some((c) => traffic.range && c.arrive >= localSeconds(traffic.range.min) && c.arrive <= localSeconds(traffic.range.max))); return true; })
       .catch((err) => { console.warn('No traffic data', err); trafficLoading = null; return false; });
   }
   return trafficLoading;
 }
-// Time: a ship's engine-order telegraph (see telegraph.js). Push the lever towards AHEAD and time
-// runs forward, towards ASTERN and it runs back; let go and it springs back to STOP (real time) from
-// wherever time got to. Tap the clock to come back to now.
-let scrub = false; // the lever is held
-createTelegraph($('telegraph'), {
-  onSpeed: (x) => { traffic.setSpeed(x); lastClock = ''; updateTrafficClock(); },
-  onHold: (on) => { scrub = on; lastClock = ''; updateTrafficClock(); },
-});
-const scrubLabel = (x) => (x >= 3600 ? `${(x / 3600).toFixed(x >= 36000 ? 0 : 1)} h/s` : x >= 60 ? `${Math.round(x / 60)} min/s` : `${Math.round(x)}×`);
-// Ship hops, like chapter skips on a video: jump to the next (or previous) real ship arrival or
-// departure, from the port's schedules and live AIS, and follow that ship.
+// Time: the ribbon (see time-ribbon.js). Drag the strip under the needle to move through time,
+// flick it to coast, pinch for hours or days; play/pause, a speed chip and LIVE above it. Ship
+// arrivals and sailings are pins on it: tap one to hop there and follow the ship.
+let scrub = false; // the ribbon is being dragged, coasting, or playing fast
 let shipEvents = [];
+const ribbon = createTimeRibbon($('time-ribbon'), {
+  now: () => traffic.now(),
+  setTime: (ms) => traffic.setTime(ms),
+  setSpeed: (x) => { if (x !== traffic.speed) traffic.setSpeed(x); },
+  range: () => traffic.range,
+  tideAt: (ms) => (tides.info(ms) ? tides.levelAt(ms) : null),
+  events: () => shipEvents.map((e) => ({ ms: traffic.localToMs(e.t), name: shortShip(e.c.ship), arrive: e.verb === 'docks', tap: () => hopTo(e) })),
+  onActive: (on) => { scrub = on; lastClock = ''; },
+});
+// Ship hops, like chapter skips on a video: jump to a real ship arrival or departure, from the
+// port's schedules and live AIS, and follow that ship.
 const HOP_LEAD = { docks: 20 * 60, sails: 5 * 60 }; // land a little before, to watch it happen
 const hopAt = (e) => e.t - HOP_LEAD[e.verb];
 function buildShipEvents() {
@@ -352,43 +356,27 @@ function buildShipEvents() {
   const rg = traffic.range;
   shipEvents = rg ? shipEvents.filter((e) => hopAt(e) >= localSeconds(rg.min) && e.t <= localSeconds(rg.max)) : [];
   shipEvents.sort((p, q) => hopAt(p) - hopAt(q));
-  show('hop-row', shipEvents.length > 0);
 }
-const nextHop = (t) => shipEvents.find((e) => hopAt(e) > t + 30);
-const prevHop = (t) => { for (let k = shipEvents.length - 1; k >= 0; k--) if (hopAt(shipEvents[k]) < t - 30) return shipEvents[k]; return null; };
 // "CMA CGM SURABAYA" -> "CMA CGM Surabaya": short words stay as initials, the rest title case
 const shipName = (n) => (n === n.toUpperCase() ? n.split(' ').map((w) => (w.length <= 3 ? w : w[0] + w.slice(1).toLowerCase())).join(' ') : n);
-function inWords(sec) {
-  const s = Math.abs(sec);
-  const w = s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : s < 48 * 3600 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`;
-  return sec >= 0 ? `in ${w}` : `${w} ago`;
-}
-let hopText = '';
-function updateHops() {
-  if (!shipEvents.length) return;
-  const t = localSeconds(traffic.now());
-  const e = nextHop(t);
-  const txt = e ? `${shipName(e.c.ship)} ${e.verb} ${inWords(e.t - t)} ›` : 'No more ships on the schedule';
-  if (txt !== hopText) { $('hop-next').textContent = txt; hopText = txt; }
-  $('hop-next').disabled = !e;
-  $('hop-prev').disabled = !prevHop(t);
-}
+// for the ribbon's pins: "MSC Zonda III" -> "Zonda III", "Livorno Express" -> "Livorno Expr…"
+const shortShip = (n) => {
+  const s = shipName(n).replace(/^(MSC|CMA CGM|MV|MT|MS|M\/V)\s+/i, '');
+  return s.length > 13 ? `${s.slice(0, 12).trim()}…` : s;
+};
 function hopTo(e) {
   if (!e) return;
   traffic.setSpeed(1);
   traffic.jumpTo(hopAt(e));
   traffic.update();
+  ribbon.playOn();
   const ship = traffic.vehicles.find((v) => v.state?.c === e.c);
   if (ship) follow(ship, true);
   lastClock = '';
   updateTrafficClock();
-  updateHops();
 }
-$('hop-next').addEventListener('click', () => hopTo(nextHop(localSeconds(traffic.now()))));
-$('hop-prev').addEventListener('click', () => hopTo(prevHop(localSeconds(traffic.now()))));
 $('traffic-time').addEventListener('click', () => {
-  traffic.setSpeed(1);
-  traffic.resetToNow();
+  ribbon.goLive();
   lastClock = '';
   updateTrafficClock();
 });
@@ -548,27 +536,22 @@ $('btn-cruise').addEventListener('click', () => {
   if (!c) return;
   traffic.jumpTo(c.arrive - 20 * 60);
   traffic.update();
+  ribbon.playOn();
   const ship = traffic.vehicles.find((v) => v.state?.c === c);
   if (ship) follow(ship, true);
   const day = new Date(c.arrive * 1000).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-  toast(`${day}: ${c.ship} (${c.line}) on the port's cruise schedule. Tap 🛳 for the next one, or the clock to come back to now.`, 5000);
+  toast(`${day}: ${c.ship} (${c.line}) on the port's cruise schedule. Tap 🛳 for the next one, or LIVE to come back to now.`, 5000);
 });
 let lastClock = '';
 function updateTrafficClock() {
   const d = new Date(traffic.now());
   let txt = d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
   if (offToday()) txt = `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${txt}`;
-  const live = !scrub && Math.abs(traffic.now() - Date.now()) < 90000;
-  const edge = scrub ? traffic.atLimit() : 0;
-  const rg = traffic.range;
-  const what = (edge > 0 ? rg?.tideEnd : rg?.tideStart) ? 'tide predictions' : 'ship data';
-  if (scrub && !traffic.range) txt = 'No ship data to move through';
-  else if (edge) txt = `${edge > 0 ? 'End' : 'Start'} of ${what} · ${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
-  else if (scrub) txt = `${scrubLabel(Math.abs(traffic.speed))} · ${offToday() ? `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ` : ''}${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
-  else if (!live) txt = `${txt} ↺`; // not now: tap to come back
+  const live = !scrub && traffic.speed === 1 && Math.abs(traffic.now() - Date.now()) < 90000;
+  if (!live) txt = `${txt} ↺`; // not now: tap to come back
   // the tide height (above chart datum, like the tide tables), rising or falling
   const tide = tides.info(traffic.now());
-  if (tide && !(scrub && !traffic.range)) txt = `${txt} · tide ${tide.m.toFixed(1)} m${tide.rising == null ? '' : tide.rising ? ' ↑' : ' ↓'}`;
+  if (tide) txt = `${txt} · tide ${tide.m.toFixed(1)} m${tide.rising == null ? '' : tide.rising ? ' ↑' : ' ↓'}`;
   $('traffic-time').classList.toggle('live', live);
   if (txt !== lastClock) { $('traffic-time').textContent = txt; lastClock = txt; }
 }
@@ -1342,7 +1325,8 @@ renderer.setAnimationLoop(() => {
   nightLayer.update(traffic.loaded ? traffic.now() : Date.now(), mode === 'drive' ? camera.position : controls.target);
   ugwug.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target), traffic.loaded ? traffic.now() : Date.now(), traffic.seaY || 0, tides);
   if (traffic.loaded) {
-    if (frame % (scrub ? 3 : 10) === 0) { updateTrafficClock(); updateHops(); }
+    if (scrub || frame % 10 === 0) ribbon.draw();
+    if (frame % (scrub ? 3 : 10) === 0) updateTrafficClock();
   }
   if (following && mode === 'map') followVehicle();
   if (following && frame % 10 === 0) updateCard();

@@ -39,11 +39,7 @@
         <button id="btn-drive" class="secondary" aria-label="Drive a car">🚗 Drive</button>
       </div>
       <div id="time-bar" class="hidden">
-        <div id="hop-row" class="hidden">
-          <button id="hop-prev" aria-label="Previous ship arrival or departure">‹</button>
-          <button id="hop-next" aria-label="Next ship arrival or departure"></button>
-        </div>
-        <div id="telegraph"></div>
+        <div id="time-ribbon"></div>
       </div>
     </div>
 
@@ -133,10 +129,11 @@
 
           <h3>⏱ Time</h3>
           <ul>
-            <li>Push the <b>telegraph lever</b> toward AHEAD to fast-forward or ASTERN to rewind. Further means faster. Let go and it springs back to STOP and runs in real time.</li>
-            <li>The <span class="pill">next ship docks in… ›</span> chip jumps to the next real arrival or departure; <span class="pill">‹</span> goes back one.</li>
-            <li>The clock under the title turns gold when you're away from now. Tap it to come back.</li>
-            <li>Time stops at the ends of the real ship data. Nothing is made up past them.</li>
+            <li>The <b>time ribbon</b> at the bottom is a strip of time under a white needle. Drag it left to go ahead, right to go back; flick it and it coasts. Pinch it to see a few hours or a whole week. Tap a spot on it to glide there.</li>
+            <li>Night is shaded dark on the ribbon, and the light-blue line is the real tide. The green <b>NOW</b> line is the present; everything after it is hatched orange because what's ahead is partly simulated (labelled <i>simulated</i> above the ribbon).</li>
+            <li>Yellow pins are real ship arrivals (▼) and sailings (▲). Tap one to jump there and follow the ship.</li>
+            <li><span class="pill">❚❚</span> pauses and plays, the speed chip cycles 1×, 60×, 10 min/s and 1 h/s, and <span class="pill">LIVE</span> (or the clock under the title) brings you back to now.</li>
+            <li>The ribbon stops at the ends of the real data (dark, behind an orange wall). Nothing is made up before the first radio report, and the future only reaches as far as the ships we know about.</li>
             <li>The harbour rises and falls with the <b>real tide</b> (the Canadian Hydrographic Service's predictions for Saint John), and the ships float up and down with it. The clock shows the tide height (above chart datum, like the tide tables) and ↑ rising or ↓ falling. At low tide the mud flats and the harbour bottom show, from CHS depth soundings. The river above the Reversing Falls stays at its usual level.</li>
           </ul>
 

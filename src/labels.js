@@ -12,7 +12,7 @@ const FAR_HIDE = 9000;
 const LOW_HIDE = 90; // camera height above the ground (m): names gone below this
 const LOW_FULL = 180;
 const TOP_UI = 120; // px kept clear for the title and buttons
-const BOTTOM_UI = 150; // and for the ship's telegraph
+const BOTTOM_UI = 150; // and for the time ribbon
 
 export class NeighbourhoodLabels {
   constructor(canvas, origin) {
