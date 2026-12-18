@@ -123,25 +123,9 @@ class GeoBuilder {
    * than `clear` below the triangle, raise its corners by that much (only ever up, a few cm to
    * a metre, so neighbours sharing a corner stay above the ground too).
    */
-  raiseAbove(heightAt, clear) {
+  raiseAbove(ground, clear) {
+    const up = ground.liftOver(this.pos, this.idx, this.ni, this.nv, clear, W_ALL);
     const P = this.pos;
-    const up = new Float32Array(this.nv);
-    const W = W_ALL;
-    for (let t = 0; t < this.ni; t += 3) {
-      const a = this.idx[t] * 3; const b = this.idx[t + 1] * 3; const c = this.idx[t + 2] * 3;
-      let excess = 0;
-      for (const [u, v] of W) {
-        const w = 1 - u - v;
-        const x = P[a] * w + P[b] * u + P[c] * v;
-        const z = P[a + 2] * w + P[b + 2] * u + P[c + 2] * v;
-        const y = P[a + 1] * w + P[b + 1] * u + P[c + 1] * v;
-        const e = heightAt(x, z) + clear - y;
-        if (e > excess) excess = e;
-      }
-      if (excess > 0) {
-        for (const k of [a, b, c]) if (up[k / 3] < excess) up[k / 3] = excess;
-      }
-    }
     for (let v = 0; v < this.nv; v++) P[v * 3 + 1] += up[v];
   }
   toGeometry() {
@@ -167,10 +151,17 @@ function grow(a) {
 // the basic look's plain colours (the first version's)
 const BASIC_WALLS = [0xd8cfc0, 0xc9b9a3, 0xb08a74, 0x9c6b57, 0xcfd2d4, 0xe6e1d6, 0xa8a49c, 0xbfae95, 0x8f8f8f, 0xd9c7a8];
 const BASIC_ROOFS = [0x6b6b6b, 0x5a5550, 0x7a7068, 0x4f5358, 0x8a8580];
+const rgb8Cache = new Map(); // a handful of colours, asked for once per building
 const rgb8 = (hex, k = 1) => {
-  // vertex colours are stored as linear values
-  const c = new THREE.Color(hex);
-  return [Math.round(Math.min(1, c.r * k) * 255), Math.round(Math.min(1, c.g * k) * 255), Math.round(Math.min(1, c.b * k) * 255)];
+  const key = `${hex},${k}`;
+  let out = rgb8Cache.get(key);
+  if (!out) {
+    // vertex colours are stored as linear values
+    const c = new THREE.Color(hex);
+    out = [Math.round(Math.min(1, c.r * k) * 255), Math.round(Math.min(1, c.g * k) * 255), Math.round(Math.min(1, c.b * k) * 255)];
+    rgb8Cache.set(key, out);
+  }
+  return out;
 };
 
 /** Decimetre flat array [x,y,x,y,…] (y = north) -> array of [x, z] in metres. */
@@ -392,18 +383,6 @@ export class World {
         const gj = lattice(bj, j1, s);
         const w = gi.length;
         const h = gj.length;
-        const pos = [];
-        const col = [];
-        for (const j of gj) {
-          for (const i of gi) {
-            pos.push(x0 + i * cell, ground.at(i, j), z0 + j * cell);
-            const o = j * nx + i;
-            const sh = ground.shadeVertex(i, j, s);
-            const v = Math.round(Math.min(255, (255 * sh) / 1.25));
-            const c = groundColour(o);
-            col.push(Math.round(v * c[0]), Math.round(v * c[1]), Math.round(v * c[2]));
-          }
-        }
         // skirt: a copy of the edge points, hanging down (further where blocks of different
         // detail meet on steep ground)
         const drop = s > 1 ? 30 : 12;
@@ -412,11 +391,27 @@ export class World {
         for (let j = 1; j < h; j++) edge.push([w - 1, j]);
         for (let i = w - 2; i >= 0; i--) edge.push([i, h - 1]);
         for (let j = h - 2; j > 0; j--) edge.push([0, j]);
-        const skirt0 = pos.length / 3;
+        // straight into typed arrays of the right size (plain arrays grown point by point were slow)
+        const pos = new Float32Array((w * h + edge.length) * 3);
+        const col = new Uint8Array(pos.length);
+        let n = 0;
+        for (const j of gj) {
+          for (const i of gi) {
+            pos[n] = x0 + i * cell; pos[n + 1] = ground.at(i, j); pos[n + 2] = z0 + j * cell;
+            const o = j * nx + i;
+            const sh = ground.shadeVertex(i, j, s);
+            const v = Math.round(Math.min(255, (255 * sh) / 1.25));
+            const c = groundColour(o);
+            col[n] = Math.round(v * c[0]); col[n + 1] = Math.round(v * c[1]); col[n + 2] = Math.round(v * c[2]);
+            n += 3;
+          }
+        }
+        const skirt0 = n / 3;
         for (const [i, j] of edge) {
           const o = (j * w + i) * 3;
-          pos.push(pos[o], pos[o + 1] - drop, pos[o + 2]);
-          col.push(col[o], col[o + 1], col[o + 2]);
+          pos[n] = pos[o]; pos[n + 1] = pos[o + 1] - drop; pos[n + 2] = pos[o + 2];
+          col[n] = col[o]; col[n + 1] = col[o + 1]; col[n + 2] = col[o + 2];
+          n += 3;
         }
         const index = (step) => {
           const idx = [];
@@ -452,8 +447,8 @@ export class World {
           return idx;
         };
         const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        geo.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(col), 3, true));
+        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
         geo.setIndex(index(1));
         geo.computeBoundingSphere();
         const far = new THREE.BufferGeometry();
@@ -767,7 +762,7 @@ export class World {
   flushChunk(c) {
     for (const [layer, b] of Object.entries(c.builders)) {
       if (b.empty) continue;
-      if (ground.ready && RAISE[layer] != null) b.raiseAbove((x, z) => ground.heightAt(x, z), RAISE[layer]);
+      if (ground.ready && RAISE[layer] != null) b.raiseAbove(ground, RAISE[layer]);
       const bld = layer === 'buildings';
       // buildings keep their shape in the page (taps ray-cast against it), the rest lives on the GPU
       const mesh = new THREE.Mesh(gpuOnly(b.toGeometry(), bld ? ['position', 'index'] : []), bld ? kitMaterial(this.renderer) : this.material(layer));
@@ -1061,9 +1056,22 @@ export class World {
       for (const [x, z] of it.poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
       it.box = [x0, x1, z0, z1];
     }
+    // decks by 100 m grid cell of their box, so a test looks only at the decks near it
+    const DG = 100;
+    const deckGrid = new Map();
+    for (const it of items) {
+      const [x0, x1, z0, z1] = it.box;
+      for (let i = Math.floor(x0 / DG); i <= Math.floor(x1 / DG); i++) {
+        for (let j = Math.floor(z0 / DG); j <= Math.floor(z1 / DG); j++) {
+          const k = `${i},${j}`;
+          if (!deckGrid.has(k)) deckGrid.set(k, []);
+          deckGrid.get(k).push(it);
+        }
+      }
+    }
     // is (x, z) on the road surface of another deck at about height y, or of a street there?
     const covered = (self, x, z, y) => {
-      for (const it of items) {
+      for (const it of deckGrid.get(`${Math.floor(x / DG)},${Math.floor(z / DG)}`) || []) {
         if (it === self) continue;
         const [x0, x1, z0, z1] = it.box;
         if (x < x0 || x > x1 || z < z0 || z > z1) continue;
@@ -1530,6 +1538,12 @@ export class World {
   async buildBasic(pause = async () => {}) {
     const mat = buildingLook(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
     this.basicMeshes = [];
+    const pending = [];
+    const send = () => {
+      uploadNow(this.renderer, pending);
+      for (const m of pending) m.visible = this.shows(m) && (m.userData.chunk.inView ?? true);
+      pending.length = 0;
+    };
     for (const list of (this.bldBuckets || new Map()).values()) {
       let b = null; let c = null;
       for (const index of list) {
@@ -1550,11 +1564,15 @@ export class World {
         c.meshes.push(mesh);
         this.basicMeshes.push(mesh);
         this.buildingMeshes.push(mesh);
-        uploadNow(this.renderer, [mesh]);
-        mesh.visible = this.shows(mesh) && (c.inView ?? true);
+        // sent to the graphics chip a few blocks at a time: one hand-over per block cost more
+        // than the sending itself
+        mesh.visible = false; // until sent
+        pending.push(mesh);
+        if (pending.length >= 24) send();
       }
       await pause();
     }
+    send();
   }
 
   addBasicBox(b, item, index, pre) {
