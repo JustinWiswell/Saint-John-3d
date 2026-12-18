@@ -81,18 +81,27 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #time-bar { width: max-content; max-width: calc(100vw - 24px); background: none !important; box-shadow: none !important; padding: 0 !important; }
 /* everything floats on the map: dark glass pills with white text */
 #time-bar button { background: rgba(16,22,32,.55) !important; color: #fff !important; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.25) !important; border-radius: 999px !important; }
-/* Ship's telegraph */
-#telegraph { width: 150px; line-height: 0; filter: drop-shadow(0 1px 3px rgba(0,0,0,.3)); }
-#telegraph .telegraph { width: 100%; height: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; overflow: visible; }
-#telegraph .telegraph.held { cursor: grabbing; }
-#telegraph .telegraph.held .lever { filter: drop-shadow(0 0 4px rgba(255,196,0,.9)); }
+/* The time ribbon */
+#time-bar { width: min(calc(100vw - 24px), 520px); bottom: calc(env(safe-area-inset-bottom) + 38px); } /* clear of the credits line */
+#time-ribbon { width: 100%; display: flex; flex-direction: column; gap: 6px; }
+#time-ribbon .tr-row { display: flex; align-items: stretch; gap: 6px; }
+#time-bar #time-ribbon button { height: 44px; padding: 0 13px; font-size: 14px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+#time-bar #time-ribbon .tr-play { width: 44px; padding: 0; }
+#time-bar #time-ribbon .tr-speed { min-width: 56px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#time-bar #time-ribbon .tr-live { font-weight: 800; letter-spacing: .02em; }
+#time-bar #time-ribbon .tr-live.on { background: #2ee59d !important; color: #06281a !important; opacity: 1; }
+#time-ribbon .tr-read { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; border-radius: 14px; background: rgba(16,22,32,.55); color: #fff; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.25); padding: 3px 8px; }
+#time-ribbon .tr-time { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#time-ribbon .tr-sub { font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#time-ribbon .tr-sub.live { color: #2ee59d; }
+#time-ribbon .tr-sub.ahead { color: #ffc48a; }
+#time-ribbon .tr-sub.past { color: #cfe3f5; }
+#time-ribbon .tr-sub.wall { color: #ffb36b; }
+#time-ribbon .tr-strip { display: block; width: 100%; height: 64px; border-radius: 12px; box-shadow: 0 1px 6px rgba(0,0,0,.3); touch-action: none; cursor: grab; outline: none; }
+#time-ribbon .tr-strip:focus-visible { box-shadow: 0 0 0 3px #ffd166; }
 /* the clock sits under the title, small; gold and tappable (back to now) when away from now */
 .title #traffic-time { padding: 0; margin: 1px 0 0; background: none; box-shadow: none; border-radius: 0; font-size: 12.5px; font-weight: 600; color: #556; font-variant-numeric: tabular-nums; text-align: left; white-space: nowrap; }
 .title #traffic-time:not(.live) { color: #b07a00; }
-#hop-row { display: flex; gap: 4px; max-width: calc(100vw - 40px); }
-#time-bar #hop-row button { padding: 5px 8px; font-size: 12.5px; }
-#time-bar #hop-next { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; font-weight: 600; }
-#time-bar #hop-row button:disabled { opacity: .4; }
 #veh-card { position: fixed; top: calc(env(safe-area-inset-top) + 128px); left: 50%; transform: translateX(-50%); width: min(92vw, 420px); display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 14px; padding: 8px 8px 8px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.2); border-left: 5px solid #ff1fcf; z-index: 12; }
 #veh-card .veh-text { flex: 1; min-width: 0; }
 #veh-card #veh-name { font-size: 15px; }
