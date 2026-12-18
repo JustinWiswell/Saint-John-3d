@@ -1,6 +1,6 @@
 // Property lines on the ground, and lookup of the property under a tap.
-import { fetchOnce } from './prefetch.js';
-import { compactShapes, unpack } from './packed.js';
+import { loadParcels } from './parcel-loader.js';
+import { compactShapes } from './packed.js';
 import * as THREE from 'three';
 import { gpuOnly } from './gpu-only.js';
 import { ground, onGround } from './ground.js';
@@ -20,9 +20,9 @@ export class ParcelLayer {
   }
 
   async load(url) {
-    const res = await fetchOnce(url);
-    if (!res.ok) throw new Error(`Property data not found (${res.status})`);
-    const data = compactShapes(unpack(await res.json()), ['parcels']);
+    const {data:raw,...report}=await loadParcels(url);
+    this.downloadReport=report;
+    const data=compactShapes(raw,['parcels']);
     this.data = data;
     // straight into a typed array of exactly the right size (counted first): growing one, or a
     // plain array, held two or three copies at once, enough to tip an iPhone over
