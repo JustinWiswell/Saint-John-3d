@@ -13,16 +13,37 @@
     <canvas id="view"></canvas>
 
     <div id="loading">
-      <div class="card loader">
-        <h1>Saint John Digital Twin</h1>
-        <div class="ring">
-          <svg viewBox="0 0 120 120" aria-hidden="true">
-            <circle class="track" cx="60" cy="60" r="52" />
-            <circle id="loading-ring" class="fill" cx="60" cy="60" r="52" />
-          </svg>
-          <span id="loading-pct">0%</span>
-        </div>
-        <p id="loading-label">Downloading Saint John…</p>
+      <div class="loader" role="progressbar" aria-label="Loading Saint John Digital Twin" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <svg class="sj-logo" viewBox="230 230 790 790" role="img" aria-label="Saint John New Brunswick Digital Twin" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<linearGradient id="sj-blue" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#006d9e"/><stop offset="1" stop-color="#009bc1"/></linearGradient>
+<linearGradient id="sj-wire" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#08b1d0"/><stop offset="1" stop-color="#0876a3"/></linearGradient>
+<linearGradient id="sj-sweep" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#00b5d4"/><stop offset=".55" stop-color="#008ab8"/><stop offset="1" stop-color="#005b91"/></linearGradient>
+</defs>
+<path fill="#102741" d="M383 326 L524 249 524 294 422 350 422 434 579 518 Q620 541 620 582 L579 637 Q579 570 549 553 L383 457 Z M383 508 L422 530 422 615 524 672 567 647 607 670 524 716 383 638Z"/>
+<path fill="url(#sj-blue)" d="M524 249 L664 326 664 455 625 434 625 350 524 294Z M524 309 L612 357 612 427 573 406 573 380 524 353Z"/>
+<path fill="#173e69" d="M435 357 L524 309 524 353 475 380 475 404 609 477 Q646 495 662 535 L577 503 435 426Z M435 537 L475 558 475 585 524 613 524 656 435 607Z"/>
+<path fill="#102741" d="M524 613 L563 591 563 634 524 656Z"/>
+<path fill="url(#sj-sweep)" d="M524 473 Q671 470 675 585 L664 587 Q655 511 524 473Z M524 484 Q623 518 619 580 L586 633 Q591 535 524 484Z M619 577 L664 587 586 633Z"/>
+<g fill="none" stroke="url(#sj-wire)" stroke-linecap="round" stroke-linejoin="round">
+<path stroke-width="11" d="M698 263 H859 V633 L721 709 586 633 664 587 721 618 770 589 V350 H698Z"/>
+<path stroke-width="5" d="M698 263 L755 304 859 263 770 350 755 304 698 350 M770 350 L815 393 859 263 M815 393 L770 478 859 456 815 393 M770 478 L818 542 859 456 M818 542 L859 633 M818 542 L770 589 859 633 M770 589 L768 638 859 633 M768 638 L721 709 684 642 586 633 M664 587 L684 642 721 618 768 638"/>
+</g>
+<g class="sj-node" data-node="0" style="--node-color:#08b1d0;--node-level:0"><circle class="sj-node-halo" cx="698" cy="263" r="14"/><circle class="sj-node-core" cx="698" cy="263" r="14"/></g>
+<g class="sj-node" data-node="1" style="--node-color:#08aeca;--node-level:0"><circle class="sj-node-halo" cx="755" cy="304" r="13"/><circle class="sj-node-core" cx="755" cy="304" r="13"/></g>
+<g class="sj-node" data-node="2" style="--node-color:#08b1d0;--node-level:0"><circle class="sj-node-halo" cx="859" cy="263" r="14"/><circle class="sj-node-core" cx="859" cy="263" r="14"/></g>
+<g class="sj-node" data-node="3" style="--node-color:#08a4c4;--node-level:0"><circle class="sj-node-halo" cx="815" cy="393" r="13"/><circle class="sj-node-core" cx="815" cy="393" r="13"/></g>
+<g class="sj-node" data-node="4" style="--node-color:#079abc;--node-level:0"><circle class="sj-node-halo" cx="859" cy="456" r="14"/><circle class="sj-node-core" cx="859" cy="456" r="14"/></g>
+<g class="sj-node" data-node="5" style="--node-color:#0799b9;--node-level:0"><circle class="sj-node-halo" cx="770" cy="478" r="14"/><circle class="sj-node-core" cx="770" cy="478" r="14"/></g>
+<g class="sj-node" data-node="6" style="--node-color:#078bb0;--node-level:0"><circle class="sj-node-halo" cx="818" cy="542" r="13"/><circle class="sj-node-core" cx="818" cy="542" r="13"/></g>
+<g class="sj-node" data-node="7" style="--node-color:#087da5;--node-level:0"><circle class="sj-node-halo" cx="859" cy="633" r="14"/><circle class="sj-node-core" cx="859" cy="633" r="14"/></g>
+<g class="sj-node" data-node="8" style="--node-color:#087da5;--node-level:0"><circle class="sj-node-halo" cx="768" cy="638" r="13"/><circle class="sj-node-core" cx="768" cy="638" r="13"/></g>
+<g class="sj-node" data-node="9" style="--node-color:#087ca7;--node-level:0"><circle class="sj-node-halo" cx="684" cy="642" r="13"/><circle class="sj-node-core" cx="684" cy="642" r="13"/></g>
+<g class="sj-node" data-node="10" style="--node-color:#0876a3;--node-level:0"><circle class="sj-node-halo" cx="721" cy="709" r="14"/><circle class="sj-node-core" cx="721" cy="709" r="14"/></g>
+<g font-family="Arial, Helvetica, sans-serif" text-anchor="middle"><text x="625" y="859" font-size="116" font-weight="800" fill="#102741" textLength="752" lengthAdjust="spacingAndGlyphs">SAINT JOHN</text><text x="625" y="915" font-size="39" font-weight="500" fill="#173e69" letter-spacing="5">NEW BRUNSWICK</text><text x="625" y="998" font-size="74" font-weight="700" fill="#0876a3" letter-spacing="5">DIGITAL TWIN</text></g>
+</svg>
+        <span id="loading-pct" aria-hidden="true">0%</span>
+        <p id="loading-label" aria-live="polite">Downloading Saint John…</p>
       </div>
     </div>
 
