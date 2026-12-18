@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gridFor, fillRings, fitWater, encodeHeights, encodeHeightsJson, sampleGrid, maskRuns } from './terrain.mjs';
+import { gridFor, fillRings, fitWater, encodeHeights, encodeHeightsJson, sampleGrid, maskRuns, sampleDecks } from './terrain.mjs';
 
 const flat = (pts) => pts.flatMap(([x, north]) => [x * 10, north * 10]);
 
@@ -136,4 +136,23 @@ test('encodeHeightsJson wraps the same Int16 bytes as base64 text', () => {
   const j = JSON.parse(encodeHeightsJson(h));
   assert.equal(j.format, 'int16le-base64');
   assert.deepEqual(Buffer.from(j.i16, 'base64'), encodeHeights(h));
+});
+
+test('sampleDecks: a dropped lidar read is retried, so the overpasses keep their heights', async () => {
+  const terrain = { x0: -100, z0: -100, cell: 20, nx: 11, nz: 11, h: new Float32Array(121).fill(5) };
+  let calls = 0;
+  const openTiff = async () => ({
+    readRasters: async ({ width, height }) => {
+      calls++;
+      if (calls <= 2) throw new TypeError('fetch failed');
+      return [new Float32Array(width * height).fill(12)]; // a deck 7 m over the ground
+    },
+  });
+  const lines = [{ pts: [[-20, 0], [20, 0]], kind: 'road', hw: 5 }];
+  const bbox = { south: 45.26, west: -66.07, north: 45.28, east: -66.05 };
+  const [d] = await sampleDecks(bbox, lines, terrain, { openTiff, retryWait: 1, log: () => {} });
+  assert.equal(calls, 3);
+  assert.ok(d.h.every((h) => h === 120), `deck heights ${d.h}`);
+  // giving up after the last try still fails loudly (the build stops rather than draw flat bridges)
+  await assert.rejects(sampleDecks(bbox, lines, terrain, { openTiff: async () => ({ readRasters: async () => { throw new TypeError('fetch failed'); } }), retries: 2, retryWait: 1, log: () => {} }), /fetch failed/);
 });

@@ -254,12 +254,14 @@ try {
   terrain = null;
   console.warn(`Elevation unavailable, the ground will be flat: ${err.message}`);
 }
-// Road bridge decks measured from the lidar surface model (the app falls back to straight decks)
+// Road bridge decks measured from the lidar surface model. Without them every overpass is drawn
+// flat on the ground between its ends (Dec 2026: one dropped request did that to the live site),
+// so the build stops instead and the site keeps its last good copy. (sampleDecks retries reads.)
 if (terrain) {
   try {
     map.decks = await sampleDecks(config.bbox, bridgeLines(joinBridgeWays(map.roads).filter((r) => (r.f || 0) & 2), 'road'), terrain);
   } catch (err) {
-    console.warn(`Bridge deck heights unavailable, decks will run straight: ${err.message}`);
+    throw new Error(`Bridge deck heights unavailable (overpasses would be drawn flat): ${err.message}`);
   }
 }
 // Property parcels with assessment and tax data (separate file, loaded only when asked for).
@@ -385,7 +387,7 @@ try {
     try {
       traffic.decks = await sampleDecks(config.bbox, bridgeLines(traffic.rail.filter((r) => r.b), 'rail', 2.5), terrain);
     } catch (err) {
-      console.warn(`Railway bridge deck heights unavailable: ${err.message}`);
+      throw new Error(`Railway bridge deck heights unavailable (rail bridges would be drawn flat): ${err.message}`);
     }
     // the ground along the track takes the lidar's track heights (terrain.json is written again)
     try {

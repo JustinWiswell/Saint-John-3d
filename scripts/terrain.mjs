@@ -440,9 +440,10 @@ export function encodeHeightsDeltaJson(h) {
  * height dm, ...] }]. Where the DSM has no reading, or reads below the ground, the deck runs
  * straight between its neighbours (or meets the ground at an end).
  */
-export async function sampleDecks(bbox, lines, terrain, { step = 8, log = console.log } = {}) {
+export async function sampleDecks(bbox, lines, terrain, { step = 8, log = console.log, retries = 8, retryWait = 3000, openTiff = null } = {}) {
   if (!lines.length) return [];
   const [{ fromUrl }, { default: proj4 }] = await Promise.all([import('geotiff'), import('proj4')]);
+  const open = openTiff || fromUrl;
   const proj = makeProjection(bbox);
   const toLcc = proj4('EPSG:4326', EPSG3979);
   const tiffs = new Map();
@@ -465,10 +466,24 @@ export async function sampleDecks(bbox, lines, terrain, { step = 8, log = consol
     for (const [ex, ey] of lcc) { ex0 = Math.min(ex0, ex); ex1 = Math.max(ex1, ex); ey0 = Math.min(ey0, ey); ey1 = Math.max(ey1, ey); }
     ex0 = Math.floor(ex0 / 2) * 2 - 6; ey0 = Math.floor(ey0 / 2) * 2 - 6; ex1 = Math.ceil(ex1 / 2) * 2 + 6; ey1 = Math.ceil(ey1 / 2) * 2 + 6;
     const url = tileUrl(ex0, ey0, 'dsm');
-    if (!tiffs.has(url)) tiffs.set(url, await fromUrl(url));
     const W = Math.round((ex1 - ex0) / 2);
     const H = Math.round((ey1 - ey0) / 2);
-    const [band] = await tiffs.get(url).readRasters({ bbox: [ex0, ey0, ex1, ey1], width: W, height: H, resampleMethod: 'nearest', fillValue: NODATA });
+    // The file server sometimes drops a request from GitHub's runners ("fetch failed"). One failed
+    // read used to lose every bridge's height, so the overpasses were drawn flat on the ground:
+    // retry each read, reopening the file, before giving up.
+    let band;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        if (!tiffs.has(url)) tiffs.set(url, await open(url));
+        [band] = await tiffs.get(url).readRasters({ bbox: [ex0, ey0, ex1, ey1], width: W, height: H, resampleMethod: 'nearest', fillValue: NODATA });
+        break;
+      } catch (err) {
+        if (attempt >= retries) throw err;
+        log(`  bridge lidar read failed (${err.message}${err.cause ? `: ${err.cause.message || err.cause}` : ''}), retrying (${attempt})`);
+        tiffs.delete(url);
+        await new Promise((r) => setTimeout(r, retryWait * attempt));
+      }
+    }
     // median of the 3 x 3 lidar cells (6 m) at each point: the deck, not a lamp post or the water beside it
     const hs = lcc.map(([ex, ey], i) => {
       const c = Math.floor((ex - ex0) / 2);
