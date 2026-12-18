@@ -13,6 +13,7 @@ import { blocks, lattice } from './terrain-tiers.js';
 import { addKitBuilding, kitMaterial, orientedBox } from './building-kit.js';
 import { buildingLook, canopyGrain, groundGrain, waterLook } from './look.js';
 import { addHouseDetails } from './building-details.js';
+import { elevationPlan } from './uptown.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
 
@@ -1288,7 +1289,12 @@ export class World {
       style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas), roof: item.r });
     }
     b.footDm = Math.round(bottom * 10);
-    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift });
+    const plan = (style === 'b' || style === 'c') && coreAt(cx, -cz, this.coreAreas) === 'brick'
+      ? elevationPlan({ x: cx, z: cz, height: top - bottom, style, area: Math.abs(areaXZ(outer)),
+        roof: item.r, lift, divided: !!pre.houses, core: 'brick' }) : null;
+    const facade = plan && { plan, nearest: (x, z) => this.nearestRoad(x, z, 27, 25),
+      terrain: (x, z) => ground.heightAt(x, z) };
+    const kit = addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift });
     const eave = kit.eave;
     // for its shadow on the ground (shadows.js), made when the camera comes near
     // outlines kept flat (x, z, x, z …): nested [x, z] pairs for every building cost ~45 MB

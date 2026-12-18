@@ -8,11 +8,13 @@
 // (window glass, white trim, stone lintels), so one piece serves every colour of house.
 import * as THREE from 'three';
 import { buildingLook } from './look.js';
+import { streetBand, paintElevations } from './uptown.js';
 import { splitHouses } from './house-split.js';
 
 // texture layers
-export const T = { brick: 0, wood: 1, siding: 2, metal: 3, office: 4, flat: 5, shingle: 6, ribs: 7, plain: 8, door: 9, shake: 10, vinyl: 11, veneer: 12 };
-const N_LAYERS = 13;
+export const T = { brick: 0, wood: 1, siding: 2, metal: 3, office: 4, flat: 5, shingle: 6, ribs: 7, plain: 8, door: 9, shake: 10, vinyl: 11, veneer: 12,
+  masonry: 13, stone: 14, tower: 15, frontage: 16 };
+const N_LAYERS = Object.keys(T).length;
 const S = 128; // texels per side
 
 /**
@@ -265,6 +267,7 @@ export function makeTextureData() {
     if (inPanel && ((v > 0.3 && v < 0.6) || (v > 0.66 && v < 0.94))) return [0.86, 0.86, 0.86, 1];
     return [1, 1, 1, 1];
   });
+  paintElevations((name, sample) => paint(data, T[name], sample), glass);
   return data;
 }
 
@@ -469,7 +472,7 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour, houses, houseRoofs, lift = 0 }) {
+export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: shape, rise, roofColour, houses, houseRoofs, lift = 0 }) {
   let st = STYLES[style] || STYLES.c;
   if (st.variants) {
     // pick a wall covering (brick veneer only on one-storey houses)
@@ -479,7 +482,9 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
     const v = vs.find((x) => (r -= x.weight) < 0) || vs[0];
     st = { ...st, wall: v.wall, walls: v.walls || st.walls };
   }
-  const wallHex = pick(st.walls, hash);
+  const plan = facade?.plan;
+  if (plan) st = { ...st, wall: T[plan.family], bay: plan.bay, floor: plan.floor };
+  const wallHex = plan?.colour ?? pick(st.walls, hash);
   const wall = toRGB(wallHex);
   const wall0 = wall; const wallDark0 = toRGB(wallHex, 0.72);
   // houses along one row (lot by lot): the first in the building's colour, the rest their own
@@ -558,9 +563,13 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
     for (const run of wallRuns(ring, eh)) {
       // whole windows along each straight stretch of wall, never across a corner; a stretch too
       // short for a whole window shows one squeezed in the middle, or plain wall
+      const wallTop = top - (cornice?.[1] || 0);
+      const band = plan && ring0 === outer && !ridge && !parts
+        ? streetBand(run, plan, bottom, wallTop, facade.nearest, facade.terrain) : null;
       const k = run.len / st.bay;
       let u0 = 0; let du;
-      if (k >= 1) du = Math.round(k) / run.len;
+      if (band) du = band.bays / run.len;
+      else if (k >= 1) du = Math.round(k) / run.len;
       else if (k >= 0.55) { u0 = 0.5 - k / 2; du = 1 / st.bay; }
       else { u0 = PLAIN_U[0]; du = Math.min(k, PLAIN_U[1] - PLAIN_U[0]) / run.len; }
       let s0 = 0;
@@ -574,6 +583,23 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
         // each house along a row in its own paint
         const [wall, wallDark] = eh ? houseColours[eh[run.idx[k]]] : [wall0, wallDark0];
         const pt = ep ? ep[run.idx[k]] : whole;
+        // Align all panes to a continuous run. Stop the base at local street grade
+        // so deep foundations on King Street never repeat the ground-floor glass.
+        if (band) {
+          const strip = (lo, hi, v0, v1, tile, lower, upper) => {
+            const n = b.nv;
+            b.vert(p[0], lo, p[1], lower, wa, v0, tile);
+            b.vert(q[0], lo, q[1], lower, wb, v0, tile);
+            b.vert(q[0], hi, q[1], upper, wb, v1, tile);
+            b.vert(p[0], hi, p[1], upper, wa, v1, tile);
+            b.tri(n, n + 1, n + 2);
+            b.tri(n, n + 2, n + 3);
+          };
+          if (band.grade > bottom) strip(bottom, band.grade, 0, 1, T.plain, wallDark, wallDark);
+          strip(band.grade, band.split, 1, 0, T.frontage, wallDark, wall);
+          strip(band.split, wallTop, band.floors, 0, st.wall, wall, wall);
+          continue;
+        }
         const v = pt.v;
         const yp = pt.y(p); const yq = pt.y(q);
         const yTop = Math.min(pt.eave, yp, yq);
