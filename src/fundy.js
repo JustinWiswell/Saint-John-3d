@@ -41,6 +41,9 @@ const classic = { sun: 0xfff1dc, direct: 2.1, sky: 0xdde8f6, fill: 1.85, horizon
 const afternoon = { sun: 0xffdbac, direct: 2.65, sky: 0xc9e1ff, fill: 1.54, horizon: 0xe6e0d8, zenith: 0x417fb6 };
 const clear = { sun: 0xfff0db, direct: 2.48, sky: 0xbcd9ff, fill: 1.13, horizon: 0x9fbfd7, zenith: 0x2361a1 };
 
+// The daytime light the last apply() chose, for night.js to dim from (version bumps on change).
+export const lightState = { day: null, version: 0 };
+
 export function fundyLayer(scene, sun, sky) {
   const ambient = scene.children.find(o => o.isHemisphereLight);
   let enhanced = true;
@@ -55,6 +58,9 @@ export function fundyLayer(scene, sun, sky) {
     scene.background.copy(scene.fog.color);
     sky.material.uniforms.haze.value.copy(scene.fog.color);
     sky.material.uniforms.zenith.value.set(p.zenith);
+    lightState.day = { sun: sun.color.clone(), direct: p.direct, sky: ambient.color.clone(), fill: p.fill,
+      horizon: scene.fog.color.clone(), zenith: sky.material.uniforms.zenith.value.clone() };
+    lightState.version++;
   }
   function setVisible(on) {
     fundy.value = +on;

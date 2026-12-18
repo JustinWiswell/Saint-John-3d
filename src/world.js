@@ -695,6 +695,7 @@ export class World {
     onProgress(0.15, 'Roads');
     await tick();
     this.bridgeRoads = [];
+    this.roadsData = data.roads || []; // (night.js puts street lights along them)
     for (const road of joinBridgeWays(data.roads || [])) this.addRoad(road);
     if (ground.ready) this.addBridgeBarriers();
 
@@ -1536,7 +1537,7 @@ export class World {
 
   /** Plain boxes for every building in the city, block by block (each sent to the GPU as it's made). */
   async buildBasic(pause = async () => {}) {
-    const mat = buildingLook(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+    const mat = buildingLook(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), { windows: true });
     this.basicMeshes = [];
     const pending = [];
     const send = () => {

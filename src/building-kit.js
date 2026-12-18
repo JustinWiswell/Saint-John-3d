@@ -8,6 +8,7 @@
 // (window glass, white trim, stone lintels), so one piece serves every colour of house.
 import * as THREE from 'three';
 import { buildingLook } from './look.js';
+import { lightsOn, litHome, litWork, glowGain, glowSat, glowGLSL } from './night-state.js';
 import { splitHouses } from './house-split.js';
 
 // texture layers
@@ -279,7 +280,7 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
       sharedDouble = kitMaterial(renderer).clone();
       sharedDouble.side = THREE.DoubleSide;
       sharedDouble.onBeforeCompile = shared.onBeforeCompile;
-      sharedDouble.customProgramCacheKey = () => 'building-kit-1-double';
+      sharedDouble.customProgramCacheKey = () => 'building-kit-2-double';
     }
     return sharedDouble;
   }
@@ -304,17 +305,21 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.kitSurface = { value: detail };
     shader.uniforms.kitTex = { value: tex };
+    Object.assign(shader.uniforms, { lightsOn, litHome, litWork, glowGain, glowSat });
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 kitUv;\nattribute float kitTile;\nvarying vec2 vKitUv;\nflat varying float vKitTile;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKitUv = kitUv;\nvKitTile = kitTile;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 kitUv;\nattribute float kitTile;\nvarying vec2 vKitUv;\nflat varying float vKitTile;\nflat varying float vKitSeed;')
+      // kitTile: the texture layer (low 4 bits) and a seed for which windows are lit (high 4 bits)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKitUv = kitUv;\nvKitTile = mod(kitTile, 16.0);\nvKitSeed = floor(kitTile / 16.0) * 131.0 + foot * 0.1;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray kitTex, kitSurface;\nvarying vec2 vKitUv;\nflat varying float vKitTile;')
+      .replace('#include <common>', `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray kitTex, kitSurface;\nvarying vec2 vKitUv;\nflat varying float vKitTile;\nflat varying float vKitSeed;\nuniform float lightsOn, litHome, litWork, glowSat;\nuniform vec3 glowGain;\n${glowGLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         vec3 uvKit = vec3(vKitUv, vKitTile);
         vec4 kit = texture(kitTex, uvKit);
         vec2 surface = vec2(0., 1.);
+        float kitFw = 0.;
+        if (lightsOn > 0.001) kitFw = max(fwidth(vKitUv.x), fwidth(vKitUv.y)); // (same for every pixel: derivatives are fine here)
+        if (daylight > 0.5 || lightsOn > 0.001) surface = texture(kitSurface, uvKit).rg;
         if (daylight > 0.5) {
-          surface = texture(kitSurface, uvKit).rg;
           if (vKitTile == ${T.brick}.0) kit.rgb = mix(kit.rgb, vec3(surface.g), kit.a);
           // Suppress chalk-white trim while keeping glass distinct from paint.
           kit.rgb *= mix(0.74, 1., kit.a);
@@ -329,10 +334,22 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
           vec3 pane = mix(vec3(0.014,0.032,0.048), vec3(0.115,0.245,0.365), sky);
           pane += vec3(0.14,0.20,0.25) * grazing * grazing;
           outgoingLight = mix(outgoingLight, pane * surface.g, surface.r);
+          if (lightsOn > 0.001) {
+            // night: a share of the windows lit, the same ones every time (a hash of the window's
+            // bay, storey and wall). Too small to pick out (far away): the average glow instead.
+            bool work = vKitTile == ${T.office}.0;
+            vec2 cell = floor(vKitUv);
+            float h = fract(sin(dot(cell + vec2(vKitSeed * 0.0137, vKitSeed * 0.0071), vec2(12.9898, 78.233))) * 43758.5453);
+            float share = work ? litWork : litHome;
+            float lit = mix(step(h, share), share, smoothstep(0.15, 0.5, kitFw));
+            float tone = fract(h * 13.7);
+            vec3 warm = work ? mix(vec3(0.85, 0.9, 1.0), vec3(1.0, 0.8, 0.52), tone) : mix(vec3(1.0, 0.42, 0.12), vec3(1.0, 0.66, 0.32), tone);
+            outgoingLight = mix(outgoingLight, nightGlow(warm * (0.55 + 0.4 * fract(h * 71.3))), surface.r * lit);
+          }
         }
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'building-kit-1';
+  mat.customProgramCacheKey = () => 'building-kit-2';
   buildingLook(mat); // softer colours, shade at the wall foot (src/look.js)
   shared = mat;
   return mat;
@@ -555,7 +572,10 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
         for (let k = 0; k <= cuts.length; k++) { if (eh) eh.push(edgeHouse[i]); ep.push(pt); }
       }
     }
+    let runNo = 0;
     for (const run of wallRuns(ring, eh)) {
+      // which windows are lit at night: a seed per stretch of wall, kept in the tile's high bits
+      const wallTile = st.wall | ((((hash >>> 5) + runNo++ * 7) & 15) << 4);
       // whole windows along each straight stretch of wall, never across a corner; a stretch too
       // short for a whole window shows one squeezed in the middle, or plain wall
       const k = run.len / st.bay;
@@ -578,10 +598,10 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
         const yp = pt.y(p); const yq = pt.y(q);
         const yTop = Math.min(pt.eave, yp, yq);
         let s = b.nv;
-        b.vert(p[0], bottom, p[1], wallDark, wa, v(bottom), st.wall);
-        b.vert(q[0], bottom, q[1], wallDark, wb, v(bottom), st.wall);
-        b.vert(q[0], yTop, q[1], wall, wb, v(yTop), st.wall);
-        b.vert(p[0], yTop, p[1], wall, wa, v(yTop), st.wall);
+        b.vert(p[0], bottom, p[1], wallDark, wa, v(bottom), wallTile);
+        b.vert(q[0], bottom, q[1], wallDark, wb, v(bottom), wallTile);
+        b.vert(q[0], yTop, q[1], wall, wb, v(yTop), wallTile);
+        b.vert(p[0], yTop, p[1], wall, wa, v(yTop), wallTile);
         b.tri(s, s + 1, s + 2);
         b.tri(s, s + 2, s + 3);
         if (yp > yTop + 0.01 || yq > yTop + 0.01) {

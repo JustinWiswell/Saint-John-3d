@@ -27,6 +27,7 @@ import { BusStopsPanel } from './bus-card.js';
 import { ProjectsLayer } from './projects.js';
 import mapConfig from '../map.config.json';
 import { HAZE, SUN, createSky, lookTime } from './look.js';
+import { NightLayer, installNightToneMapping, nightSetting } from './night.js';
 import { Trees } from './trees.js';
 import { Shadows } from './shadows.js';
 import { PerformanceDiagnostics } from './perf-diagnostics.js';
@@ -48,6 +49,7 @@ const dpr = window.devicePixelRatio || 1;
 // through roads with the ordinary depth buffer; this keeps roads cleanly on top of the hills.
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 2, powerPreference: 'high-performance', logarithmicDepthBuffer: true, stencil: true }); // stencil: shadows.js
 renderer.setPixelRatio(Math.min(dpr, 2));
+installNightToneMapping(renderer); // night.js: one dimmer for the whole scene after sunset
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.Fog(SKY, 3000, 9000);
@@ -863,6 +865,8 @@ const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), lis
 layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
 const coastalLight = fundyLayer(scene, sun, sky);
 layers.add(coastalLight);
+const nightLayer = new NightLayer({ scene, renderer, sun, sky, world, traffic, ground, camera });
+layers.add(nightSetting(nightLayer));
 if (coastalLight.comparison) layers.add(coastalLight.comparison);
 layers.add(projects);
 layers.add(new VacantLayer(scene, parcels));
@@ -887,7 +891,7 @@ function buildingOnLot(x, z) {
 
 // A street found by search: a magenta band along it, and the view framed on the whole street.
 let streetMark = null;
-const streetMat = onGround(new THREE.MeshBasicMaterial({ color: 0xff1fcf, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide }), 0.004);
+const streetMat = onGround(new THREE.MeshBasicMaterial({ toneMapped: false, color: 0xff1fcf, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide }), 0.004);
 function clearStreet() {
   if (!streetMark) return;
   scene.remove(streetMark);
@@ -1318,6 +1322,7 @@ renderer.setAnimationLoop(() => {
   if (sea !== traffic.seaY) { traffic.seaY = sea; world.setTide(sea); }
   traffic.update(); // always running (does nothing until loaded)
   updateWakes(traffic, mode === 'drive' ? camera.position : controls.target);
+  nightLayer.update(traffic.loaded ? traffic.now() : Date.now(), mode === 'drive' ? camera.position : controls.target);
   ugwug.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target), traffic.loaded ? traffic.now() : Date.now(), traffic.seaY || 0, tides);
   if (traffic.loaded) {
     if (scrub || frame % 10 === 0) ribbon.draw();
@@ -1330,7 +1335,7 @@ renderer.setAnimationLoop(() => {
   if (diagnostics?.collecting) diagnostics.frame(performance.now(), idle);
 });
 // Handy for debugging from the browser console.
-window.__app = { trees, shadows, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
+window.__app = { nightLayer, trees, shadows, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
 function openDiagnostics() {
   show('info', false);
   diagnostics ||= new PerformanceDiagnostics(window.__app, perfStartup, loadTimes);

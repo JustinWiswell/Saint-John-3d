@@ -284,7 +284,7 @@ export class ProjectsLayer {
     for (const p of this.projects) {
       if (!p.place) continue;
       const col = p.st.colour;
-      if (!mats.has(col)) mats.set(col, new THREE.SpriteMaterial({ map: pinTexture(col), sizeAttenuation: false, depthTest: false, transparent: true }));
+      if (!mats.has(col)) mats.set(col, new THREE.SpriteMaterial({ toneMapped: false, map: pinTexture(col), sizeAttenuation: false, depthTest: false, transparent: true }));
       const s = new THREE.Sprite(mats.get(col));
       s.center.set(0.5, 0);
       // on the roof of the building standing there, else on the ground
