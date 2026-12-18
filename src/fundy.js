@@ -43,7 +43,7 @@ export function fundyLayer(scene, sun, sky) {
     sun.intensity = on ? 2.65 : 2.1;
     ambient.color.set(on ? 0xc9e1ff : 0xdde8f6);
     ambient.intensity = on ? 1.54 : 1.85;
-    scene.fog.color.set(on ? 0xffe6cb : 0xd3dee6);
+    scene.fog.color.set(on ? 0xe6e0d8 : 0xd3dee6);
     scene.background.copy(scene.fog.color);
     sky.material.uniforms.haze.value.copy(scene.fog.color);
     sky.material.uniforms.zenith.value.set(on ? 0x417fb6 : 0x5f93cf);
@@ -51,6 +51,6 @@ export function fundyLayer(scene, sun, sky) {
   }
   setVisible(localStorage.getItem('fundy') !== 'off');
   return { id: 'fundy', setting: true, label: 'Fundy light', swatch: '#247d85',
-    note: () => 'Simulated afternoon, clouds and AIS wakes',
+    note: () => 'Simulated sky and AIS wakes · tilt up to hide lot lines',
     isOn: () => !!fundy.value, setVisible };
 }

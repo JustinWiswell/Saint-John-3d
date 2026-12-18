@@ -1,4 +1,4 @@
-import { fundyLayer, updateWakes } from './fundy.js';
+import { fundy, fundyLayer, updateWakes } from './fundy.js';
 import * as THREE from 'three';
 import { fetchOnce, fromPhone, prefetch, tidyStore } from './prefetch.js';
 import { compactShapes, unpack } from './packed.js';
@@ -1298,8 +1298,11 @@ renderer.setAnimationLoop(() => {
     const near = Math.min(20, Math.max(0.5, dist * 0.005));
     if (Math.abs(near - camera.near) > camera.near * 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
     // haze over distant ground, like the air outdoors (keeps the city's own lots clear)
-    scene.fog.near = dist * 1.6 + 1100;
-    scene.fog.far = dist * 4 + 4500;
+    const lowView = fundy.value * THREE.MathUtils.smoothstep(controls.getPolarAngle(), 1.04, 1.38);
+    scene.fog.near = THREE.MathUtils.lerp(dist * 1.6 + 1100, dist * 0.75, lowView);
+    scene.fog.far = THREE.MathUtils.lerp(dist * 4 + 4500, dist * 1.5 + 2150, lowView);
+    // Keep the selected lot and all picking. Suppress the all-lots wireframe at the horizon.
+    if (parcels.lines) parcels.lines.visible = parcels.visible && (lowView < 0.78 || dist < 240);
     chasePos.set(0, 0, 0);
     parcels.update(clock.getElapsed(), dist);
     projects.update(camera, canvas.clientHeight);

@@ -51,7 +51,7 @@ export function createSky() {
           float detail = texture2D(cloudTex, uv * 2.7).b;
           float edge = bank + 0.24 * (detail - 0.5);
           vec3 cloud = mix(vec3(1.,0.92,0.81), vec3(0.51,0.62,0.73), smoothstep(0.50,0.78,edge));
-          c = mix(c, cloud, smoothstep(0.43,0.59,edge) * smoothstep(0.03,0.22,up) * 0.88);
+          c = mix(c, cloud, smoothstep(0.48,0.67,edge) * smoothstep(0.035,0.29,up) * 0.88);
           c += vec3(1.,0.65,0.32) * pow(s,32.) * 0.25;
         }
         gl_FragColor = vec4(c, 1.0);
@@ -214,14 +214,14 @@ export function waterLook(material, tidal = false) {
         float bank = texture2D(grainMap, uv).r;
         float swell = texture2D(grainMap, p / vec2(460.,155.) + vec2(0.,lookT * 0.006)).b;
         float chop = texture2D(grainMap, p / vec2(88.,17.) - vec2(0.,lookT * 0.023)).g;
-        vec3 n = normalize(vec3((r1-r2)*0.23, 1., (chop-0.5)*0.52 + (swell-0.5)*0.19));
+        vec3 n = normalize(vec3((r1-r2)*0.23, 1., (chop-0.5)*0.36 + (swell-0.5)*0.19));
         vec3 ray = reflect(-view, n);
         float sky = 1. - smoothstep(-0.08, 0.85, ray.y);
         vec3 water = mix(vec3(0.012,0.073,0.108),vec3(0.043,0.26,0.265),clamp(swell + rip*0.32,0.,1.));
         water *= 1.16 - 0.43 * smoothstep(0.36,0.65,bank);
         vec3 reflection = mix(vec3(0.19,0.43,0.66),vec3(1.,0.81,0.63),sky);
         float glint = max(0.,dot(ray,sunDir));
-        diffuseColor.rgb = mix(water,reflection,0.11 + 0.69 * sky * sky);
+        diffuseColor.rgb = mix(water,reflection,0.085 + 0.53 * sky * sky);
         diffuseColor.rgb += vec3(1.,0.76,0.43) * (0.29*pow(glint,12.) + 1.5*pow(glint,180.));
         ${tidal ? wakeFragment : ''}
       } else {
