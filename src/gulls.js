@@ -527,16 +527,18 @@ export class Gulls {
 }
 
 const CELL = 50;
-const cellKey = (x, z) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+// a grid cell as one number (cells within ±32k of the map's middle, 1,600 km): numbers make a Set
+// several times faster than "x,z" strings, and the shoreline marks ~100k cells
+const cellNum = (gx, gz) => (gx + 32768) * 65536 + (gz + 32768);
+const cellKey = (x, z) => cellNum(Math.floor(x / CELL), Math.floor(z / CELL));
 
 /** Grid cells (CELL metres) within `dist` of any shoreline of the map's water polygons. */
 function waterCells(water, dist) {
   const cells = new Set();
   const r = Math.ceil(dist / CELL);
-  const mark = (x, z) => {
-    const gx = Math.floor(x / CELL); const gz = Math.floor(z / CELL);
-    for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) if (i * i + j * j <= r * r) cells.add(`${gx + i},${gz + j}`);
-  };
+  // the disc of cells round a shoreline cell, as offsets
+  const disc = [];
+  for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) if (i * i + j * j <= r * r) disc.push(i * 65536 + j);
   const done = new Set();
   for (const w of water) {
     const p = w.p;
@@ -547,11 +549,10 @@ function waterCells(water, dist) {
       const bx = p[j * 2] / 10; const bz = -p[j * 2 + 1] / 10;
       const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / CELL));
       for (let s = 0; s < steps; s++) {
-        const x = ax + ((bx - ax) * s) / steps; const z = az + ((bz - az) * s) / steps;
-        const key = cellKey(x, z);
+        const key = cellKey(ax + ((bx - ax) * s) / steps, az + ((bz - az) * s) / steps);
         if (done.has(key)) continue;
         done.add(key);
-        mark(x, z);
+        for (let d = 0; d < disc.length; d++) cells.add(key + disc[d]);
       }
     }
   }

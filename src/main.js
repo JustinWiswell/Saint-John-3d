@@ -1,6 +1,7 @@
 import { daylight, fundy, fundyLayer, updateWakes } from './fundy.js';
 import * as THREE from 'three';
 import { fetchOnce, fromPhone, prefetch, tidyStore } from './prefetch.js';
+import { prefetchParcels } from './parcel-loader.js';
 import { compactShapes, unpack } from './packed.js';
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { World } from './world.js';
@@ -214,7 +215,8 @@ async function load() {
   }
   // The map is in. While the phone spends the next several seconds building it, fetch what comes
   // next (property lines, traffic, buses, layer data) instead of waiting until the map is done.
-  for (const f of ['parcels.json', 'bulk.json', 'tax.json']) prefetch(`${import.meta.env.BASE_URL}data/${f}`);
+  prefetchParcels(`${import.meta.env.BASE_URL}data/parcels.json`).catch(()=>{});
+  for (const f of ['bulk.json', 'tax.json']) prefetch(`${import.meta.env.BASE_URL}data/${f}`);
   for (const f of ['traffic.json', 'transit.json']) prefetch(`${import.meta.env.BASE_URL}data/${f}`, { cache: 'no-cache' });
   const text = new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
   progress(0.22, 'Unfolding the map…');
@@ -594,6 +596,7 @@ async function startProperty() {
   showHint(mode === 'map', true); // stays up while loading
   try {
     await parcels.load(`${import.meta.env.BASE_URL}data/parcels.json`);
+    perfStartup.parcelDownload=parcels.downloadReport;
   } catch (err) {
     console.warn('No property data', err);
     showHint(false);
