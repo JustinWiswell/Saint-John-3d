@@ -634,7 +634,7 @@ export class World {
       // the natural look (src/look.js): grain on grass and ground, treetops in the woods, moving water
       if (layer === 'terrain' || layer === 'land' || layer === 'park' || layer === 'scrub' || layer === 'pitch') groundGrain(this.materials[layer], layer === 'pitch' ? 0.5 : 1, layer === 'land' || layer === 'terrain');
       else if (layer === 'wood') canopyGrain(this.materials[layer]);
-      else if (layer === 'water' || layer === 'tide') waterLook(this.materials[layer]);
+      else if (layer === 'water' || layer === 'tide') waterLook(this.materials[layer], layer === 'tide');
     }
     return this.materials[layer];
   }

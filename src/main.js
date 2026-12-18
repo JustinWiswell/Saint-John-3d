@@ -1,3 +1,4 @@
+import { daylight, fundy, fundyLayer, updateWakes } from './fundy.js';
 import * as THREE from 'three';
 import { fetchOnce, fromPhone, prefetch, tidyStore } from './prefetch.js';
 import { compactShapes, unpack } from './packed.js';
@@ -49,7 +50,7 @@ renderer.setPixelRatio(Math.min(dpr, 2));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.Fog(SKY, 3000, 9000);
-scene.add(createSky()); // blue overhead fading to haze at the horizon, a glow round the sun
+const sky = createSky(); scene.add(sky); // blue overhead fading to haze at the horizon, a glow round the sun
 const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 15000);
 
 // cool skylight from above, warm light bounced off the ground, and a warm afternoon sun
@@ -238,6 +239,18 @@ async function load() {
   start.y = ground.heightAt(start.x, start.z);
   controls.target.copy(start);
   camera.position.set(start.x + 350, start.y + 520, start.z + 650);
+  const view = new URLSearchParams(location.search).get('view');
+  if (view === 'king' || view === 'square') {
+    // Map metres from the King Street centreline. Height relative to terrain on the hill.
+    const street = view === 'king';
+    const x = street ? -38 : 85, z = street ? -352 : -383;
+    const y = ground.heightAt(x, z);
+    controls.target.set(x, y + (street ? 9 : 4), z);
+    camera.position.set(x + (street ? -63 : 115), y + (street ? 19 : 115), z + (street ? 16 : 64));
+  } else if (view === 'harbour') {
+    controls.target.set(-345, 12, -280);
+    camera.position.set(-780, 120, 245);
+  }
   controls.update();
   camera.updateMatrixWorld();
 
@@ -862,6 +875,9 @@ $('btn-search').addEventListener('click', () => { layers.close(); if (search.ope
 // ---------- 🗂 Layers: extra things drawn on the map, switched on and off ----------
 const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), list: $('layers-list') });
 layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
+const coastalLight = fundyLayer(scene, sun, sky);
+layers.add(coastalLight);
+if (coastalLight.comparison) layers.add(coastalLight.comparison);
 layers.add(projects);
 layers.add(new VacantLayer(scene, parcels));
 layers.add(bulk);
@@ -1292,8 +1308,11 @@ renderer.setAnimationLoop(() => {
     const near = Math.min(20, Math.max(0.5, dist * 0.005));
     if (Math.abs(near - camera.near) > camera.near * 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
     // haze over distant ground, like the air outdoors (keeps the city's own lots clear)
-    scene.fog.near = dist * 1.6 + 1100;
-    scene.fog.far = dist * 4 + 4500;
+    const lowView = fundy.value * THREE.MathUtils.smoothstep(controls.getPolarAngle(), 1.04, 1.38);
+    scene.fog.near = THREE.MathUtils.lerp(dist * 1.6 + 1100, dist * (daylight.value ? 1.3 : 0.75), lowView);
+    scene.fog.far = THREE.MathUtils.lerp(dist * 4 + 4500, dist * 1.5 + 2150, lowView);
+    // Keep the selected lot and all picking. Suppress the all-lots wireframe at the horizon.
+    if (parcels.lines) parcels.lines.visible = parcels.visible && (lowView < 0.78 || dist < 240);
     chasePos.set(0, 0, 0);
     parcels.update(clock.getElapsed(), dist);
     projects.update(camera, canvas.clientHeight);
@@ -1312,6 +1331,7 @@ renderer.setAnimationLoop(() => {
   const sea = Math.round(tides.levelAt(traffic.loaded ? traffic.now() : Date.now()) * 100) / 100;
   if (sea !== traffic.seaY) { traffic.seaY = sea; world.setTide(sea); }
   traffic.update(); // always running (does nothing until loaded)
+  updateWakes(traffic, mode === 'drive' ? camera.position : controls.target);
   ugwug.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target), traffic.loaded ? traffic.now() : Date.now(), traffic.seaY || 0, tides);
   if (traffic.loaded) {
     if (frame % (scrub ? 3 : 10) === 0) { updateTrafficClock(); updateHops(); }

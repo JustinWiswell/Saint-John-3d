@@ -81,16 +81,18 @@ function rand(seed) {
 }
 
 /** Paint one layer. px(u, v) -> [r, g, b, a] (0..1), u across, v down from the top of a storey. */
-function paint(data, layer, px) {
+function paint({ colour, surface }, layer, px) {
   const o = layer * S * S * 4;
   for (let j = 0; j < S; j++) {
     for (let i = 0; i < S; i++) {
-      const [r, g, b, a] = px((i + 0.5) / S, (j + 0.5) / S, i, j);
+      const [r, g, b, a, pane = 0, relief = 1] = px((i + 0.5) / S, (j + 0.5) / S, i, j);
       const k = o + (j * S + i) * 4;
-      data[k] = Math.round(Math.max(0, Math.min(1, r)) * 255);
-      data[k + 1] = Math.round(Math.max(0, Math.min(1, g)) * 255);
-      data[k + 2] = Math.round(Math.max(0, Math.min(1, b)) * 255);
-      data[k + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
+      surface[k / 2] = Math.round(255 * pane);
+      surface[k / 2 + 1] = Math.round(255 * relief);
+      colour[k] = Math.round(Math.max(0, Math.min(1, r)) * 255);
+      colour[k + 1] = Math.round(Math.max(0, Math.min(1, g)) * 255);
+      colour[k + 2] = Math.round(Math.max(0, Math.min(1, b)) * 255);
+      colour[k + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
     }
   }
 }
@@ -100,11 +102,15 @@ const glass = (u, v, u0, v0, u1, v1) => {
   // dark glass with a faint sky reflection towards the top
   const t = (v - v0) / (v1 - v0);
   const s = 0.2 + 0.14 * (1 - t) + 0.04 * Math.sin((u - u0) * 9);
-  return [s * 0.85, s * 0.95, s * 1.1, 0];
+  // Dark return under the lintel and at each jamb, baked once per tile.
+  const edge = Math.min((u - u0) * 34, (u1 - u) * 34, (v - v0) * 16, (v1 - v) * 45);
+  return [s * 0.85, s * 0.95, s * 1.1, 0, 1, 0.28 + 0.72 * Math.min(1, edge)];
 };
 
-function makeTextureData() {
-  const data = new Uint8Array(S * S * 4 * N_LAYERS);
+export function makeTextureData() {
+  const pixels = S * S * N_LAYERS;
+  // RG8 companion array. Red is glass coverage, green is relief / recess visibility.
+  const data = { colour: new Uint8Array(pixels * 4), surface: new Uint8Array(pixels * 2) };
   const r = rand(7);
   const noise = new Float32Array(S * S);
   for (let i = 0; i < noise.length; i++) noise[i] = r();
@@ -122,7 +128,14 @@ function makeTextureData() {
     const off = course % 2 ? 0.125 : 0;
     const mortar = (v * 16) % 1 < 0.14 || ((u + off) * 4) % 1 < 0.05;
     const n = 0.9 + 0.16 * noise[j * S + i] - (course % 3 === 0 ? 0.04 : 0);
-    return mortar ? [1.18, 1.15, 1.08, 1] : [n, n, n, 1];
+    // 20 stretchers per 4.4 m bay. Filter fine mortar into the mip chain.
+    const row = Math.floor(v * 48);
+    const col = u * 20 + (row % 2) * 0.5;
+    const joint = (v * 48) % 1 < 0.16 || col % 1 < 0.06;
+    const face = 0.58 + 0.32 * noise[row * S + Math.floor(col) % 20];
+    const reveal = u > 0.33 && u < 0.67 && v > 0.8 && v < 0.84 ? 0.52 : 1;
+    const relief = (joint ? 1 : face) * reveal;
+    return mortar ? [1.18, 1.15, 1.08, 1, 0, relief] : [n, n, n, 1, 0, relief];
   });
 
   // clapboard rowhouse: narrow boards, tall two-over-two window with white trim
@@ -271,26 +284,53 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
     return sharedDouble;
   }
   if (shared) return shared;
-  const tex = new THREE.DataArrayTexture(makeTextureData(), S, S, N_LAYERS);
-  tex.format = THREE.RGBAFormat;
-  tex.type = THREE.UnsignedByteType;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  if (renderer) tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  tex.needsUpdate = true;
-
+  const { colour, surface } = makeTextureData();
+  function arrayTexture(bytes, format) {
+    const tex = new THREE.DataArrayTexture(bytes, S, S, N_LAYERS);
+    tex.format = format;
+    tex.type = THREE.UnsignedByteType;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    if (renderer) tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    tex.needsUpdate = true;
+    return tex;
+  }
+  const tex = arrayTexture(colour, THREE.RGBAFormat);
+  const detail = arrayTexture(surface, THREE.RGFormat);
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.kitSurface = { value: detail };
     shader.uniforms.kitTex = { value: tex };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 kitUv;\nattribute float kitTile;\nvarying vec2 vKitUv;\nflat varying float vKitTile;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKitUv = kitUv;\nvKitTile = kitTile;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray kitTex;\nvarying vec2 vKitUv;\nflat varying float vKitTile;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\nvec4 kit = texture(kitTex, vec3(vKitUv, vKitTile));\ndiffuseColor.rgb = mix(kit.rgb, diffuseColor.rgb * kit.rgb, kit.a);');
+      .replace('#include <common>', '#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray kitTex, kitSurface;\nvarying vec2 vKitUv;\nflat varying float vKitTile;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 uvKit = vec3(vKitUv, vKitTile);
+        vec4 kit = texture(kitTex, uvKit);
+        vec2 surface = vec2(0., 1.);
+        if (daylight > 0.5) {
+          surface = texture(kitSurface, uvKit).rg;
+          if (vKitTile == ${T.brick}.0) kit.rgb = mix(kit.rgb, vec3(surface.g), kit.a);
+          // Suppress chalk-white trim while keeping glass distinct from paint.
+          kit.rgb *= mix(0.74, 1., kit.a);
+        }
+        diffuseColor.rgb = mix(kit.rgb, diffuseColor.rgb * kit.rgb, kit.a);`)
+      .replace('#include <opaque_fragment>', `
+        if (surface.r > 0.001) {
+          vec3 eye = normalize(vViewPosition);
+          vec3 reflected = inverseTransformDirection(reflect(-eye, normal), viewMatrix);
+          float grazing = 1. - abs(dot(normal, eye));
+          float sky = smoothstep(-0.1, 0.7, reflected.y);
+          vec3 pane = mix(vec3(0.014,0.032,0.048), vec3(0.115,0.245,0.365), sky);
+          pane += vec3(0.14,0.20,0.25) * grazing * grazing;
+          outgoingLight = mix(outgoingLight, pane * surface.g, surface.r);
+        }
+        #include <opaque_fragment>`);
   };
   mat.customProgramCacheKey = () => 'building-kit-1';
   buildingLook(mat); // softer colours, shade at the wall foot (src/look.js)
