@@ -68,7 +68,7 @@ export function fundyLayer(scene, sun, sky) {
     try { localStorage.setItem('fundy', on ? 'on' : 'off'); } catch { /* private browsing */ }
   }
   const compare = new URLSearchParams(location.search).get('compare') === '1';
-  fundy.value = +(compare || localStorage.getItem('fundy') !== 'off');
+  fundy.value = 1; // always on (an old stored 'off' is ignored)
   apply();
   return { id: 'fundy', setting: true, label: 'Fundy light', swatch: '#247d85',
     note: () => 'Simulated sky and AIS wakes · tilt up to hide lot lines',

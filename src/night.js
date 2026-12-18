@@ -15,6 +15,7 @@
 //
 // All of it is simulated (when people switch lights on), never data: the Layers note says so.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { lightState } from './fundy.js';
 import { shadowMaterial } from './shadows.js';
 import { night, lightsOn, litHome, litWork, glowGain, sunElevation, darkness, localHour, smooth, curve, HOME, WORK } from './night-state.js';
@@ -143,6 +144,57 @@ const FLOOD = [1.0, 0.93, 0.8]; const FLOOD_POOL = [0.42, 0.38, 0.3];
 // roads that get street lights, and how far apart the lights stand (m)
 const LIT = { primary: 34, secondary: 34, tertiary: 38, trunk: 36, primary_link: 34, secondary_link: 34, tertiary_link: 38, trunk_link: 36, residential: 42, unclassified: 46, living_street: 30, pedestrian: 26 };
 
+/**
+ * The street lights' poles: a thin mast with an arm over the road and the lamp housing, one
+ * instanced mesh per 500 m block, drawn only near the camera (like the trees: too thin to see
+ * further out). By day and by night.
+ */
+const POLE_CELL = 500; const POLE_SHOW = 1100;
+function poleGeometry() {
+  const parts = [
+    [0.18, 8, 0.18, 0, 4, 0], // mast
+    [1.2, 0.14, 0.12, -0.6, 7.92, 0], // arm over the road (local -x)
+    [0.6, 0.2, 0.32, -1.25, 7.85, 0], // lamp housing
+  ].map(([w, h, d, x, y, z]) => new THREE.BoxGeometry(w, h, d).translate(x, y, z));
+  return mergeGeometries(parts);
+}
+class LampPoles {
+  constructor(scene, flat) {
+    this.cells = [];
+    const geo = poleGeometry();
+    const mat = new THREE.MeshLambertMaterial({ color: 0x5d636a, flatShading: true });
+    const byCell = new Map();
+    for (let i = 0; i < flat.length; i += 6) {
+      const k = `${Math.floor(flat[i] / POLE_CELL)},${Math.floor(flat[i + 2] / POLE_CELL)}`;
+      if (!byCell.has(k)) byCell.set(k, []);
+      byCell.get(k).push(i);
+    }
+    const m = new THREE.Matrix4(); const q = new THREE.Quaternion(); const up = new THREE.Vector3(0, 1, 0);
+    const p = new THREE.Vector3(); const sc = new THREE.Vector3();
+    for (const [k, list] of byCell) {
+      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach((i, n) => {
+        const [x, y, z, ox, oz, h] = flat.slice(i, i + 6);
+        q.setFromAxisAngle(up, Math.atan2(-oz, ox)); // local +x points away from the road
+        mesh.setMatrixAt(n, m.compose(p.set(x, y, z), q, sc.set(1, h, 1)));
+      });
+      mesh.computeBoundingSphere();
+      mesh.visible = false;
+      mesh.matrixAutoUpdate = false;
+      const [ci, cj] = k.split(',').map(Number);
+      this.cells.push({ mesh, cx: (ci + 0.5) * POLE_CELL, cz: (cj + 0.5) * POLE_CELL });
+      scene.add(mesh);
+    }
+  }
+  update(eye, hidden) {
+    for (const c of this.cells) {
+      const dx = Math.max(0, Math.abs(eye.x - c.cx) - POLE_CELL / 2);
+      const dz = Math.max(0, Math.abs(eye.z - c.cz) - POLE_CELL / 2);
+      c.mesh.visible = !hidden && Math.hypot(dx, dz, eye.y * 0.8) < POLE_SHOW;
+    }
+  }
+}
+
 export class NightLayer {
   constructor({ scene, renderer, sun, sky, world, traffic, ground, camera }) {
     Object.assign(this, { scene, renderer, sun, sky, world, traffic, ground, camera });
@@ -166,8 +218,10 @@ export class NightLayer {
       this.lastKey = key;
       this.apply(n, lights, hour, elev);
     }
-    if (lights > 0 && this.world.blds && !this.world.buildingsLoading) {
-      if (!this.streets) this.buildStreets();
+    const ready = this.world.blds && !this.world.buildingsLoading;
+    if (ready && !this.streets) this.buildStreets(); // (once: the poles stand by day too)
+    this.poles?.update(this.camera.position, !!this.world.buildingsHidden);
+    if (lights > 0 && ready) {
       this.updateShips(focus);
       this.updateCranes();
     }
@@ -227,6 +281,7 @@ export class NightLayer {
     };
     const roads = world.roadsData || [];
     let lamps = 0;
+    const poles = []; // x, y, z, out x, out z, height scale (per lamp)
     for (const r of roads) {
       if ((r.f || 0) & 2) continue; // bridges: below
       const gap = LIT[r.k];
@@ -243,11 +298,14 @@ export class NightLayer {
         for (let s = carry; s < len; s += gap) {
           const x = ax + (bx - ax) * (s / len) + nx * off * side;
           const z = az + (bz - az) * (s / len) + nz * off * side;
+          const sd = side;
           if (r.k === 'primary' || r.k === 'secondary' || r.k === 'trunk') side = -side; // both sides on main roads
           if (!nearBuilding(x, z)) continue;
-          const y = ground.heightAt(x, z);
-          g.add(x, y + 8, z, LAMP, 2.6);
-          g.add(x - nx * off * side * 0.4, y + 0.6, z - nz * off * side * 0.4, POOL, 26);
+          const ox = nx * sd; const oz = nz * sd; // away from the road
+          const y = ground.heightAt(x + ox * 1.1, z + oz * 1.1);
+          g.add(x, y + 7.75, z, LAMP, 2.6);
+          g.add(x - ox * off * 0.4, y + 0.6, z - oz * off * 0.4, POOL, 26);
+          poles.push(x + ox * 1.1, y, z + oz * 1.1, ox, oz, 1);
           lamps++;
         }
         carry = ((carry - len) % gap + gap) % gap;
@@ -273,7 +331,9 @@ export class NightLayer {
           const y = ys ? ys[i - 1] + (ys[i] - ys[i - 1]) * f : ground.heightAt(x, z);
           const [wl, wr] = br.wide?.[i] || [br.hw, br.hw];
           for (const [sd, w] of [[1, wl], [-1, wr]]) {
-            g.add(x + nx * (w + 0.3) * sd, y + 6, z + nz * (w + 0.3) * sd, harbour ? BRIDGE : LAMP, harbour ? 2.6 : 2.2);
+            const hx = x + nx * (w - 1.0) * sd; const hz = z + nz * (w - 1.0) * sd;
+            g.add(hx, y + 5.8, hz, harbour ? BRIDGE : LAMP, harbour ? 2.6 : 2.2);
+            poles.push(hx + nx * sd * 1.25, y, hz + nz * sd * 1.25, nx * sd, nz * sd, 0.75); // on the deck edge
           }
           g.add(x, y + 0.5, z, POOL, harbour ? 30 : 26);
           lamps++;
@@ -283,6 +343,7 @@ export class NightLayer {
     }
     g.finish();
     this.streets = g;
+    this.poles = new LampPoles(this.scene, poles);
     this.buildMs = Math.round(performance.now() - t0);
     this.lampCount = lamps;
   }
@@ -345,20 +406,4 @@ export class NightLayer {
     }
     g.flush();
   }
-}
-
-/** Layers setting: night falls on the app clock (on by default). */
-export function nightSetting(layer) {
-  let on = true;
-  try { on = localStorage.getItem('night') !== 'off'; } catch { /* private browsing */ }
-  layer.enabled = on;
-  return {
-    id: 'night', setting: true, label: 'Night falls', swatch: '#1b2a4a',
-    note: () => 'Dark after sunset on the app clock · lights simulated',
-    isOn: () => layer.enabled,
-    setVisible(v) {
-      layer.enabled = v; layer.lastKey = '';
-      try { localStorage.setItem('night', v ? 'on' : 'off'); } catch { /* private browsing */ }
-    },
-  };
 }
