@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { processOverpass, makeProjection } from './osm-process.mjs';
 import { downloadParcels, parcelsToMap, simplifyRing } from './parcels.mjs';
+import { downloadZoning, zoningToMap, assignZoning } from './zoning.mjs';
 import { classifyBuildings } from './building-styles.mjs';
 import { measureRoofs } from './roof-shapes.mjs';
 import { markHouses } from './split-rows.mjs';
@@ -277,6 +278,18 @@ try {
 } catch (err) {
   console.warn(`Property parcels unavailable, the property layer will be hidden: ${err.message}`);
 }
+// Municipal zoning refreshes independently of the assessment data. Never guess a classification.
+const zoningCache = join(root, '.osm-cache/zoning.json');
+try {
+  let raw = await cachedRaw(zoningCache);
+  if (!raw) {
+    try { raw = await downloadZoning(); await writeFile(zoningCache, JSON.stringify(raw)); }
+    catch (err) { console.warn(`Zoning refresh failed, trying last good copy: ${err.message}`); raw = JSON.parse(await readFile(zoningCache, 'utf8')); }
+  }
+  const zoning = zoningToMap(raw, config);
+  if (parcelsMap) console.log('Zoning parcel match:', assignZoning(parcelsMap, zoning));
+  await writeFile(join(root, 'public/data/zoning.json'), JSON.stringify(zoning));
+} catch (err) { console.warn(`Zoning unavailable: ${err.message}`); }
 // Buildings the lidar (2015-18) saw on land the tax roll now calls vacant have been torn down
 if (parcelsMap) {
   const { buildings, dropped } = dropOnVacantLots(map.buildings, parcelsMap.parcels, parcelsMap.units);
