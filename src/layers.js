@@ -185,6 +185,11 @@ export class LayersMenu {
       li.innerHTML = `<span class="sw" style="${l.swatchStyle || `--c:${l.swatch}`}"></span><span class="tx"><b></b><small></small></span><span class="tg"></span>`;
       li.querySelector('b').textContent = l.label;
       li.querySelector('small').textContent = l.note();
+      if (on && l.legend) {
+        const legend=document.createElement('span'); legend.className='layer-legend';
+        for(const [name,color] of Object.entries(l.legend)){const item=document.createElement('span');const dot=document.createElement('i');dot.style.backgroundColor=color;item.append(dot,document.createTextNode(name));legend.append(item);}
+        li.querySelector('.tx').append(legend);
+      }
       li.addEventListener('click', () => this.toggle(l));
       return li;
     }));

@@ -19,6 +19,7 @@ import { buildLandmarkBridges } from './landmark-bridges.js';
 import { Search } from './search.js';
 import { DetailedBuildingsLayer, LayersMenu, TransitLayer, VacantLayer } from './layers.js';
 import { BulkLayer } from './bulk.js';
+import { ZoningLayer, zoningWarning } from './zoning.js';
 import { TaxLayer } from './tax.js';
 import { isVacant } from './vacant.js';
 import { BusStopsPanel } from './bus-card.js';
@@ -644,10 +645,18 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
   let html = `<div class="property-kicker">Property assessment</div><h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
   if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}${isVacant(p.d) ? ' <span class="tag-vacant">Vacant land</span>' : ''}</div>`;
   html += propertyMetrics(p);
+  const summaryZones=p.zc||[];
+  html += `<div class="property-zoning-summary"><span>Zoning</span> <b>${summaryZones.length?esc(summaryZones.join(' · ')):'Not verified'}</b>${summaryZones.length>1?' <small>Multiple zones</small>':(p.zw||zoningWarning(parcels.data.zoning))?' <small>Verify with City</small>':''}</div>`;
   html += '<button type="button" class="property-expand">View property details ↑</button>';
   html += `<div class="property-overview property-last-sale"><span>Last recorded sale</span><strong>${p.s?money(p.s):'—'}</strong>${p.s&&p.t?`<small>${niceDate(p.t)}</small>`:''}</div>`;
   html += '<div class="property-extra">';
   html += propertySection('Property details',`<dl>${rows.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`+mapButtons(p,x,z),true);
+  const zoneMeta=parcels.data.zoning;
+  const zoneCodes=p.zc||[];
+  const zoneText=zoneCodes.map(c=>`<div><b>${esc(c)}</b> — ${esc(zoneMeta?.codes[c]?.description||'Classification')}</div>`).join('');
+  const zoneWarning=[zoneCodes.length>1?'Multiple zones overlap this parcel.':null,p.zw==='partial'?'Incomplete or overlapping mapped coverage; verify with the City.':p.zw==='error'?'Zoning match could not be verified.':p.zw==='edge'?'Minor zone-boundary overlap; verify with the City.':null,!zoneCodes.length?'No verified zoning match available.':null,zoneMeta?zoningWarning(zoneMeta):null].filter(Boolean).join(' ');
+  html += propertySection('Zoning',`${zoneText}${zoneWarning?`<p class="zoning-warning" role="note">${esc(zoneWarning)}</p>`:''}<small>Approximate mapped classification, not approval to develop.${zoneMeta?.retrieved?' Retrieved '+esc(zoneMeta.retrieved.slice(0,10))+'.':''} <a href="https://catalogue-saintjohn.opendata.arcgis.com/datasets/SaintJohn::zoning" target="_blank" rel="noopener">Source: City of Saint John</a>.</small>`,true);
+
   html += propertySection('Bulk transactions',bulkDealsHtml(p,hit.units),false);
   html += propertySection('Development projects',onLot.map(pr=>projectHtml(pr,true)).join(''),!!project);
 
@@ -864,6 +873,7 @@ const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), lis
 layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
 layers.add(projects);
 layers.add(new VacantLayer(scene, parcels));
+layers.add(new ZoningLayer(scene, () => layers.render()));
 layers.add(bulk);
 layers.add(tax);
 layers.add(new TransitLayer(traffic));
