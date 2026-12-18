@@ -80,7 +80,7 @@ function glowMaterial({ near = 0, far = 6000, maxPx = 90 } = {}) {
         vec2 c = gl_PointCoord * 2.0 - 1.0;
         float r = dot(c, c);
         if (r > 1.0) discard;
-        float g = exp(-r * vK) + 0.22 * (1.0 - r) * (1.0 - r);
+        float g = exp(-r * vK) + 0.07 * (1.0 - r) * (1.0 - r);
         gl_FragColor = vec4(vColor * g, 1.0);
       }`,
     blending: THREE.AdditiveBlending,
@@ -135,14 +135,111 @@ class Glows {
 
 // colours (linear, already "bright": these are added on top of the dimmed scene)
 const LAMP = [1.0, 0.78, 0.52]; // street light head (LED, a little warm)
-const POOL = [0.36, 0.27, 0.17]; // the light it puts on the road
 const BRIDGE = [0.95, 0.88, 0.75];
 const RED = [1.0, 0.08, 0.05]; const GREEN = [0.1, 1.0, 0.35]; const WHITE = [1.0, 0.95, 0.85];
 const DECK = [0.9, 0.78, 0.55];
-const FLOOD = [1.0, 0.93, 0.8]; const FLOOD_POOL = [0.42, 0.38, 0.3];
+const FLOOD = [1.0, 0.93, 0.8];
 
 // roads that get street lights, and how far apart the lights stand (m)
 const LIT = { primary: 34, secondary: 34, tertiary: 38, trunk: 36, primary_link: 34, secondary_link: 34, tertiary_link: 38, trunk_link: 36, residential: 42, unclassified: 46, living_street: 30, pedestrian: 26 };
+
+/**
+ * Light on the ground: a soft pool painted onto the ground under each light (flat shapes lying
+ * on the ground, added onto the dimmed scene: brightest under the lamp, fading out by the edge).
+ * Buildings in front hide them like anything else. No real lights and no per-pixel light loops.
+ */
+const STREET_ON_GROUND = [0.3, 0.21, 0.11];
+const FLOOD_ON_GROUND = [0.34, 0.32, 0.27];
+function poolMaterial(rgb, strength = 1) {
+  return new THREE.ShaderMaterial({
+    uniforms: { on: { value: 0 }, colour: { value: new THREE.Vector3(...rgb).multiplyScalar(strength) }, far: { value: 2600 } },
+    vertexShader: /* glsl */ `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      attribute vec2 disc; // -1..1 across the pool (instanced plates use their own uv)
+      uniform float far;
+      varying vec2 vDisc; varying float vFade;
+      void main() {
+        #ifdef USE_INSTANCING
+          vec4 world = modelMatrix * instanceMatrix * vec4(position, 1.0);
+          vDisc = uv * 2.0 - 1.0;
+        #else
+          vec4 world = modelMatrix * vec4(position, 1.0);
+          vDisc = disc;
+        #endif
+        vec4 mv = viewMatrix * world;
+        vFade = 1.0 - smoothstep(far * 0.6, far, -mv.z);
+        mv.xyz *= 0.996; // pulled a little towards the eye: stays on top of the road and ground
+        gl_Position = projectionMatrix * mv;
+        #include <logdepthbuf_vertex>
+      }`,
+    fragmentShader: /* glsl */ `
+      #include <logdepthbuf_pars_fragment>
+      uniform float on; uniform vec3 colour;
+      varying vec2 vDisc; varying float vFade;
+      void main() {
+        #include <logdepthbuf_fragment>
+        float r = length(vDisc);
+        if (r > 1.0) discard;
+        float k = 1.0 - r * r; // bright under the lamp, soft to the edge
+        gl_FragColor = vec4(colour * k * k * on * vFade, 1.0);
+      }`,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    transparent: true,
+    fog: false,
+  });
+}
+
+/** The street and bridge lights' pools, one mesh per 500 m block (each pool follows the ground). */
+class LightPools {
+  constructor(scene, flat, ground) {
+    this.cells = [];
+    this.mat = poolMaterial(STREET_ON_GROUND);
+    const byCell = new Map();
+    for (let i = 0; i < flat.length; i += 4) {
+      const k = `${Math.floor(flat[i] / POLE_CELL)},${Math.floor(flat[i + 1] / POLE_CELL)}`;
+      if (!byCell.has(k)) byCell.set(k, []);
+      byCell.get(k).push(i);
+    }
+    // a square with a middle point, each corner set on the ground (on a bridge: on the deck)
+    const CORNERS = [[0, 0], [-1, -1], [1, -1], [1, 1], [-1, 1]];
+    for (const [k, list] of byCell) {
+      const pos = new Float32Array(list.length * 15); const disc = new Float32Array(list.length * 10);
+      const idx = new Uint32Array(list.length * 12);
+      list.forEach((i, n) => {
+        const [x, z, r, deck] = [flat[i], flat[i + 1], flat[i + 2], flat[i + 3]];
+        CORNERS.forEach(([u, v], c) => {
+          const px = x + u * r; const pz = z + v * r;
+          pos.set([px, (Number.isNaN(deck) ? ground.heightAt(px, pz) : deck) + 0.35, pz], (n * 5 + c) * 3);
+          disc.set([u, v], (n * 5 + c) * 2);
+        });
+        const b = n * 5;
+        idx.set([b, b + 2, b + 1, b, b + 3, b + 2, b, b + 4, b + 3, b, b + 1, b + 4], n * 12);
+      });
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('disc', new THREE.BufferAttribute(disc, 2));
+      geo.setIndex(new THREE.BufferAttribute(idx, 1));
+      geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, this.mat);
+      mesh.renderOrder = 49;
+      mesh.visible = false;
+      mesh.matrixAutoUpdate = false;
+      const [ci, cj] = k.split(',').map(Number);
+      this.cells.push({ mesh, cx: (ci + 0.5) * POLE_CELL, cz: (cj + 0.5) * POLE_CELL });
+      scene.add(mesh);
+    }
+  }
+  update(eye, on) {
+    this.mat.uniforms.on.value = on;
+    for (const c of this.cells) {
+      const dx = Math.max(0, Math.abs(eye.x - c.cx) - POLE_CELL / 2);
+      const dz = Math.max(0, Math.abs(eye.z - c.cz) - POLE_CELL / 2);
+      c.mesh.visible = on > 0.001 && Math.hypot(dx, dz, eye.y * 0.5) < 2600;
+    }
+  }
+}
 
 /**
  * The street lights' poles: a thin mast with an arm over the road and the lamp housing, one
@@ -226,6 +323,8 @@ export class NightLayer {
       this.updateCranes();
     }
     for (const g of [this.streets, this.ships, this.cranes]) if (g) { g.mat.uniforms.on.value = lights; g.points.visible = lights > 0.001; }
+    this.pools?.update(this.camera.position, lights);
+    if (this.craneFloods) { this.craneFloods.material.uniforms.on.value = lights; this.craneFloods.visible = lights > 0.001; }
     this.setScale();
   }
 
@@ -282,6 +381,7 @@ export class NightLayer {
     const roads = world.roadsData || [];
     let lamps = 0;
     const poles = []; // x, y, z, out x, out z, height scale (per lamp)
+    const pools = []; // x, z, radius, deck height (NaN: on the ground)
     for (const r of roads) {
       if ((r.f || 0) & 2) continue; // bridges: below
       const gap = LIT[r.k];
@@ -303,8 +403,8 @@ export class NightLayer {
           if (!nearBuilding(x, z)) continue;
           const ox = nx * sd; const oz = nz * sd; // away from the road
           const y = ground.heightAt(x + ox * 1.1, z + oz * 1.1);
-          g.add(x, y + 7.75, z, LAMP, 2.6);
-          g.add(x - ox * off * 0.4, y + 0.6, z - oz * off * 0.4, POOL, 26);
+          g.add(x, y + 7.75, z, LAMP, 1.5);
+          pools.push(x - ox * off * 0.35, z - oz * off * 0.35, 12, NaN);
           poles.push(x + ox * 1.1, y, z + oz * 1.1, ox, oz, 1);
           lamps++;
         }
@@ -332,10 +432,10 @@ export class NightLayer {
           const [wl, wr] = br.wide?.[i] || [br.hw, br.hw];
           for (const [sd, w] of [[1, wl], [-1, wr]]) {
             const hx = x + nx * (w - 1.0) * sd; const hz = z + nz * (w - 1.0) * sd;
-            g.add(hx, y + 5.8, hz, harbour ? BRIDGE : LAMP, harbour ? 2.6 : 2.2);
+            g.add(hx, y + 5.8, hz, harbour ? BRIDGE : LAMP, harbour ? 1.6 : 1.4);
             poles.push(hx + nx * sd * 1.25, y, hz + nz * sd * 1.25, nx * sd, nz * sd, 0.75); // on the deck edge
           }
-          g.add(x, y + 0.5, z, POOL, harbour ? 30 : 26);
+          pools.push(x, z, harbour ? 13 : 12, y);
           lamps++;
         }
         carry = ((carry - len) % gap + gap) % gap;
@@ -344,6 +444,7 @@ export class NightLayer {
     g.finish();
     this.streets = g;
     this.poles = new LampPoles(this.scene, poles);
+    this.pools = new LightPools(this.scene, pools, ground);
     this.buildMs = Math.round(performance.now() - t0);
     this.lampCount = lamps;
   }
@@ -392,18 +493,31 @@ export class NightLayer {
   updateCranes() {
     const term = this.traffic?.terminal;
     if (!term?.cranes?.length || !term.quay) return;
-    if (!this.cranes) this.cranes = new Glows(this.scene, { far: 9000, maxPx: 110 }, term.cranes.length * 6);
-    const g = this.cranes; g.n = 0;
-    const M = new THREE.Matrix4(); const v = new THREE.Vector3();
-    for (const c of term.cranes) {
-      const out = (term.fleet?.[c.fleet]?.outreach || 40) - 4;
-      for (const [w, y, col, size] of [[out * 0.6, c.top - 0.5, FLOOD, 3.2], [-(term.gauge || 30) / 2 - 2, c.top - 0.5, FLOOD, 3.2], [out * 0.2, c.top - 0.5, FLOOD, 3.2],
-        [-(term.gauge || 30) / 2 - 2, 1.2, FLOOD_POOL, 46], [out * 0.45, 16 + (this.traffic.seaY || 0) - (term.base || 0), FLOOD_POOL, 40]]) {
-        term.local(c.x, y, w, 1, 1, 1, M);
-        v.setFromMatrixPosition(M);
-        g.put(v.x, v.y, v.z, col, size);
-      }
+    if (!this.cranes) {
+      this.cranes = new Glows(this.scene, { far: 9000, maxPx: 60 }, term.cranes.length * 3);
+      // the light they throw on the quay: two pools per crane, moving with it
+      this.craneFloods = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), poolMaterial(FLOOD_ON_GROUND, 0.75), term.cranes.length * 2);
+      this.craneFloods.frustumCulled = false;
+      this.craneFloods.renderOrder = 49;
+      this.scene.add(this.craneFloods);
     }
+    const g = this.cranes; g.n = 0;
+    const M = new THREE.Matrix4(); const v = new THREE.Vector3(); const S = new THREE.Matrix4();
+    const gauge = term.gauge || 30;
+    term.cranes.forEach((c, j) => {
+      const out = (term.fleet?.[c.fleet]?.outreach || 40) - 4;
+      for (const w of [out * 0.6, out * 0.2, -gauge / 2 - 2]) {
+        term.local(c.x, c.top - 0.5, w, 1, 1, 1, M);
+        v.setFromMatrixPosition(M);
+        g.put(v.x, v.y, v.z, FLOOD, 1.8);
+      }
+      // between the legs (the truck lanes) and on the back-reach side
+      [[-gauge / 2 - 2, 26], [-gauge - 14, 18]].forEach(([w, r], k) => {
+        term.local(c.x, 0.4, w, r, 1, r, M);
+        this.craneFloods.setMatrixAt(j * 2 + k, M);
+      });
+    });
+    this.craneFloods.instanceMatrix.needsUpdate = true;
     g.flush();
   }
 }
