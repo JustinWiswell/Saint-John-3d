@@ -486,7 +486,7 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour, houses, houseRoofs, lift = 0 }) {
+export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour, houses, houseRoofs, lift = 0, roofBase = base }) {
   let st = STYLES[style] || STYLES.c;
   if (st.variants) {
     // pick a wall covering (brick veneer only on one-storey houses)
@@ -527,7 +527,7 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
     for (const pc of pieces) {
       const hr = houseRoofs[pc.house];
       if (!hr) { parts = null; break; }
-      const hTop = base + Math.max(lift + 2, hr[2] / 10);
+      const hTop = roofBase + Math.max(lift + 2, hr[2] / 10);
       const r = hr[0] !== 'f' ? pitchedRoof(pc.ring, hr[0], { top: hTop, bottom, st, measured: true, riseM: hr[1] / 10 }) : null;
       parts.set(pc.house, part(r, hTop, pc));
     }

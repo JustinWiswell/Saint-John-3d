@@ -229,6 +229,11 @@ export async function measureRoofs(buildings, bbox, { log = console.log } = {}) 
         counts[roof.shape]++;
       } else counts.none++;
       if (it.b.hs) houseRoofs(it, cells);
+      // the roof's measured height above sea level (for buildings on cliffs, see groundUnderBuildings)
+      if (cells.length >= 3) {
+        const zs = cells.map((c) => c.z).sort((p, q) => p - q);
+        it.b._roofY = zs[Math.floor(zs.length * 0.9)];
+      }
       if (it.b.g != null && cells.length >= 3) {
         const zs = cells.map((c) => c.z).sort((p, q) => p - q);
         it.b._top = zs[Math.floor(zs.length * 0.9)];

@@ -21,7 +21,7 @@ import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
 import { streetGraph, snapShape } from './bus-snap.mjs';
 import { joinBridgeWays } from '../src/road-join.js';
-import { downloadTerrain, fitRoads, fitRails, fitWater, encodeHeightsDeltaJson, sampleDecks, maskRuns, TERRAIN_ATTRIBUTION } from './terrain.mjs';
+import { downloadTerrain, fitRoads, fitRails, fitWater, encodeHeightsDeltaJson, sampleDecks, maskRuns, groundUnderBuildings, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadNonna, bedOnGrid, BATHY_ATTRIBUTION } from './bathymetry.mjs';
 import { makeTides, TIDES_ATTRIBUTION } from './tides.mjs';
 import { readBoundary, cityLimits, clipMapToCity, outsideMask } from './city-limits.mjs';
@@ -297,6 +297,12 @@ try {
 } catch (err) {
   console.warn(`Roof shapes unavailable, guessing them from size and area: ${err.message}`);
 }
+// Buildings stepping down a cliff keep their roofs at the lidar's height, not sunk into the slope
+if (terrain) {
+  const n = groundUnderBuildings(map.buildings, terrain, terrain.fine);
+  console.log(`Buildings the grid would sink more than 1.5 m below their measured roof (kept up): ${n}`);
+}
+for (const b of map.buildings) delete b._roofY;
 // Real roof colours from the Province's aerial photos
 try {
   const rc = await sampleRoofColours(map.buildings, config.bbox, { roads: map.roads });

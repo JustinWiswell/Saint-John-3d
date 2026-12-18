@@ -1284,7 +1284,11 @@ export class World {
     cz /= outer.length;
     base = Math.min(base, ground.heightAt(cx, cz));
     const lift = item.m || 0;
-    return { outer, holes, houses, cx, cz, minX, maxX, minZ, maxZ, base, lift, bottom: base + lift, top: base + Math.max(lift + 2, item.z || 8) };
+    // a building stepping down a cliff: the build stores the ground its height counts from (gy, so
+    // the roof sits where the lidar measured it) and the walls run down to the grid
+    // (scripts/terrain.mjs groundUnderBuildings)
+    const roofBase = item.gy != null ? Math.max(base, item.gy / 10) : base;
+    return { outer, holes, houses, cx, cz, minX, maxX, minZ, maxZ, base, roofBase, lift, bottom: base + lift, top: roofBase + Math.max(lift + 2, item.z || 8) };
   }
 
   addBuilding(item, index, pre) {
@@ -1297,7 +1301,7 @@ export class World {
       style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas), roof: item.r });
     }
     b.footDm = Math.round(bottom * 10);
-    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift });
+    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift, roofBase: pre.roofBase });
     const eave = kit.eave;
     // for its shadow on the ground (shadows.js), made when the camera comes near
     // outlines kept flat (x, z, x, z …): nested [x, z] pairs for every building cost ~45 MB
