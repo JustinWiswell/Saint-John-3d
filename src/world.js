@@ -81,6 +81,14 @@ const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'uncla
 // sample points inside a triangle (barycentric u, v) for raiseAbove
 const W_ALL = [[1 / 3, 1 / 3], [0.5, 0.5], [0, 0.5], [0.5, 0], [2 / 3, 1 / 6], [1 / 6, 2 / 3], [1 / 6, 1 / 6], [0.25, 0.75], [0.75, 0.25], [0, 0.25], [0.25, 0], [0, 0.75], [0.75, 0]];
 
+const NO_WINDOWS = 65535;
+/** A round outline (a tank or silo): many corners, close to a circle. No windows on those. */
+export function isRound(ring) {
+  if (ring.length < 10) return false;
+  let per = 0;
+  for (let i = 0; i < ring.length; i++) { const p = ring[i]; const q = ring[(i + 1) % ring.length]; per += Math.hypot(q[0] - p[0], q[1] - p[1]); }
+  return (4 * Math.PI * Math.abs(areaXZ(ring))) / (per * per) > 0.85;
+}
 /** Growable typed-array geometry accumulator (indexed). */
 class GeoBuilder {
   constructor(withColor, kit = false, foot = kit) {
@@ -92,6 +100,9 @@ class GeoBuilder {
     // buildings: each corner's wall-foot height (decimetres), for the shade near the ground
     this.foot = foot ? new Int16Array(1024) : null;
     this.footDm = -3000; // set per building; this default (300 m down) means no shade
+    // plain boxes: metres along each building's walls (x4), for the night windows; NO_WINDOWS = none
+    this.wu = null;
+    this.wuNow = NO_WINDOWS;
     this.idx = new Uint32Array(3 * 1024);
     this.nv = 0;
     this.ni = 0;
@@ -102,12 +113,14 @@ class GeoBuilder {
       if (this.col) this.col = grow(this.col);
       if (this.uv) { this.uv = grow(this.uv); this.tile = grow(this.tile); }
       if (this.foot) this.foot = grow(this.foot);
+      if (this.wu) this.wu = grow(this.wu);
     }
     const o = this.nv * 3;
     this.pos[o] = x; this.pos[o + 1] = y; this.pos[o + 2] = z;
     if (this.col) { this.col[o] = c[0]; this.col[o + 1] = c[1]; this.col[o + 2] = c[2]; }
     if (this.uv) { this.uv[this.nv * 2] = u; this.uv[this.nv * 2 + 1] = v; this.tile[this.nv] = t; }
     if (this.foot) this.foot[this.nv] = this.footDm;
+    if (this.wu) this.wu[this.nv] = this.wuNow;
     return this.nv++;
   }
   tri(a, b, c) {
@@ -137,6 +150,7 @@ class GeoBuilder {
       g.setAttribute('kitTile', new THREE.BufferAttribute(this.tile.slice(0, this.nv), 1));
     }
     if (this.foot) g.setAttribute('foot', new THREE.BufferAttribute(this.foot.slice(0, this.nv), 1));
+    if (this.wu) g.setAttribute('wallU', new THREE.BufferAttribute(this.wu.slice(0, this.nv), 1));
     g.setIndex(new THREE.BufferAttribute(this.nv > 65535 ? this.idx.slice(0, this.ni) : Uint16Array.from(this.idx.subarray(0, this.ni)), 1));
     g.computeBoundingSphere();
     return g;
@@ -1291,7 +1305,7 @@ export class World {
     const { outer, holes, cx, cz, minX, maxX, minZ, maxZ, base, lift, bottom, top } = pre;
     const b = this.builder(cx, cz, 'buildings');
     const hash = (index * 2654435761) >>> 0;
-    let style = item.k;
+    let style = isRound(outer) ? 'i' : item.k; // tanks and silos: plain metal, no windows
     if (!style) {
       const area = Math.abs(areaXZ(outer));
       style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas), roof: item.r });
@@ -1552,7 +1566,7 @@ export class World {
         const pre = this.prepareBuilding(item);
         if (!pre) continue;
         c ||= this.chunk(pre.cx, pre.cz);
-        b ||= new GeoBuilder(true, false, true);
+        if (!b) { b = new GeoBuilder(true, false, true); b.wu = new Uint16Array(1024); }
         this.addBasicBox(b, item, index, pre);
       }
       if (b && !b.empty) {
@@ -1588,16 +1602,26 @@ export class World {
     const wall = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length]);
     const wallDark = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length], 0.72);
     const roof = rgb8(BASIC_ROOFS[(hash >>> 8) % BASIC_ROOFS.length]);
+    // night windows only on buildings people are in: not industrial sheds, not tanks or silos
+    const windows = item.k !== 'i' && !isRound(outer);
     for (const ring of [outer, ...holes]) {
       const n = ring.length;
       const s0 = b.nv;
-      for (const [x, z] of ring) { b.vert(x, bottom, z, wallDark); b.vert(x, top, z, wall); }
+      // corner 0 again at the end, so the distance along the walls runs on round the building
+      let along = 0;
+      for (let k = 0; k <= n; k++) {
+        const [x, z] = ring[k % n];
+        if (k) along += Math.hypot(x - ring[k - 1][0], z - ring[(k - 1)][1]);
+        b.wuNow = windows ? Math.round(along * 4) % 60000 : NO_WINDOWS;
+        b.vert(x, bottom, z, wallDark); b.vert(x, top, z, wall);
+      }
       for (let i = 0; i < n; i++) {
-        const j = (i + 1) % n;
+        const j = i + 1;
         b.tri(s0 + i * 2, s0 + j * 2, s0 + j * 2 + 1);
         b.tri(s0 + i * 2, s0 + j * 2 + 1, s0 + i * 2 + 1);
       }
     }
+    b.wuNow = NO_WINDOWS;
     const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
     const holeV = holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
     let tris;
