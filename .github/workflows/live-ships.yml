@@ -23,6 +23,7 @@ on:
       - scripts/port-report.mjs
       - scripts/tides.mjs
       - scripts/ais-snapshot.mjs
+      - scripts/ais-log.mjs
       - .github/workflows/live-ships.yml
 
 permissions:
@@ -35,7 +36,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20 # the AIS log's one-time backfill takes ~6 min
     steps:
       - uses: actions/checkout@v5
 
@@ -71,6 +72,17 @@ jobs:
       # Read first: live-ships.mjs also uses its tracks to see which berth each ship lies at.
       - name: Harbour AIS copy
         run: mkdir -p out && node scripts/ais-snapshot.mjs out/ais.json
+        continue-on-error: true
+
+      # A week of the receiver's reports, one file per UTC day (scripts/ais-log.mjs), on the site as
+      # live/log/: the app reads them only when the clock goes back past the last day. Builds on
+      # the site's current log; if that can't be read the log is left as it is (not restarted).
+      - name: Harbour AIS week log
+        run: |
+          git fetch --depth 1 origin gh-pages
+          mkdir -p prevlog
+          git archive FETCH_HEAD live/log 2>/dev/null | tar -x -C prevlog || echo "No log yet: starting one"
+          node scripts/ais-log.mjs out/ais.json prevlog/live/log out/log
         continue-on-error: true
 
       - name: Work out ships in port
@@ -109,6 +121,8 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           mkdir -p live
           for f in ships.json tides.json ais.json; do [ -f "../out/$f" ] && cp "../out/$f" live/; done
+          # the week log replaces the old one whole (days older than a week drop out)
+          if [ -f ../out/log/index.json ]; then rm -rf live/log && cp -r ../out/log live/log; fi
           git add live
           if git diff --cached --quiet; then echo "Nothing new"; exit 0; fi
           git commit -qm "Live data $(date -u +%FT%RZ)"
