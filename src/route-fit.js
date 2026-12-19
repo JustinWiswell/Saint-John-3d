@@ -1,0 +1,82 @@
+// Bus routes over interchanges. The GTFS shapes (even snapped to the streets, scripts/bus-snap.mjs)
+// wander a few metres off the ramp decks, which are drawn smoothed through their bends, so a route
+// read point by point drops to the ground beside a ramp and climbs back (and a route that passes
+// UNDER an overpass jumps up onto it). This walks each shape the way a bus drives it: the height
+// carries on from the last point (a deck counts only near the height the bus is at), and where the
+// shape slips off the side of the deck it is on, the point is moved back onto that deck.
+
+const STEP = 5; // m between points of the fitted shape
+const JUMP = 1.5; // m: a bigger height change between two points means the shape slipped off a deck
+const REACH = 22; // m: how far off its deck a shape can have slipped
+const TOL = 2.5; // m: the deck found there must be this close to the height the bus is at
+
+/**
+ * flat: packed shape [x*10, -z*10, ...]. g: { roadY(x, z, near), deckNear(x, z, near, reach, tol) }
+ * where deckNear returns { x, z, y, hw, ox, oz } (the nearest point of a road deck's centre line,
+ * its half width and the unit vector from the centre line towards (x, z)) or null.
+ * Returns { p: packed fitted shape, ys: road height at each point, held: 1 where moved onto a
+ * deck, 2 at the old shape's corners, map(d): distance along the old shape -> distance along the fitted one }.
+ */
+export function fitRouteToDecks(flat, g) {
+  const n = flat.length / 2;
+  const xs = []; const zs = []; const old = []; const vertex = [];
+  let s = 0;
+  for (let i = 0; i < n; i++) {
+    const x = flat[2 * i] / 10; const z = -flat[2 * i + 1] / 10;
+    if (i) {
+      const px = flat[2 * i - 2] / 10; const pz = -flat[2 * i - 1] / 10;
+      const len = Math.hypot(x - px, z - pz);
+      const k = Math.max(1, Math.ceil(len / STEP));
+      for (let j = 1; j < k; j++) { xs.push(px + ((x - px) * j) / k); zs.push(pz + ((z - pz) * j) / k); old.push(s + (len * j) / k); vertex.push(0); }
+      s += len;
+    }
+    xs.push(x); zs.push(z); old.push(s); vertex.push(1);
+  }
+  const m = xs.length;
+  const ys = new Float32Array(m);
+  const held = new Uint8Array(m); // 1: moved onto a deck; 2: a corner of the original shape
+  for (let i = 0; i < m; i++) if (vertex[i]) held[i] = 2;
+  let prev = null;
+  for (let i = 0; i < m; i++) {
+    let y = g.roadY(xs[i], zs[i], prev);
+    if (prev != null && Math.abs(y - prev) > JUMP) {
+      const hit = g.deckNear(xs[i], zs[i], prev, REACH, TOL);
+      if (hit) {
+        // back onto the deck, keeping a little of the shape's offset (a lane) if it was on it
+        const off = Math.min(Math.max(0, hit.hw - 2.5), hit.d ?? 0);
+        xs[i] = hit.x + hit.ox * off; zs[i] = hit.z + hit.oz * off;
+        y = hit.y;
+        held[i] = 1;
+      }
+    }
+    ys[i] = y;
+    prev = y;
+  }
+  const p = new Array(m * 2);
+  const now = new Float64Array(m);
+  for (let i = 0; i < m; i++) {
+    p[2 * i] = Math.round(xs[i] * 10); p[2 * i + 1] = Math.round(-zs[i] * 10);
+    if (i) now[i] = now[i - 1] + Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]);
+  }
+  const map = (d) => {
+    if (d <= 0 || m < 2) return d;
+    if (d >= old[m - 1]) return now[m - 1] + (d - old[m - 1]);
+    let lo = 0; let hi = m - 1;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (old[mid] <= d) lo = mid; else hi = mid; }
+    const f = (d - old[lo]) / (old[hi] - old[lo] || 1);
+    return now[lo] + (now[hi] - now[lo]) * f;
+  };
+  return { p, ys, held, map };
+}
+
+/** Height along a fitted shape at distance d (s: distances of its points). */
+export function heightAlong(s, ys, d) {
+  const n = s.length;
+  if (!n) return 0;
+  if (d <= 0) return ys[0];
+  if (d >= s[n - 1]) return ys[n - 1];
+  let lo = 0; let hi = n - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (s[mid] <= d) lo = mid; else hi = mid; }
+  const f = (d - s[lo]) / (s[hi] - s[lo] || 1);
+  return ys[lo] + (ys[hi] - ys[lo]) * f;
+}
