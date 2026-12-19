@@ -468,7 +468,6 @@ export class NightLayer {
     }
     g.finish();
     this.streets = g;
-    this.poleList = poles;
     this.poles = new LampPoles(this.scene, poles);
     this.pools = new LightPools(this.scene, pools, ground);
     this.buildMs = Math.round(performance.now() - t0);
