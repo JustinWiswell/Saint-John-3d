@@ -410,8 +410,22 @@ export class World {
         for (let j = 1; j < h; j++) edge.push([w - 1, j]);
         for (let i = w - 2; i >= 0; i--) edge.push([i, h - 1]);
         for (let j = h - 2; j > 0; j--) edge.push([0, j]);
+        // cells a deck's outline crosses: drawn finer, cut along the quay line (ground.cellPatch),
+        // in the full-detail mesh of blocks that keep every grid point
+        const patches = [];
+        let patchVerts = 0;
+        if (s === 1 && ground.cutCell) {
+          for (let j = bj; j < j1; j++) {
+            for (let i = bi; i < i1; i++) {
+              if (!ground.cutCell[j * nx + i]) continue;
+              const p = ground.cellPatch(i, j);
+              patches.push(p);
+              patchVerts += p.pos.length / 3;
+            }
+          }
+        }
         // straight into typed arrays of the right size (plain arrays grown point by point were slow)
-        const pos = new Float32Array((w * h + edge.length) * 3);
+        const pos = new Float32Array((w * h + edge.length + patchVerts) * 3);
         const col = new Uint8Array(pos.length);
         let n = 0;
         for (const j of gj) {
@@ -432,6 +446,18 @@ export class World {
           col[n] = col[o]; col[n + 1] = col[o + 1]; col[n + 2] = col[o + 2];
           n += 3;
         }
+        const patch0 = n / 3;
+        for (const p of patches) {
+          for (let v = 0; v < p.near.length; v++) {
+            const o = p.near[v];
+            const sh = ground.shadeVertex(o % nx, Math.floor(o / nx));
+            const c = groundColour(o);
+            const l = Math.round(Math.min(255, (255 * sh) / 1.25));
+            pos[n] = p.pos[v * 3]; pos[n + 1] = p.pos[v * 3 + 1]; pos[n + 2] = p.pos[v * 3 + 2];
+            col[n] = Math.round(l * c[0]); col[n + 1] = Math.round(l * c[1]); col[n + 2] = Math.round(l * c[2]);
+            n += 3;
+          }
+        }
         const index = (step) => {
           const idx = [];
           const cols = [];
@@ -447,6 +473,8 @@ export class World {
               const b = rows[r] * w + cols[c + 1];
               const d = rows[r + 1] * w + cols[c];
               const e = rows[r + 1] * w + cols[c + 1];
+              // cut cells are drawn from their patches below
+              if (step === 1 && patches.length && ground.cutCell[gj[rows[r]] * nx + gi[cols[c]]]) continue;
               // shore cells split the other way (ground.flip), for the full detail mesh
               if (step === 1 && s === 1 && ground.flip?.[gj[rows[r]] * nx + gi[cols[c]]]) idx.push(a, b, d, b, e, d);
               else idx.push(a, b, e, a, e, d);
@@ -462,6 +490,13 @@ export class World {
             const top0 = pj * w + pi;
             const top1 = qj * w + qi;
             idx.push(top0, top1, skirt0 + q, top0, skirt0 + q, skirt0 + p);
+          }
+          if (step === 1) {
+            let k0 = patch0;
+            for (const p of patches) {
+              for (const v of p.idx) idx.push(k0 + v);
+              k0 += p.near.length;
+            }
           }
           return idx;
         };

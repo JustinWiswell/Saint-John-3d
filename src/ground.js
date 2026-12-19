@@ -43,6 +43,8 @@ async function heightsFrom(res, url) {
   return new Int16Array(bytes.buffer);
 }
 
+const PATCH_N = 5; // a cut cell (ground.cellPatch) is drawn as PATCH_N x PATCH_N squares (4 m)
+
 export const ground = {
   ready: false,
   x0: 0, z0: 0, cell: 20, nx: 0, nz: 0,
@@ -98,7 +100,11 @@ export const ground = {
     const v = fz - j;
     const o = j * nx + i;
     // level paved areas (the terminal deck), only looked for in the grid cells they touch
-    if (this.levelCell?.[o]) { const y = this.levelAt(x, z); if (y != null) return y; }
+    if (this.levelCell?.[o]) {
+      const y = this.levelAt(x, z);
+      if (y != null) return y;
+      if (this.cutCell?.[o]) return this.patchHeight(o, u, v);
+    }
     const h00 = h[o];
     const h11 = h[o + nx + 1];
     // each cell is split along its (0,0)-(1,1) diagonal, or (1,0)-(0,1) on some shore cells
@@ -138,7 +144,12 @@ export const ground = {
       const i = Math.floor(fx); const j = Math.floor(fz);
       const u = fx - i; const v = fz - j;
       const o = j * nx + i;
-      if (levelCell?.[o]) { tri = -1; const y = this.levelAt(x, z); if (y != null) return y; }
+      if (levelCell?.[o]) {
+        tri = -1;
+        const y = this.levelAt(x, z);
+        if (y != null) return y;
+        if (this.cutCell?.[o]) return this.patchHeight(o, u, v);
+      }
       const h00 = h[o];
       const h11 = h[o + nx + 1];
       if (flip?.[o]) {
@@ -303,7 +314,121 @@ export const ground = {
       for (let j = j0; j <= j1; j++) this.levelCell.fill(1, j * nx + i0, j * nx + i1 + 1);
       out.push(area);
     }
+    // grid cells a deck's outline runs through: the ground there is drawn cut along the quay
+    // line (cellPatch), not as two big triangles sloping from the deck down to the seabed
+    if (!this.cutCell) this.cutCell = new Uint8Array(nx * nz);
+    for (const { pts } of list) {
+      for (let k = 0; k < pts.length; k++) {
+        const [ax, az] = pts[k];
+        const [bx, bz] = pts[(k + 1) % pts.length];
+        const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 1));
+        for (let s = 0; s <= steps; s++) {
+          const i = Math.floor((ax + ((bx - ax) * s) / steps - this.x0) / cell);
+          const j = Math.floor((az + ((bz - az) * s) / steps - this.z0) / cell);
+          if (i >= 0 && j >= 0 && i < nx - 1 && j < nz - 1) this.cutCell[j * nx + i] = 1;
+        }
+      }
+    }
     return out;
+  },
+
+  /**
+   * The ground of grid cell (i, j), which a deck's outline crosses, as a finer n x n mesh cut
+   * along the quay line. Outside the deck each point takes its height only from the cell's
+   * corners that are outside the deck too and that it can see without crossing the deck, so the
+   * harbour side is seabed right up to the quay wall and the town side stays land, instead of one
+   * slope from the deck's height out to the seabed poking out past the wall. Points under the
+   * deck copy the nearest point outside it (hidden under the deck). Along the cell's sides the
+   * heights run straight between the two corners, like the neighbouring cells, so they meet
+   * without cracks. Returns { pos: [x, y, z, ...], idx, near: grid index whose colour to use }.
+   */
+  cellPatch(i, j, n = PATCH_N) {
+    const { nx, cell, x0, z0, h } = this;
+    const key = j * nx + i;
+    const kept = this.patches?.get(key);
+    if (kept) return kept;
+    const inDeck = (x, z) => this.levelAt(x, z) != null;
+    const C = [[i, j], [i + 1, j], [i, j + 1], [i + 1, j + 1]].map(([a, b]) => {
+      const x = x0 + a * cell; const z = z0 + b * cell;
+      return { x, z, y: h[b * nx + a], o: b * nx + a, out: !inDeck(x, z) };
+    });
+    const sees = (c, x, z) => {
+      if (!c.out) return false;
+      const k = Math.ceil(Math.hypot(c.x - x, c.z - z) / 1.5);
+      for (let s = 1; s < k; s++) if (inDeck(x + ((c.x - x) * s) / k, z + ((c.z - z) * s) / k)) return false;
+      return true;
+    };
+    const m = n + 1;
+    const pos = new Array(m * m * 3);
+    const ys = new Float64Array(m * m).fill(NaN);
+    const near = new Int32Array(m * m);
+    const ins = new Uint8Array(m * m);
+    for (let b = 0; b <= n; b++) {
+      for (let a = 0; a <= n; a++) {
+        const v = b * m + a;
+        const x = C[0].x + (a / n) * cell; const z = C[0].z + (b / n) * cell;
+        pos[v * 3] = x; pos[v * 3 + 2] = z;
+        // colour from the nearest corner outside the deck (any corner if none is)
+        let best = Infinity;
+        for (const c of C) {
+          const d = Math.hypot(c.x - x, c.z - z) + (c.out ? 0 : 1e6);
+          if (d < best) { best = d; near[v] = c.o; }
+        }
+        if (inDeck(x, z)) { ins[v] = 1; continue; }
+        // a side of the cell: straight between its two corners, as the neighbouring cell has it
+        const side = b === 0 ? [C[0], C[1], a / n] : b === n ? [C[2], C[3], a / n] : a === 0 ? [C[0], C[2], b / n] : a === n ? [C[1], C[3], b / n] : null;
+        if (side) {
+          const [p, q, t] = side;
+          const sp = sees(p, x, z); const sq = sees(q, x, z);
+          if (sp && sq) { ys[v] = p.y + (q.y - p.y) * t; continue; }
+          if (sp || sq) { ys[v] = sp ? p.y : q.y; continue; }
+        }
+        let w = 0; let sum = 0;
+        for (const c of C) {
+          if (!sees(c, x, z)) continue;
+          const d2 = (c.x - x) ** 2 + (c.z - z) ** 2 + 1e-6;
+          w += 1 / d2; sum += c.y / d2;
+        }
+        if (w) ys[v] = sum / w;
+      }
+    }
+    // points under the deck (and any outside one no corner reaches): the nearest point that has a height
+    const known = [];
+    for (let v = 0; v < m * m; v++) if (!Number.isNaN(ys[v])) known.push(v);
+    const fallback = Math.min(...C.map((c) => c.y));
+    for (let v = 0; v < m * m; v++) {
+      if (!Number.isNaN(ys[v])) continue;
+      let best = Infinity; let y = fallback;
+      for (const k of known) {
+        const d = (pos[k * 3] - pos[v * 3]) ** 2 + (pos[k * 3 + 2] - pos[v * 3 + 2]) ** 2;
+        if (d < best) { best = d; y = ys[k]; }
+      }
+      ys[v] = y;
+    }
+    for (let v = 0; v < m * m; v++) pos[v * 3 + 1] = ys[v];
+    const idx = [];
+    for (let b = 0; b < n; b++) {
+      for (let a = 0; a < n; a++) {
+        const p = b * m + a; const q = p + 1; const d = p + m; const e = d + 1;
+        if (!(ins[p] && ins[q] && ins[e])) idx.push(p, q, e);
+        if (!(ins[p] && ins[e] && ins[d])) idx.push(p, e, d);
+      }
+    }
+    const patch = { pos, idx, near };
+    (this.patches ||= new Map()).set(key, patch);
+    return patch;
+  },
+
+  /** Height in a cut cell (cellPatch) at fractions (u, v) across it. */
+  patchHeight(o, u, v) {
+    const { pos } = this.cellPatch(o % this.nx, Math.floor(o / this.nx));
+    const n = PATCH_N; const m = n + 1;
+    const a = Math.min(n - 1, Math.floor(u * n)); const b = Math.min(n - 1, Math.floor(v * n));
+    const fu = u * n - a; const fv = v * n - b;
+    const y = (k) => pos[k * 3 + 1];
+    const p = b * m + a;
+    if (fu >= fv) return y(p) + fu * (y(p + 1) - y(p)) + fv * (y(p + m + 1) - y(p + 1));
+    return y(p) + fv * (y(p + m) - y(p)) + fu * (y(p + m + 1) - y(p + m));
   },
 
   /** The level of a level area at (x, z), or null outside them all. */
