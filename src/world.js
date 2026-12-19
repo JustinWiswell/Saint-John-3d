@@ -1,3 +1,9 @@
+import {plantingMesh,quayMaterial} from './market-materials.js';
+import {shore,rockGarden,slipEdge,coping} from './market-shore.js';
+import {nearbySite,backdrop} from './market-blocks.js';
+import {gatheringSpaceOverrides} from './market-plaza.js';
+import {stage,plazaDetails,gardenDetails,planting} from './waterfront.js';
+import {landmarkFor,bandstand,market} from './landmarks.js';
 import {grade} from './street-fit.js';
 // Builds three.js meshes from the compact map file and keeps spatial indexes
 // for "nearest road" and "did the car hit a building" queries.
@@ -627,11 +633,11 @@ export class World {
     const pos = [];
     const col = [];
     const uv = [];
-    const idx = [];
+    const idx = [], slip = [], slipFeet = [];
     const TOP = [0xff, 0xff, 0xff]; // the concrete texture's own colour
     const WALL = [0xb4, 0xb6, 0xb8]; // the quay wall, in shade
     const wallFoot = []; // the wall's bottom corners: kept just above the water as the tide moves (setTide)
-    for (const { pts, y } of levels) {
+    for (const { name, pts, y } of levels) {
       const ring = areaXZ(pts) < 0 ? pts.slice().reverse() : pts;
       const base = pos.length / 3;
       for (const [x, z] of ring) { pos.push(x, y, z); col.push(...TOP); uv.push(x / SLAB_TILE, z / SLAB_TILE); }
@@ -647,18 +653,28 @@ export class World {
         wallFoot.push(k + 2, k + 3);
         for (let v = 0; v < 4; v++) col.push(...WALL);
         const l = Math.hypot(bx - ax, bz - az) / SLAB_TILE;
-        uv.push(0, 0, l, 0, l, 0.12, 0, 0.12);
-        idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
+        const local=slipEdge(name,ring[i],ring[(i+1)%n]);
+        if(local){
+          const width=l*SLAB_TILE/12, depth=(y-.2)/12;
+          uv.push(0,1,width,1,width,1-depth,0,1-depth);
+          slipFeet.push(k+2,k+3);
+        } else uv.push(0, 0, l, 0, l, 0.12, 0, 0.12);
+        (local?slip:idx).push(k, k + 1, k + 2, k, k + 2, k + 3);
       }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(col), 3, true));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.setIndex(idx);
+    geo.setIndex(idx.concat(slip));
+    if(slip.length){
+      geo.addGroup(0,idx.length,0);
+      geo.addGroup(idx.length,slip.length,1);
+    }
+    this.slipFeet=slipFeet;
     geo.computeBoundingSphere();
     const mat = onGround(new THREE.MeshBasicMaterial({ vertexColors: true, map: concreteTexture(), side: THREE.DoubleSide }), 0.001);
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(geo, slip.length?[mat,quayMaterial()]:mat);
     mesh.renderOrder = LAYERS.path.order - 0.5;
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrixWorld(true);
@@ -748,6 +764,11 @@ export class World {
     const d = this.levelDecks;
     if (d && this.wallFoot?.length) {
       const pos = d.geometry.attributes.position;
+      if(this.slipFeet?.length){
+        const uv=d.geometry.attributes.uv;
+        for(const v of this.slipFeet) uv.setY(v,1-(pos.getY(v-2)-y-.2)/12);
+        uv.needsUpdate=true;
+      }
       for (const v of this.wallFoot) pos.setY(v, y + 0.2);
       pos.needsUpdate = true;
     }
@@ -855,6 +876,7 @@ export class World {
 
     const blds = data.buildings || [];
     this.blds = blds;
+    this.plazaSites=gatheringSpaceOverrides(blds);
     this.look = 'detailed';
     this.buildings = [];
     // older map files have no kit style per building: guess it from size, height and area
@@ -1540,7 +1562,9 @@ export class World {
 
   /** Outline (walls facing out), holes, ground and heights of a map.json building, or null. */
   prepareBuilding(item) {
-    const outer = toXZ(item.p);
+    const site=this.plazaSites?.get(item);
+    if(site===null) return null;
+    const outer=site || toXZ(item.p);
     if (outer.length < 3) return null;
     // houses along a row: which lot each wall edge belongs to (painted per house)
     let houses = item.hs && item.hs.length === outer.length ? item.hs : null;
@@ -1573,7 +1597,7 @@ export class World {
     // the roof sits where the lidar measured it) and the walls run down to the grid
     // (scripts/terrain.mjs groundUnderBuildings)
     const roofBase = item.gy != null ? Math.max(base, item.gy / 10) : base;
-    return { outer, holes, houses, cx, cz, minX, maxX, minZ, maxZ, base, roofBase, lift, bottom: base + lift, top: roofBase + Math.max(lift + 2, item.z || 8) };
+    return { site, outer, holes, houses, cx, cz, minX, maxX, minZ, maxZ, base, roofBase, lift, bottom: base + lift, top: roofBase + Math.max(lift + 2, item.z || 8) };
   }
 
   addBuilding(item, index, pre) {
@@ -1591,15 +1615,27 @@ export class World {
         roof: item.r, lift, divided: !!pre.houses, core: 'brick' }) : null;
     const facade = plan && { plan, clearance: this.walkClearance, nearest: (x, z) => this.nearestRoad(x, z, 27, 25),
       terrain: (x, z) => ground.heightAt(x, z) };
-    const kit = addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift, roofBase: pre.roofBase });
+    const landmark=landmarkFor(pre);
+    const neighbour=nearbySite(pre);
+    const kit = neighbour ? backdrop(b,pre,neighbour,hash)
+      : landmark==='bandstand' ? bandstand(b,pre,ground)
+      : landmark==='market' ? market(b,pre)
+      : landmark==='stage' ? stage(b,pre,ground)
+      : addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift, roofBase: pre.roofBase });
+    if(landmark==='stage') {
+      shore(b,ground);
+      coping(b,ground.levels);
+      const c=this.chunk(cx,cz);
+      (c.details ||= []).push({plaza:true});
+    }
     const eave = kit.eave;
     // for its shadow on the ground (shadows.js), made when the camera comes near
     // outlines kept flat (x, z, x, z …): nested [x, z] pairs for every building cost ~45 MB
     const flat = new Float32Array(outer.length * 2);
     outer.forEach(([x, z], i) => { flat[i * 2] = x; flat[i * 2 + 1] = z; });
-    (this.chunk(cx, cz).shadowSrc ||= []).push({ pts: flat, base, top });
+    (this.chunk(cx, cz).shadowSrc ||= []).push(...(kit.shadows || [{ pts: flat, base, top }]));
     // doors, steps, porches and bay windows: kept as a recipe, built when the camera comes near
-    if ((style === 'h' || style === 'o' || style === 'w' || style === 'b') && !holes.length && Math.abs(areaXZ(outer)) < 600 && lift < 1) {
+    if (!landmark && (style === 'h' || style === 'o' || style === 'w' || style === 'b') && !holes.length && Math.abs(areaXZ(outer)) < 600 && lift < 1) {
       const c = this.chunk(cx, cz);
       (c.details ||= []).push({ pts: flat, style, hash, eave, top, bottom, floorH: kit.floorH, wallHex: kit.wallHex });
     }
@@ -1732,7 +1768,7 @@ export class World {
       const d = Math.hypot(c.cx - x, c.cz - z);
       if (c.detailMesh && d > 1300) {
         this.scene.remove(c.detailMesh);
-        c.detailMesh.geometry.dispose();
+        c.detailMesh.traverse(m=>m.geometry?.dispose());
         c.detailMesh = null;
       } else if (!c.detailMesh && show && d < 900) want.push([d, c]);
       if (c.detailMesh) c.detailMesh.visible = show;
@@ -1742,9 +1778,20 @@ export class World {
     for (const [, c] of want.slice(0, 2)) {
       const b = new GeoBuilder(true, true);
       const near = (px, pz, m) => this.nearestRoad(px, pz, m, 25);
-      for (const h of c.details) addHouseDetails(b, { ...h, outer: pairsOf(h.pts), clearance: this.walkClearance }, (px, pz) => ground.heightAt(px, pz), near);
+      let plants;
+      for (const h of c.details) {
+        if(h.plaza) {
+          plazaDetails(b,ground);
+          gardenDetails(b,ground);
+          plants=new GeoBuilder(true,true,false);
+          rockGarden(plants,ground);
+          planting(plants,ground);
+        }
+        else addHouseDetails(b, { ...h, outer: pairsOf(h.pts), clearance: this.walkClearance }, (px, pz) => ground.heightAt(px, pz), near);
+      }
       if (b.empty) { c.details = null; continue; }
       const mesh = new THREE.Mesh(b.toGeometry(), kitMaterial(this.renderer, { doubleSided: true }));
+      if(plants) mesh.add(plantingMesh(plants));
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrixWorld(true);
       this.scene.add(mesh);
@@ -1800,7 +1847,7 @@ export class World {
       if (i >= 0) this.buildingMeshes.splice(i, 1);
     }
     c.meshes = keep;
-    if (c.detailMesh) { this.scene.remove(c.detailMesh); c.detailMesh.geometry.dispose(); c.detailMesh = null; }
+    if (c.detailMesh) { this.scene.remove(c.detailMesh); c.detailMesh.traverse(m=>m.geometry?.dispose()); c.detailMesh = null; }
     c.shadowSrc = null;
     c.details = null;
     c.flushed = false;

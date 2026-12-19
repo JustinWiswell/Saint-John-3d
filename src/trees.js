@@ -1,3 +1,4 @@
+import {onPlaza} from './market-plaza.js';
 // Trees for the natural look: low-poly crowns scattered through the mapped woods, parks and scrub
 // (OpenStreetMap areas, map.json "green"), made only in blocks near the view. Woods get a mix of
 // spruce/fir cones and leafy crowns (Saint John's mixed Acadian forest), parks get scattered
@@ -255,7 +256,7 @@ export class Trees {
           const px = gx + (rnd() - 0.5) * step * 0.9;
           const pz = gz + (rnd() - 0.5) * step * 0.9;
           const pick = rnd(); const size = rnd(); const shade = rnd(); const rank = rnd();
-          if (!pointInFlat(px, pz, a.ring)) continue;
+          if ((this.world.plazaSites?.size && onPlaza(px,pz)) || !pointInFlat(px, pz, a.ring)) continue;
           if (this.world.hitsBuilding(px, pz, 4) || this.world.nearestRoad(px, pz, 7)) continue;
           if (ground.levelAt(px, pz) != null) continue; // not on the wharves' concrete decks
           const y = ground.heightAt(px, pz);
