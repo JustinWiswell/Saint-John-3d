@@ -1,3 +1,5 @@
+import {villageBuildings,villageStack,villageDetails,villageHeight} from './container-village.js';
+import {church,germainSite} from './germain.js';
 import {plantingMesh,quayMaterial} from './market-materials.js';
 import {shore,rockGarden,slipEdge,coping} from './market-shore.js';
 import {nearbySite,backdrop} from './market-blocks.js';
@@ -874,7 +876,7 @@ export class World {
     }
     this.bridgeRoads = [];
 
-    const blds = data.buildings || [];
+    const blds = villageBuildings(data.buildings || []);
     this.blds = blds;
     this.plazaSites=gatheringSpaceOverrides(blds);
     this.look = 'detailed';
@@ -1597,7 +1599,9 @@ export class World {
     // the roof sits where the lidar measured it) and the walls run down to the grid
     // (scripts/terrain.mjs groundUnderBuildings)
     const roofBase = item.gy != null ? Math.max(base, item.gy / 10) : base;
-    return { site, outer, holes, houses, cx, cz, minX, maxX, minZ, maxZ, base, roofBase, lift, bottom: base + lift, top: roofBase + Math.max(lift + 2, item.z || 8) };
+    const pre={ site, outer, holes, houses, cx, cz, minX, maxX, minZ, maxZ, base, roofBase, lift, bottom: base + lift, top: roofBase + Math.max(lift + 2, item.z || 8) };
+    if(item.village) Object.assign(pre,villageHeight(item));
+    return pre;
   }
 
   addBuilding(item, index, pre) {
@@ -1615,13 +1619,17 @@ export class World {
         roof: item.r, lift, divided: !!pre.houses, core: 'brick' }) : null;
     const facade = plan && { plan, clearance: this.walkClearance, nearest: (x, z) => this.nearestRoad(x, z, 27, 25),
       terrain: (x, z) => ground.heightAt(x, z) };
-    const landmark=landmarkFor(pre);
+    const sanctuary=germainSite(pre);
+    const landmark=sanctuary?.id || landmarkFor(pre);
     const neighbour=nearbySite(pre);
-    const kit = neighbour ? backdrop(b,pre,neighbour,hash)
+    const kit = item.village ? villageStack(b,item.village)
+      : sanctuary ? church(b,pre,sanctuary)
+      : neighbour ? backdrop(b,pre,neighbour,hash)
       : landmark==='bandstand' ? bandstand(b,pre,ground)
       : landmark==='market' ? market(b,pre)
       : landmark==='stage' ? stage(b,pre,ground)
       : addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift, roofBase: pre.roofBase });
+    if(item.village?.n===0) (this.chunk(cx,cz).details ||= []).push({village:true});
     if(landmark==='stage') {
       shore(b,ground);
       coping(b,ground.levels);
@@ -1780,7 +1788,8 @@ export class World {
       const near = (px, pz, m) => this.nearestRoad(px, pz, m, 25);
       let plants;
       for (const h of c.details) {
-        if(h.plaza) {
+        if(h.village) villageDetails(b,ground);
+        else if(h.plaza) {
           plazaDetails(b,ground);
           gardenDetails(b,ground);
           plants=new GeoBuilder(true,true,false);
