@@ -15,7 +15,7 @@ const ground = {
   deckNear(x, z, near, reach, tol) {
     const px = Math.max(0, Math.min(200, x)); const d = Math.abs(z);
     if (d > reach || Math.abs(deckY(px) - near) > tol) return null;
-    return { x: px, z: 0, y: deckY(px), hw: 3, d, ox: 0, oz: Math.sign(z) };
+    return { x: px, z: 0, y: deckY(px), hw: 3, d, dx: 1, dz: 0, ox: 0, oz: Math.sign(z) };
   },
 };
 const pack = (pts) => pts.flatMap(([x, z]) => [Math.round(x * 10), Math.round(-z * 10)]);

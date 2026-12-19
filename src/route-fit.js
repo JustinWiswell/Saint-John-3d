@@ -54,6 +54,24 @@ export function fitRouteToDecks(flat, g) {
     ys[i] = y;
     prev = y;
   }
+  // Divided bridges (two one-way decks side by side, each drawn in its direction of travel): a
+  // shape that runs along the deck for the other direction belongs on its twin
+  for (let i = 0; i < m; i++) {
+    const a = Math.max(0, i - 2); const b = Math.min(m - 1, i + 2);
+    let tx = xs[b] - xs[a]; let tz = zs[b] - zs[a];
+    const tl = Math.hypot(tx, tz);
+    if (tl < 1) continue;
+    tx /= tl; tz /= tl;
+    const cur = g.deckNear(xs[i], zs[i], ys[i], 6, 2.5);
+    if (!cur || cur.d > cur.hw + 1 || cur.dx * tx + cur.dz * tz > -0.5) continue;
+    const alt = g.deckNear(xs[i], zs[i], ys[i], 30, 3, null, (sg) => {
+      const l = Math.hypot(sg.bx - sg.ax, sg.bz - sg.az) || 1;
+      return ((sg.bx - sg.ax) * tx + (sg.bz - sg.az) * tz) / l > 0.5;
+    });
+    if (!alt) continue; // a two-way bridge: no twin
+    xs[i] = alt.x; zs[i] = alt.z; ys[i] = alt.y;
+    held[i] = 1;
+  }
   // Up on the decks, where ramps merge, the shape hops between the ramp and the road beside it
   // (one point here, the next 5-10 m over): smooth it into one line, as a bus would drive
   if (g.heightAt) {

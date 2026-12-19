@@ -496,17 +496,17 @@ export const ground = {
 
   /**
    * The nearest point of a road deck's centre line within reach m of (x, z), at a height within
-   * tol m of near: { id, x, z, y, hw, d, ox, oz } (d: distance from it, o: unit vector towards (x, z)),
+   * tol m of near: { id, x, z, y, hw, d, dx, dz (its direction), ox, oz }; accept(segment): a filter (d: distance from it, o: unit vector towards (x, z)),
    * or null. For a route that has slipped off the side of the ramp it is on (route-fit.js).
    */
-  deckNear(x, z, near, reach = 20, tol = 2.5, prefer = null) {
+  deckNear(x, z, near, reach = 20, tol = 2.5, prefer = null, accept = null) {
     let best = null;
     let bestD = Infinity;
     const g = DECK_CELL;
     for (let a = Math.floor((x - reach) / g); a <= Math.floor((x + reach) / g); a++) {
       for (let b = Math.floor((z - reach) / g); b <= Math.floor((z + reach) / g); b++) {
         for (const s of this.decks.get(`${a},${b}`) || []) {
-          if (s.kind !== 'road') continue;
+          if (s.kind !== 'road' || (accept && !accept(s))) continue;
           const dx = s.bx - s.ax; const dz = s.bz - s.az;
           const l2 = dx * dx + dz * dz || 1e-9;
           const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / l2));
@@ -517,7 +517,7 @@ export const ground = {
           const y = s.ay + (s.by - s.ay) * t;
           if (Math.abs(y - near) > tol) continue;
           bestD = score;
-          best = { id: s.id, x: px, z: pz, y, hw: s.hw, d, ox: d > 1e-6 ? (x - px) / d : 0, oz: d > 1e-6 ? (z - pz) / d : 0 };
+          best = { id: s.id, x: px, z: pz, y, hw: s.hw, d, dx: dx / Math.sqrt(l2), dz: dz / Math.sqrt(l2), ox: d > 1e-6 ? (x - px) / d : 0, oz: d > 1e-6 ? (z - pz) / d : 0 };
         }
       }
     }
