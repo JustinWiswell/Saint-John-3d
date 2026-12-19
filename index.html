@@ -7,8 +7,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Saint John Digital Twin</title>
-    <script type="module" crossorigin src="./assets/index-B4Kewaz3.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-dDEFSsIf.css">
+    <script type="module" crossorigin src="./assets/index-DoM0zAS8.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-7VpXQpM8.css">
   </head>
   <body>
     <canvas id="view"></canvas>
@@ -72,9 +72,21 @@
       </div>
     </div>
 
-    <div id="veh-card" class="hidden">
-      <div class="veh-text"><b id="veh-name"></b><div id="veh-status"></div><dl id="veh-facts" class="hidden"></dl><div id="veh-stops" class="hidden"></div></div>
-      <button id="veh-close" class="round" aria-label="Stop following">✕</button>
+    <div id="veh-card" class="hidden" role="region" aria-label="Selected vehicle" data-state="standard">
+      <div class="property-sheet-tools">
+        <button id="veh-handle" type="button" aria-label="Resize sheet"><span></span></button>
+        <button id="veh-close" class="round" aria-label="Stop following">✕</button>
+      </div>
+      <div id="veh-body">
+        <div id="veh-kind" class="property-kicker"></div>
+        <h3 id="veh-name"></h3>
+        <div class="veh-now"><span>Right now</span><strong id="veh-status"></strong></div>
+        <div class="property-extra">
+          <details id="veh-details" class="property-section" open><summary>Details</summary><div class="property-section-content"><dl id="veh-facts"></dl></div></details>
+        </div>
+        <div id="veh-stops" class="hidden"></div>
+        <button id="veh-expand" type="button" class="property-expand">View details ↑</button>
+      </div>
     </div>
 
     <div id="prop-hint" class="hint hidden">Tap a building or lot for its tax info</div>
