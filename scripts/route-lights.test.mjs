@@ -11,6 +11,7 @@ const ground = {
     if (onDeck(x, z) && (near == null || Math.abs(deckY(x) - near) <= 2)) return Math.max(0, deckY(x));
     return 0;
   },
+  heightAt: () => 0,
   deckNear(x, z, near, reach, tol) {
     const px = Math.max(0, Math.min(200, x)); const d = Math.abs(z);
     if (d > reach || Math.abs(deckY(px) - near) > tol) return null;

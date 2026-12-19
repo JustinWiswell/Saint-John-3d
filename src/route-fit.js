@@ -37,10 +37,12 @@ export function fitRouteToDecks(flat, g) {
   const held = new Uint8Array(m); // 1: moved onto a deck; 2: a corner of the original shape
   for (let i = 0; i < m; i++) if (vertex[i]) held[i] = 2;
   let prev = null;
+  let deck = null; // the deck the last point was moved onto: stay on it while it carries on
   for (let i = 0; i < m; i++) {
     let y = g.roadY(xs[i], zs[i], prev);
     if (prev != null && Math.abs(y - prev) > JUMP) {
-      const hit = g.deckNear(xs[i], zs[i], prev, REACH, TOL);
+      const hit = g.deckNear(xs[i], zs[i], prev, REACH, TOL, deck);
+      deck = hit ? hit.id : null;
       if (hit) {
         // back onto the deck, keeping a little of the shape's offset (a lane) if it was on it
         const off = Math.min(Math.max(0, hit.hw - 2.5), hit.d ?? 0);
@@ -51,6 +53,25 @@ export function fitRouteToDecks(flat, g) {
     }
     ys[i] = y;
     prev = y;
+  }
+  // Up on the decks, where ramps merge, the shape hops between the ramp and the road beside it
+  // (one point here, the next 5-10 m over): smooth it into one line, as a bus would drive
+  if (g.heightAt) {
+    const up = Array.from({ length: m }, (_, i) => ys[i] - g.heightAt(xs[i], zs[i]) > 2);
+    const W = [1, 2, 3, 4, 3, 2, 1];
+    const sx = xs.slice(); const sz = zs.slice();
+    for (let i = 0; i < m; i++) {
+      if (!up[i]) continue;
+      // a window even on both sides, so straight stretches and the ends of a deck stay put
+      let h = 0;
+      while (h < 3 && i - h - 1 >= 0 && i + h + 1 < m && up[i - h - 1] && up[i + h + 1]) h++;
+      let wx = 0; let wz = 0; let w = 0;
+      for (let k = -h; k <= h; k++) {
+        const j = i + k;
+        wx += sx[j] * W[k + 3]; wz += sz[j] * W[k + 3]; w += W[k + 3];
+      }
+      xs[i] = wx / w; zs[i] = wz / w;
+    }
   }
   const p = new Array(m * 2);
   const now = new Float64Array(m);
