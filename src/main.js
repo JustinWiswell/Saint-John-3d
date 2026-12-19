@@ -4,7 +4,7 @@ import { fetchOnce, fromPhone, prefetch, tidyStore } from './prefetch.js';
 import { prefetchParcels } from './parcel-loader.js';
 import { compactShapes, unpack } from './packed.js';
 import { MapControls } from 'three/addons/controls/MapControls.js';
-import { World } from './world.js';
+import { World, warmMapWorker } from './world.js';
 import { ground, onGround } from './ground.js';
 import { Car } from './car.js';
 import { ParcelLayer, pointIn } from './parcels.js';
@@ -194,6 +194,7 @@ const breathe = () => new Promise((r) => requestAnimationFrame(() => setTimeout(
 const BUILD_WORDS = { 'Water and parks': 'Filling the harbour…', Roads: 'Paving the roads…', 'Uploading to graphics': 'Handing it to the graphics chip…' };
 
 async function load() {
+  warmMapWorker(); // its code downloads alongside the map
   tidyStore(); // drop data kept for other preview builds
   const url = `${import.meta.env.BASE_URL}data/map.json`;
   const res = await fetchOnce(url);
@@ -229,7 +230,8 @@ async function load() {
     await breathe();
     try { await ground.load(`${import.meta.env.BASE_URL}data/${data.terrain.file}`, data.terrain); } catch (err) { console.warn('No terrain, flat ground', err); }
   }
-  await world.build(data, (f, label) => progress(0.3 + f * 0.14, BUILD_WORDS[label] || (label === 'Ready' ? null : `${label}…`)));
+  // (the ground, water and roads are made in a background worker from here on: see world.build)
+  await world.build(data, (f, label) => progress(0.3 + f * 0.02, BUILD_WORDS[label] || (label === 'Ready' ? null : `${label}…`)));
   if (data.origin) labels = new NeighbourhoodLabels(canvas, data.origin);
   // the steel arch under the Reversing Falls road bridge (the rail truss comes with the railway decks)
   mapOrigin = data.origin;
@@ -259,8 +261,12 @@ async function load() {
   camera.updateMatrixWorld();
 
   // every building, nearest the start view first, in long stretches (nothing is drawn meanwhile)
-  progress(0.44, 'Raising buildings…');
-  await world.streamBuildings(() => controls.target, () => {}, { burst: () => 150, onProgress: (f) => progress(0.44 + f * 0.4) });
+  // (while the worker paves the roads on another core)
+  progress(0.32, 'Raising buildings…');
+  await world.streamBuildings(() => controls.target, () => {}, { burst: () => 150, onProgress: (f) => progress(0.32 + f * 0.44) });
+  progress(0.76, 'Paving the roads…');
+  await breathe();
+  await world.finishBase();
   progress(0.84, 'Planting trees…');
   await breathe();
   trees.setAreas(data.green);
