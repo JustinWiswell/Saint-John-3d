@@ -103,6 +103,33 @@ export function inferCall(v, now) {
 }
 
 /**
+ * Booked ships heard out at sea on their way in: the arrival comes from where AIS heard the ship
+ * and how fast it was going (inferCall: the rest of the run plus about an hour of pilotage), not
+ * from a plan made days before. The stay keeps its booked length. Pilot-board times are firmer
+ * still and are kept, and so are ships already in. Only a recent sighting (12 h) heading in, with
+ * an arrival still ahead and within 3 days of the booking (else it's another voyage), counts.
+ * The ship's own AIS ETA isn't used: crews type it by hand and it's often days or months old
+ * (Dec 18: IRVING HAZELNUT "04-06", MARI GALAXY "12-16" while still at anchor on the 18th).
+ */
+export function aisArrivals(calls, vessels, now) {
+  for (const c of calls) {
+    if (c.pilot || c.open || !(c.arrive > now)) continue;
+    const v = Object.values(vessels).find((x) => x.name && sameShip(x.name, c.name));
+    // (its AIS destination often names the port after this one: LIVORNO EXPRESS said Montreal and
+    // CMA CGM HOMERE New York on their way here, Dec 2026; the booking already says it's coming)
+    const ais = v && inferCall({ ...v, dest: 'SAINT JOHN' }, now);
+    if (!ais || ais.heardIn || !ais.heardAt || !(ais.heard > now - 12 * HOUR) || !(ais.arrive > now)) continue;
+    if (Math.abs(ais.arrive - c.arrive) > 3 * 24 * HOUR) continue;
+    const shift = ais.arrive - c.arrive;
+    Object.assign(c, {
+      arrive: ais.arrive, depart: c.depart + shift, booked: c.booked ?? c.arrive,
+      etaFrom: 'ais', heardAt: ais.heardAt, heard: ais.heard,
+    });
+  }
+  return calls;
+}
+
+/**
  * One visit, one berth: a ship's calls that follow on from each other (less than 3 hours
  * between, and not a pilot-booked shift to another berth) are joined into one stay. Two sources
  * can split a visit (DP World's times, the pilot board's sailing), and each piece could land at a
@@ -250,6 +277,7 @@ export function buildState(prev, features, berths, now, ok = true, pilot = {}, d
     const left = v && leftAt(v, c.arrive);
     if (left) Object.assign(c, { depart: Math.max(c.arrive + HOUR, left), open: false, left: true });
   }
+  aisArrivals([...dpCalls, ...pilotCalls], vessels, now);
   const known = [...dpCalls, ...pilotCalls].map((c) => c.name);
   const aisCalls = Object.values(vessels).map((v) => inferCall(v, now))
     .filter((c) => c && !known.some((n) => sameShip(n, c.name)));
@@ -288,6 +316,7 @@ export function buildState(prev, features, berths, now, ok = true, pilot = {}, d
     arrive: new Date(c.arrive).toISOString(),
     depart: new Date(c.depart).toISOString(),
     heard: c.heard ? new Date(c.heard).toISOString() : undefined,
+    booked: c.booked ? new Date(c.booked).toISOString() : undefined,
     // gross tonnage from the pilot board, so the app can size ships it has no dimensions for
     grt: c.grt || jobs.find((j) => j.grt && sameShip(j.name, c.name))?.grt || undefined,
   }));

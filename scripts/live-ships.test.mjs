@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { destination, kindOf, inferCall, assignBerths, mooredAt, buildState, nm, PORT } from './live-ships.mjs';
+import { destination, kindOf, inferCall, assignBerths, mooredAt, buildState, nm, PORT, aisArrivals } from './live-ships.mjs';
 
 const H = 3600e3;
 const now = Date.parse('2026-12-06T18:00:00Z');
@@ -209,4 +209,31 @@ test('MSC ZONDA III (Dec 14): one still report or the receiver\'s track is enoug
   ];
   const out = assignBerths(calls, berths, () => false, (c) => (c.name === 'MSC ZONDA III' ? 'rodney2' : 'rodney'), (c) => (c.name === 'MSC ZONDA III' ? mooredAt({ fixes }, berths, 0, 1e15) : null));
   assert.deepEqual(out.map((c) => `${c.name}:${c.berth}`).sort(), ['MAERSK FLINDERS:rodney2', 'MSC ZONDA III:rodney']);
+});
+
+test('a booked ship heard out in the Bay heading in: arrival from AIS, stay keeps its length', () => {
+  const at = [44.55, -66.33]; // off Grand Manan, ~45 nmi out
+  const { d, brg } = nm(at, PORT);
+  // AIS says New York (the port after this one): the booking already says it's coming here
+  const v = { mmsi: 9, name: 'CMA CGM HOMERE', type: 71, dest: 'USNYC', fixes: [[now - H, ...at, 15, brg]] };
+  const booked = { name: 'CMA CGM HOMERE', arrive: now + 20 * H, depart: now + 35 * H, dpworld: true };
+  const pilot = { name: 'CMA CGM HOMERE', arrive: now + 20 * H, depart: now + 35 * H, pilot: true };
+  aisArrivals([booked, pilot], { 9: v }, now);
+  const want = now - H + (d / 15) * H + H;
+  assert.ok(Math.abs(booked.arrive - want) < 60e3, 'distance / speed + an hour of pilotage');
+  assert.equal(booked.depart - booked.arrive, 15 * H);
+  assert.equal(booked.booked, now + 20 * H);
+  assert.equal(booked.etaFrom, 'ais');
+  assert.equal(pilot.arrive, now + 20 * H, 'pilot-board times are kept');
+});
+
+test('booked arrivals ignore old sightings, ships heading away and other voyages', () => {
+  const at = [44.55, -66.33];
+  const { brg } = nm(at, PORT);
+  const call = () => ({ name: 'X SHIP', arrive: now + 10 * H, depart: now + 20 * H, dpworld: true });
+  const run = (fixes, c = call()) => (aisArrivals([c], { 1: { mmsi: 1, name: 'X SHIP', type: 70, fixes } }, now), c);
+  assert.equal(run([[now - 20 * H, ...at, 15, brg]]).etaFrom, undefined, 'heard 20 h ago');
+  assert.equal(run([[now - H, ...at, 15, (brg + 180) % 360]]).etaFrom, undefined, 'heading away');
+  const far = { name: 'X SHIP', arrive: now + 6 * 24 * H, depart: now + 6.5 * 24 * H };
+  assert.equal(run([[now - H, ...at, 15, brg]], far).etaFrom, undefined, 'a later voyage');
 });

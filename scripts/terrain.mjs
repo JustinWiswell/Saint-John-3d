@@ -125,7 +125,22 @@ export async function downloadTerrain(bbox, cell, { log = console.log } = {}) {
     v.sort((p, q) => p - q);
     return v[v.length >> 1];
   };
-  return { ...grid, h, fine };
+  // the lidar height at a point by straight-line blending of the four readings around it (for
+  // the 10 m ground on steep land, scripts/terrain-fine.mjs)
+  const lidar = (x, north) => {
+    const [lat, lon] = unproject(proj, x, north);
+    const [ex, ey] = toLcc.forward([lon, lat]);
+    const fc = (ex - ex0) / res - 0.5;
+    const fr = (ey1 - ey) / res - 0.5;
+    const a = Math.floor(fc); const b = Math.floor(fr);
+    if (a < 0 || b < 0 || a + 1 >= W || b + 1 >= H) return NaN;
+    const u = fc - a; const v = fr - b;
+    const q = [band[b * W + a], band[b * W + a + 1], band[(b + 1) * W + a], band[(b + 1) * W + a + 1]];
+    if (q.some((z) => !(z > -1000 && z < 10000))) return NaN;
+    return (q[0] * (1 - u) + q[1] * u) * (1 - v) + (q[2] * (1 - u) + q[3] * u) * v;
+  };
+  // raw: the heights as read, before any fitting (the 10 m ground adds what they smoothed away)
+  return { ...grid, h, raw: Float32Array.from(h), fine, lidar };
 }
 
 /**
@@ -216,7 +231,7 @@ export function fitRoads(terrain, roads, fine, { step = 4, full = 0.75 * terrain
  * rails: traffic.json rail ({ p: [x, north, ...] dm, b: bridge }); decks: sampled rail decks
  * (traffic.json decks, see sampleDecks). Changes terrain.h in place; returns grid points moved.
  */
-export function fitRails(terrain, rails, fine, decks = [], { seabed = null } = {}) {
+export function fitRails(terrain, rails, fine, decks = [], { seabed = null, full, fade } = {}) {
   const deckY = (x, north) => {
     let best = null; let bd = 6;
     for (const d of decks) {
@@ -232,6 +247,7 @@ export function fitRails(terrain, rails, fine, decks = [], { seabed = null } = {
   };
   const lines = rails.map((r) => ({ p: r.p, w: 4, k: r.s ? 'service' : 'rail', f: r.b ? 2 : 0 }));
   return fitRoads(terrain, lines, fine, {
+    ...(full != null ? { full, fade } : {}),
     dist: terrain.fitDist,
     skip: seabed,
     keep: (r, x, north, y) => {
@@ -419,7 +435,12 @@ export function encodeHeightsJson(h) {
  * before it, low bytes first then high bytes (most high bytes are 0 or 255), so the file
  * compresses to about 80 % of the plain one on the way to the phone.
  */
-export function encodeHeightsDeltaJson(h) {
+export function encodeHeightsDeltaJson(h, extra = {}) {
+  return JSON.stringify({ format: 'int16-delta-split-base64', i16: deltaBase64(h), ...extra });
+}
+
+/** Heights (metres) as decimetre steps from the one before, low bytes then high bytes, base64. */
+export function deltaBase64(h) {
   const n = h.length;
   const out = Buffer.alloc(n * 2);
   let prev = 0;
@@ -430,7 +451,7 @@ export function encodeHeightsDeltaJson(h) {
     out[k] = d & 0xff;
     out[n + k] = d >> 8;
   }
-  return JSON.stringify({ format: 'int16-delta-split-base64', i16: out.toString('base64') });
+  return out.toString('base64');
 }
 
 /**
@@ -557,4 +578,46 @@ export function sampleGrid(t, x, z) {
   const h = t.h;
   if (u >= v) return h[o] + u * (h[o + 1] - h[o]) + v * (h[o + t.nx + 1] - h[o + 1]);
   return h[o] + v * (h[o + t.nx] - h[o]) + u * (h[o + t.nx + 1] - h[o + t.nx]);
+}
+
+/**
+ * Buildings on a cliff edge, kept at their real height. A building's height (z) counts from the
+ * lowest ground it stands on, and the app stands it on the 20 m grid. Where a building steps down
+ * a cliff (the Reversing Falls restaurant: its top floor at Bridge Road, the rest down the rock to
+ * the river) or the grid averages a cliff top with the gorge below, its roof ended up metres under
+ * the street beside it. Each building's roof height measured by the lidar surface model
+ * (b._roofY, metres above sea level, from measureRoofs) says where the roof really is: where the
+ * grid would put it more than `over` m lower, the ground it counts from is stored as `gy`
+ * (decimetres) = roof - z, and the app puts the roof there and runs the walls down to the grid.
+ * Only where some corner of the building really stands on ground that high (fine(x, north): lidar
+ * bare earth), so a tree over a house doesn't lift it. Most buildings carry nothing extra. Removes _roofY. Returns how many buildings got a `gy`.
+ */
+export function groundUnderBuildings(buildings, terrain, fine, { over = 1.5 } = {}) {
+  let n = 0;
+  for (const b of buildings) {
+    const roofY = b._roofY;
+    delete b._roofY;
+    delete b.gy;
+    const p = b.p;
+    if (roofY == null || !p || p.length < 6) continue;
+    let grid = Infinity; let high = -Infinity; let cx = 0; let cy = 0;
+    const k = p.length / 2;
+    for (let i = 0; i < p.length; i += 2) {
+      const x = p[i] / 10; const north = p[i + 1] / 10;
+      cx += x / k; cy += north / k;
+      grid = Math.min(grid, sampleGrid(terrain, x, -north));
+      const y = fine(x, north);
+      if (!Number.isNaN(y)) high = Math.max(high, y);
+    }
+    grid = Math.min(grid, sampleGrid(terrain, cx, -cy));
+    const z = Math.max((b.m || 0) + 2, b.z || 8);
+    const g = roofY - z;
+    if (!Number.isFinite(grid) || g - grid <= over) continue;
+    // the building must really reach ground that high (a tree over a house on flat ground reads
+    // as a taller roof, but no corner of the house stands up there)
+    if (!(g <= high + 0.5)) continue;
+    b.gy = Math.round(g * 10);
+    n++;
+  }
+  return n;
 }

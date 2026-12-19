@@ -21,7 +21,9 @@ import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
 import { streetGraph, snapShape } from './bus-snap.mjs';
 import { joinBridgeWays } from '../src/road-join.js';
-import { downloadTerrain, fitRoads, fitRails, fitWater, encodeHeightsDeltaJson, sampleDecks, maskRuns, TERRAIN_ATTRIBUTION } from './terrain.mjs';
+import { finePatches } from './terrain-fine.mjs';
+import { TILE } from '../src/terrain-fine.js';
+import { downloadTerrain, fitRoads, fitRails, fitWater, encodeHeightsDeltaJson, deltaBase64, sampleDecks, maskRuns, groundUnderBuildings, TERRAIN_ATTRIBUTION } from './terrain.mjs';
 import { downloadNonna, bedOnGrid, BATHY_ATTRIBUTION } from './bathymetry.mjs';
 import { makeTides, TIDES_ATTRIBUTION } from './tides.mjs';
 import { readBoundary, cityLimits, clipMapToCity, outsideMask } from './city-limits.mjs';
@@ -164,14 +166,37 @@ function insideRing(ring, x, y) {
   return inside;
 }
 /** terrain.json: the kept heights of each ground block (coarse blocks filled flat in between). */
+// what the 10 m ground on steep land is fitted to besides the lidar (the track is added once known)
+const fineFit = { rails: null, decks: [] };
 function writeTerrain() {
   const { nx, nz, steps } = terrain;
   const h = Float32Array.from(terrain.h);
   fillCoarse(h, nx, nz, steps);
+  // 10 m ground where the land is steeper than the 20 m grid shows (src/terrain-fine.js); the
+  // terminal and waterfront decks are left on the 20 m grid, which the app levels under them
+  let extra = {};
+  try {
+    const proj = makeProjection(config.bbox);
+    const avoid = (config.levelAreas || []).map((a) => {
+      const box = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const [lat, lon] of a.polygon) {
+        const [x, north] = proj.project(lat, lon);
+        box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], -north); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], -north);
+      }
+      const m = 3 * terrain.cell;
+      return [box[0] - m, box[1] - m, box[2] + m, box[3] + m];
+    });
+    const fp = finePatches(terrain, h, terrain.raw, { lidar: terrain.lidar, fine: terrain.fine, steps, roads: map.roads, water: map.water, rails: fineFit.rails, decks: fineFit.decks, avoid, log: console.log });
+    if (fp.tiles.length) extra = { fine: { tile: TILE, tiles: deltaList(fp.tiles), i16: deltaBase64(fp.vals) } };
+  } catch (err) {
+    console.warn(`Finer ground on steep land skipped: ${err.stack || err.message}`);
+  }
   const kept = new Float32Array(storedCount(nx, nz, steps));
   eachStored(nx, nz, steps, (g, f) => { kept[f] = h[g]; });
-  writeFileSync(join(root, 'public/data/terrain.json'), encodeHeightsDeltaJson(kept));
+  writeFileSync(join(root, 'public/data/terrain.json'), encodeHeightsDeltaJson(kept, extra));
 }
+/** Ascending whole numbers as steps from the one before. */
+const deltaList = (a) => a.map((v, i) => (i ? v - a[i - 1] : v));
 const bridgeLines = (items, kind, hw) => items.map((r) => {
   const pts = [];
   for (let i = 0; i < r.p.length; i += 2) pts.push([r.p[i] / 10, r.p[i + 1] / 10]);
@@ -297,6 +322,12 @@ try {
 } catch (err) {
   console.warn(`Roof shapes unavailable, guessing them from size and area: ${err.message}`);
 }
+// Buildings stepping down a cliff keep their roofs at the lidar's height, not sunk into the slope
+if (terrain) {
+  const n = groundUnderBuildings(map.buildings, terrain, terrain.fine);
+  console.log(`Buildings the grid would sink more than 1.5 m below their measured roof (kept up): ${n}`);
+}
+for (const b of map.buildings) delete b._roofY;
 // Real roof colours from the Province's aerial photos
 try {
   const rc = await sampleRoofColours(map.buildings, config.bbox, { roads: map.roads });
@@ -392,6 +423,7 @@ try {
     // the ground along the track takes the lidar's track heights (terrain.json is written again)
     try {
       const moved = fitRails(terrain, traffic.rail, terrain.fine, traffic.decks || [], { seabed: terrain.seabed });
+      Object.assign(fineFit, { rails: traffic.rail, decks: traffic.decks || [] });
       writeTerrain();
       console.log(`Ground fitted to the railway track's lidar heights: ${moved} grid points moved`);
     } catch (err) {
