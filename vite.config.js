@@ -4,4 +4,6 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   base: './',
   build: { chunkSizeWarningLimit: 1000 },
+  // the map worker (src/map-worker.js) is a module worker (it imports three.js and world.js)
+  worker: { format: 'es' },
 });

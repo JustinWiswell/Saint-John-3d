@@ -13,6 +13,7 @@ import { pairsOf } from './packed.js';
 import { ground, onGround, decksFromData, onOtherLine, shadeSlope } from './ground.js';
 import { joinBridgeWays } from './road-join.js';
 import { blocks, lattice } from './terrain-tiers.js';
+import { TILE, PER as FINE_PER, SIDE as FINE_SIDE } from './terrain-fine.js';
 import { addKitBuilding, kitMaterial, orientedBox } from './building-kit.js';
 import { buildingLook, canopyGrain, groundGrain, waterLook } from './look.js';
 import { addHouseDetails } from './building-details.js';
@@ -142,9 +143,44 @@ class GeoBuilder {
    * a metre, so neighbours sharing a corner stay above the ground too).
    */
   raiseAbove(ground, clear) {
-    const up = ground.liftOver(this.pos, this.idx, this.ni, this.nv, clear, W_ALL);
-    const P = this.pos;
-    for (let v = 0; v < this.nv; v++) P[v * 3 + 1] += up[v];
+    // only what was added since the last raise (the map worker raises its own part, and what the
+    // page adds after it, e.g. the sidewalks' road aprons, uses vertices of its own)
+    const t0 = this.raisedNi || 0; const v0 = this.raisedNv || 0;
+    if (t0 < this.ni) {
+      const up = ground.liftOver(this.pos, this.idx.subarray(t0), this.ni - t0, this.nv, clear, W_ALL, v0);
+      const P = this.pos;
+      for (let v = v0; v < this.nv; v++) P[v * 3 + 1] += up[v];
+    }
+    this.raisedNi = this.ni; this.raisedNv = this.nv;
+  }
+  /** Add another builder's triangles after this one's (as if they had been made here next). */
+  append(o) {
+    const base = this.nv;
+    const PER = { pos: 3, col: 3, uv: 2, tile: 1, foot: 1, wu: 1 };
+    while ((this.nv + o.nv) * 3 > this.pos.length) for (const k in PER) if (this[k]) this[k] = grow(this[k]);
+    for (const [k, per] of Object.entries(PER)) {
+      if (!this[k]) continue;
+      if (o[k]) this[k].set(o[k].subarray(0, o.nv * per), base * per);
+      else this[k].fill(k === 'foot' ? this.footDm : k === 'wu' ? NO_WINDOWS : 0, base * per, (base + o.nv) * per);
+    }
+    this.nv += o.nv;
+    while (this.ni + o.ni > this.idx.length) this.idx = grow(this.idx);
+    for (let t = 0; t < o.ni; t++) this.idx[this.ni + t] = o.idx[t] + base;
+    this.ni += o.ni;
+  }
+  /**
+   * The arrays as they are (with room to spare: toGeometry cuts them to size later, as it always
+   * did), to hand from the map worker to the page without copying them (transferable).
+   */
+  export() {
+    const { pos, col, uv, tile, foot, wu, idx, nv, ni } = this;
+    return { pos, col, uv, tile, foot, wu, idx, nv, ni, raisedNv: this.raisedNv || 0, raisedNi: this.raisedNi || 0 };
+  }
+  /** A builder holding arrays from export() (more can still be added to it). */
+  static from(o) {
+    const b = new GeoBuilder(false);
+    Object.assign(b, o);
+    return b;
   }
   toGeometry() {
     const g = new THREE.BufferGeometry();
@@ -322,6 +358,20 @@ function chunkKey(x, z) {
   return `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
 }
 
+// The map worker is started as the page opens, so its code downloads alongside the map data.
+// ?worker=0 makes the map on the page itself, as before (for comparing).
+let mapWorker = null;
+export function warmMapWorker() {
+  if (mapWorker || typeof Worker === 'undefined' || /[?&]worker=0/.test(globalThis.location?.search || '')) return;
+  try { mapWorker = new Worker(new URL('./map-worker.js', import.meta.url), { type: 'module' }); } catch (err) { console.warn('No map worker', err); }
+}
+function takeMapWorker() {
+  warmMapWorker();
+  const w = mapWorker;
+  mapWorker = null;
+  return w;
+}
+
 export class World {
   constructor(scene) {
     this.scene = scene;
@@ -341,10 +391,14 @@ export class World {
    * down from its edges so the two never leave a gap where they meet.
    */
   addTerrain() {
+    this.addTerrainMeshes(this.terrainParts());
+  }
+
+  /** The ground blocks as plain arrays (no meshes, so the map worker can make them). */
+  terrainParts() {
     const { nx, nz, cell, x0, z0 } = ground;
     const B = 24;
-    const mat = this.material('terrain');
-    this.terrainBlocks = [];
+    const parts = [];
     // Mud colour: the seabed, and the shore beside it up to above high water (about +5 m), so the
     // band the tide covers and uncovers is one colour instead of green triangles dipping in.
     const mud = new Uint8Array(nx * nz);
@@ -384,9 +438,11 @@ export class World {
     const PALETTE = [GRASS, MUD_C, SHORE].flatMap((c) => [c, [c[0] * OUTSIDE[0], c[1] * OUTSIDE[1], c[2] * OUTSIDE[2]]]);
     const painted = this.paintGreen(nx, nz, cell, x0, z0);
     const kinds = Object.values(PAINTED);
-    const groundColour = (o) => {
-      let c = PALETTE[(mud[o] ? 2 : shore[o] ? 4 : 0) + (ground.outside?.[o] ? 1 : 0)];
-      if (painted[o] && !mud[o]) {
+    const groundColour = (o, y = null) => {
+      // (a 10 m point high up a cliff above the shore is not mud or shore stone)
+      const low = y == null || y <= (mud[o] ? 5.5 : 9);
+      let c = PALETTE[(low && mud[o] ? 2 : low && shore[o] ? 4 : 0) + (ground.outside?.[o] ? 1 : 0)];
+      if (painted[o] && !(low && mud[o])) {
         c = kinds[painted[o] - 1];
         if (ground.outside?.[o]) c = [c[0] * OUTSIDE[0], c[1] * OUTSIDE[1], c[2] * OUTSIDE[2]];
       }
@@ -425,12 +481,57 @@ export class World {
             n += 3;
           }
         }
+        // 10 m patches on steep land inside this block (src/terrain-fine.js): their own points,
+        // drawn instead of the 20 m cells they cover (full detail only; far away the 20 m does)
+        const patches = [];
+        if (s === 1 && ground.fine) {
+          for (let j = bj; j < j1; j += TILE) for (let i = bi; i < i1; i += TILE) {
+            const p = ground.patchOf(i, j);
+            if (p >= 0) patches.push(p);
+          }
+        }
         const skirt0 = n / 3;
+        const halfCell = cell / 2;
         for (const [i, j] of edge) {
           const o = (j * w + i) * 3;
-          pos[n] = pos[o]; pos[n + 1] = pos[o + 1] - drop; pos[n + 2] = pos[o + 2];
+          let top = pos[o + 1];
+          // beside a patch the ground between two 20 m points can dip below their straight line:
+          // the skirt starts below the lowest of it, so it never stands up out of the ground
+          if (patches.length) {
+            const x = pos[o]; const z = pos[o + 2];
+            top = Math.min(top, ground.heightAt(x - halfCell, z), ground.heightAt(x + halfCell, z), ground.heightAt(x, z - halfCell), ground.heightAt(x, z + halfCell));
+          }
+          pos[n] = pos[o]; pos[n + 1] = top - drop; pos[n + 2] = pos[o + 2];
           col[n] = col[o]; col[n + 1] = col[o + 1]; col[n + 2] = col[o + 2];
           n += 3;
+        }
+        let geoPos = pos; let geoCol = col;
+        const patch0 = n / 3;
+        if (patches.length) {
+          geoPos = new Float32Array(pos.length + patches.length * FINE_PER * 3);
+          geoPos.set(pos);
+          geoCol = new Uint8Array(geoPos.length);
+          geoCol.set(col);
+          const half = cell / 2;
+          for (const p of patches) {
+            const t = ground.fine.tiles[p];
+            const ci = (t % ground.fine.tnx) * TILE; const cj = Math.floor(t / ground.fine.tnx) * TILE;
+            const vals = ground.fine.vals;
+            for (let j = 0; j < FINE_SIDE; j++) {
+              for (let i = 0; i < FINE_SIDE; i++) {
+                const x = x0 + ci * cell + i * half; const z = z0 + cj * cell + j * half;
+                const y = vals[p * FINE_PER + j * FINE_SIDE + i];
+                geoPos[n] = x; geoPos[n + 1] = y; geoPos[n + 2] = z;
+                // colour of the nearest 20 m point (mud and shore only low down), shade from the 10 m slope
+                const o = (cj + Math.round(j / 2)) * nx + ci + Math.round(i / 2);
+                const sh = shadeSlope((ground.heightAt(x + half, z) - ground.heightAt(x - half, z)) / cell, (ground.heightAt(x, z + half) - ground.heightAt(x, z - half)) / cell);
+                const v = Math.round(Math.min(255, (255 * sh) / 1.25));
+                const c = groundColour(o, y);
+                geoCol[n] = Math.round(v * c[0]); geoCol[n + 1] = Math.round(v * c[1]); geoCol[n + 2] = Math.round(v * c[2]);
+                n += 3;
+              }
+            }
+          }
         }
         const index = (step) => {
           const idx = [];
@@ -443,6 +544,7 @@ export class World {
           // split along the (0,0)-(1,1) diagonal, like ground.heightAt
           for (let r = 0; r < rows.length - 1; r++) {
             for (let c = 0; c < cols.length - 1; c++) {
+              if (step === 1 && patches.length && ground.patchOf(gi[cols[c]], gj[rows[r]]) >= 0) continue; // drawn by its patch
               const a = rows[r] * w + cols[c];
               const b = rows[r] * w + cols[c + 1];
               const d = rows[r + 1] * w + cols[c];
@@ -451,6 +553,19 @@ export class World {
               if (step === 1 && s === 1 && ground.flip?.[gj[rows[r]] * nx + gi[cols[c]]]) idx.push(a, b, d, b, e, d);
               else idx.push(a, b, e, a, e, d);
             }
+          }
+          if (step === 1) {
+            patches.forEach((p, q) => {
+              const v0 = patch0 + q * FINE_PER;
+              const C = 2 * TILE;
+              for (let j = 0; j < C; j++) {
+                for (let i = 0; i < C; i++) {
+                  const a = v0 + j * FINE_SIDE + i; const b = a + 1; const d = a + FINE_SIDE; const e = d + 1;
+                  if (ground.fine.flips[p * C * C + j * C + i]) idx.push(a, b, d, b, e, d);
+                  else idx.push(a, b, e, a, e, d);
+                }
+              }
+            });
           }
           // the skirt all round (on the points this detail level uses)
           const used = edge.map(([i, j], k) => ((cols.includes(i) && rows.includes(j)) ? k : -1)).filter((k) => k >= 0);
@@ -463,31 +578,42 @@ export class World {
             const top1 = qj * w + qi;
             idx.push(top0, top1, skirt0 + q, top0, skirt0 + q, skirt0 + p);
           }
-          return idx;
+          // the same index type three.js picks for a plain array
+          return n / 3 > 65535 ? Uint32Array.from(idx) : Uint16Array.from(idx);
         };
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-        geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
-        geo.setIndex(index(1));
-        geo.computeBoundingSphere();
-        const far = new THREE.BufferGeometry();
-        far.setAttribute('position', geo.attributes.position);
-        far.setAttribute('color', geo.attributes.color);
-        far.setIndex(index(2));
-        far.boundingSphere = geo.boundingSphere;
-        const block = { cx: x0 + ((bi + i1) / 2) * cell, cz: z0 + ((bj + j1) / 2) * cell, r: ((i1 - bi) * cell) / 2, meshes: [] };
-        for (const g of [geo, far]) {
-          const m = new THREE.Mesh(gpuOnly(g), mat);
-          m.renderOrder = LAYERS.terrain.order;
-          m.matrixAutoUpdate = false;
-          m.updateMatrixWorld(true);
-          this.scene.add(m);
-          block.meshes.push(m);
-          (this.toUpload ||= []).push(m);
-        }
-        block.meshes[1].visible = false;
-        this.terrainBlocks.push(block);
+        parts.push({ cx: x0 + ((bi + i1) / 2) * cell, cz: z0 + ((bj + j1) / 2) * cell, r: ((i1 - bi) * cell) / 2, pos: geoPos, col: geoCol, near: index(1), far: index(2) });
       }
+    }
+    return parts;
+  }
+
+  /** Ground blocks (from terrainParts) -> meshes: full detail, and half detail for far away. */
+  addTerrainMeshes(parts) {
+    const mat = this.material('terrain');
+    this.terrainBlocks = [];
+    for (const { cx, cz, r, pos, col, near, far: farIdx } of parts) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+      geo.setIndex(new THREE.BufferAttribute(near, 1));
+      geo.computeBoundingSphere();
+      const far = new THREE.BufferGeometry();
+      far.setAttribute('position', geo.attributes.position);
+      far.setAttribute('color', geo.attributes.color);
+      far.setIndex(new THREE.BufferAttribute(farIdx, 1));
+      far.boundingSphere = geo.boundingSphere;
+      const block = { cx, cz, r, meshes: [] };
+      for (const g of [geo, far]) {
+        const m = new THREE.Mesh(gpuOnly(g), mat);
+        m.renderOrder = LAYERS.terrain.order;
+        m.matrixAutoUpdate = false;
+        m.updateMatrixWorld(true);
+        this.scene.add(m);
+        block.meshes.push(m);
+        (this.toUpload ||= []).push(m);
+      }
+      block.meshes[1].visible = false;
+      this.terrainBlocks.push(block);
     }
   }
 
@@ -706,24 +832,26 @@ export class World {
     plane.position.set(R.minX, ground.ready ? -3 : 0, R.minZ);
     plane.renderOrder = LAYERS.ground.order;
     this.scene.add(plane);
+    // The ground, water and roads are made in a background worker (src/map-worker.js) on its own
+    // processor core, while this page raises the buildings (streamBuildings) at the same time;
+    // finishBase() then takes them in. The worker gets the ground before it is levelled below,
+    // and levels its copy the same way.
+    this.baseJob = this.startBase(data);
     // level paved areas (the container terminal deck) flatten the ground before it is drawn
     const levels = ground.ready && data.origin ? ground.addLevelAreas(levelAreas(mapConfig.levelAreas, data.origin)) : [];
+    // the ground blocks are made here (on this page) while the worker makes the roads
     if (ground.ready) this.addTerrain();
     if (levels.length) this.addLevelDecks(levels);
     this.addBridges(data.roads || [], data.decks);
-
-    onProgress(0.05, 'Water and parks');
-    await tick();
-    for (const w of data.water || []) this.addArea(w.t ? 'tide' : 'water', w);
-    for (const w of data.land || []) this.addArea('land', w);
-    // parks, woods and fields come in with the buildings, after the map is on screen
-
-    onProgress(0.15, 'Roads');
-    await tick();
-    this.bridgeRoads = [];
+    this.uploadPending(); // (the ground to the graphics chip now, so the page can let go of its copy)
     this.roadsData = data.roads || []; // (night.js puts street lights along them)
-    for (const road of joinBridgeWays(data.roads || [])) this.addRoad(road);
-    if (ground.ready) this.addBridgeBarriers();
+    // the road index for "nearest road" (the worker draws the roads; this page answers questions)
+    for (const road of joinBridgeWays(data.roads || [])) {
+      if ((road.f || 0) & 8) continue;
+      const all = toXZ(road.p);
+      if (all.length >= 2) this.indexRoad(road, all);
+    }
+    this.bridgeRoads = [];
 
     const blds = data.buildings || [];
     this.blds = blds;
@@ -732,23 +860,150 @@ export class World {
     // older map files have no kit style per building: guess it from size, height and area
     const o = data.origin;
     this.coreAreas = o ? coreAreas((lat, lon) => [(lon - o.lon) * o.mLon, (lat - o.lat) * o.mLat]) : [];
+    // The sidewalks now: the buildings' porches and steps keep clear of them (walkClearance). They
+    // lie over the roads, which come later from the worker, so they are set aside until then.
     const inventory = await walks;
     if (inventory) pavement(this, inventory, ground, densify, ribbon, rgb8,
       (x,z)=>coreAt(x,-z,this.coreAreas)==='brick');
-    // the buildings themselves come after the map is on screen: see streamBuildings()
+    for (const c of [...this.chunks.values(), ...this.staticBatches.values()]) {
+      if (!Object.keys(c.builders).length) continue;
+      c.early = c.builders;
+      c.builders = {};
+    }
+    this.baseReady = this.baseJob.then((base) => { if (base) this.takeBase(base); });
+    this.baseJob = null;
+    // the buildings themselves: see streamBuildings()
     this.buildingsLoading = blds.length > 0;
+    onProgress(1, 'Ready');
+  }
 
-    onProgress(0.6, 'Uploading to graphics');
-    await tick();
+  /** What the map worker needs: the ground as loaded, and the map's water, roads and woods. */
+  baseInput(data) {
+    return {
+      rect: data.rect, origin: data.origin, roads: data.roads, water: data.water, land: data.land, decks: data.decks,
+    };
+  }
 
+  /**
+   * Start making the ground, water and roads in a worker. Resolves with computeBase()'s result,
+   * or null if there is no worker (old browser) or it failed: finishBase() then makes them here.
+   */
+  startBase(data) {
+    const input = this.baseInput(data);
+    this.baseInputData = input;
+    const w = takeMapWorker();
+    if (!w) return Promise.resolve(null);
+    if (!ground.ready) { w.terminate(); return Promise.resolve(null); }
+    const job = new Promise((res, rej) => {
+      w.onmessage = (e) => { w.terminate(); if (e.data?.error) rej(new Error(e.data.error)); else res(e.data.base); };
+      w.onerror = (e) => { w.terminate(); rej(new Error(e.message || 'map worker failed')); };
+    });
+    const G = ground;
+    // heights, how the cells are split, the 10 m patches on steep land and the seabed (levelling
+    // uses it): all the roads need
+    w.postMessage({ ground: { x0: G.x0, z0: G.z0, cell: G.cell, nx: G.nx, nz: G.nz, h: G.h, flip: G.flip, seabed: G.seabed, fine: G.fine }, data: input });
+    this.baseInWorker = true;
+    return job.catch((err) => { console.warn('Map worker failed; building the map here instead', err); this.baseInWorker = false; return null; });
+  }
+
+  /**
+   * The ground, water and roads as arrays, with no meshes (runs in the map worker, or here if
+   * there is none). levelGround: level the terminal deck and lay the bridge decks first (the
+   * worker's copy of the ground; the page's own was done in build()). The ground blocks are left
+   * to the page (build), which makes them while the worker makes the roads.
+   */
+  computeBase(data, levelGround = false) {
+    this.data = data;
+    const r = data.rect;
+    this.rect = { minX: r.minX / 10, maxX: r.maxX / 10, minZ: -r.maxY / 10, maxZ: -r.minY / 10 };
+    if (levelGround) {
+      if (ground.ready && data.origin) ground.addLevelAreas(levelAreas(mapConfig.levelAreas, data.origin));
+      this.addBridges(data.roads || [], data.decks);
+    }
+    for (const w of data.water || []) this.addArea(w.t ? 'tide' : 'water', w);
+    for (const w of data.land || []) this.addArea('land', w);
+    this.bridgeRoads = [];
+    for (const road of joinBridgeWays(data.roads || [])) this.addRoad(road);
+    if (ground.ready) this.addBridgeBarriers();
+    // lift draped layers clear of the ground here too (the same as flushChunk would)
+    const out = (builders) => {
+      const o = {};
+      for (const [layer, b] of Object.entries(builders)) {
+        if (b.empty) continue;
+        if (ground.ready && RAISE[layer] != null) b.raiseAbove(ground, RAISE[layer]);
+        o[layer] = b.export();
+      }
+      return o;
+    };
+    const keyOf = new Map();
+    for (const [k, c] of this.chunks) keyOf.set(c, k);
+    const chunks = [...this.chunks].map(([key, c]) => ({ key, layers: out(c.builders) }));
+    const batches = [...this.staticBatches].map(([key, c]) => ({ key, layer: c.layer, cells: [...c.cells].map((x) => keyOf.get(x)), layers: out(c.builders) }));
+    this.roadGrid = new Map(); // (the page has its own)
+    return { chunks, batches, bridgeRoads: this.bridgeRoads, barrierLog: this.barrierLog ?? null };
+  }
+
+  /** The chunk filed under key (chunkKey or 'global'). */
+  chunkByKey(k) {
+    if (k === 'global') return this.chunk(0, 0, true);
+    const [i, j] = k.split(',').map(Number);
+    return this.chunk((i + 0.5) * CHUNK, (j + 0.5) * CHUNK);
+  }
+
+  /**
+   * After the buildings: wait for the water and roads if the worker hasn't handed them over yet
+   * (or make them here if there is no worker).
+   */
+  async finishBase() {
+    await this.baseReady;
+    if (!this.baseTaken) this.takeBase(new World(null).computeBase(this.baseInputData)); // no worker
+    this.baseInputData = null;
+  }
+
+  /**
+   * The worker's water and roads, as soon as they come (between bursts of buildings): the
+   * sidewalks (made in build()) go on after the roads in the same meshes, as before, and they go
+   * to the graphics chip straight away, so the page can let go of its copy early.
+   */
+  takeBase(base) {
+    this.baseTaken = true;
+    this.baseMs = base.ms ?? null; // worker time, if it was made there
+    const mine = new Set(); // the builders that came from the worker or the sidewalks
+    for (const { key, layers } of base.chunks) {
+      const c = this.chunkByKey(key);
+      for (const [layer, b] of Object.entries(layers)) { c.builders[layer] = GeoBuilder.from(b); mine.add(c.builders[layer]); }
+    }
+    for (const { key, layer, cells, layers } of base.batches) {
+      let batch = null;
+      for (const k of cells) batch = staticBatchFor(this.staticBatches, key, this.chunkByKey(k), layer);
+      if (!batch) continue;
+      for (const [l, b] of Object.entries(layers)) { batch.builders[l] = GeoBuilder.from(b); mine.add(batch.builders[l]); }
+    }
+    this.bridgeRoads = base.bridgeRoads;
+    this.barrierLog = base.barrierLog;
+    const all = [...this.chunks.values(), ...this.staticBatches.values()];
+    for (const c of all) {
+      if (!c.early) continue;
+      for (const [layer, b] of Object.entries(c.early)) {
+        if (c.builders[layer]) c.builders[layer].append(b);
+        else { c.builders[layer] = b; mine.add(b); }
+      }
+      c.early = null;
+    }
+    // make meshes of those only (a block of buildings may be half made: it stays as it is)
     this.uploading = true;
-    for (const c of this.chunks.values()) this.flushChunk(c);
-    for (const c of this.staticBatches.values()) this.flushChunk(c);
+    for (const c of all) {
+      const rest = {};
+      for (const [layer, b] of Object.entries(c.builders)) if (!mine.has(b)) rest[layer] = b;
+      if (Object.keys(rest).length === Object.keys(c.builders).length) continue;
+      for (const layer of Object.keys(rest)) delete c.builders[layer];
+      this.flushChunk(c);
+      Object.assign(c.builders, rest);
+    }
     this.uploading = false;
     this.uploadPending();
     // the tide may have been set before the water existed
     if (this.tideY) { const y = this.tideY; this.tideY = null; this.setTide(y); }
-    onProgress(1, 'Ready');
   }
 
   /**

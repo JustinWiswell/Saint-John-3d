@@ -1,4 +1,5 @@
 import { curbDistance } from './sidewalks.js';
+import { Carriageways } from './carriageways.js';
 // Night: the sun sets on the app's clock (real time, or wherever the telegraph lever has taken it).
 //
 // Think of it like a theatre's lighting desk rather than new scenery: nothing in the city is
@@ -142,6 +143,7 @@ const DECK = [0.9, 0.78, 0.55];
 const FLOOD = [1.0, 0.93, 0.8];
 
 // roads that get street lights, and how far apart the lights stand (m)
+const NUDGE = [0, 3, -3, 6, -6, 9, -9]; // m along the road to find a spot clear of other roads
 const LIT = { primary: 34, secondary: 34, tertiary: 38, trunk: 36, primary_link: 34, secondary_link: 34, tertiary_link: 38, trunk_link: 36, residential: 42, unclassified: 46, living_street: 30, pedestrian: 26 };
 
 /**
@@ -380,9 +382,47 @@ export class NightLayer {
       return false;
     };
     const roads = world.roadsData || [];
+    const cw = new Carriageways(world.roadGrid, world.gridSize); // streets as World indexed them; decks:
+    for (const br of world.bridgeRoads || []) cw.add(br.pts, (i) => br.wide?.[i] || [br.hw, br.hw], br.ys, br);
     let lamps = 0;
     const poles = []; // x, y, z, out x, out z, height scale (per lamp)
     const pools = []; // x, z, radius, deck height (NaN: on the ground)
+    const groundAt = (a, b) => ground.heightAt(a, b);
+    // Divided roads (two one-way carriageways side by side): a light on the inner edge of one
+    // would stand in the middle facing in. The middle gets one pole on the median's centre line
+    // instead, with an arm out over each carriageway (one per median spot: the twin finds it too).
+    const medians = new Map();
+    const MEDIAN_SPACING = 14;
+    const median = (px, pz, ox, oz, y, own, edge, deckY) => {
+      let k = 0;
+      for (let t = 1; t <= 30; t += 1) if (cw.hit(px + ox * t, pz + oz * t, { skip: own, y, tol: 4, margin: 0, groundAt })) { k = t; break; }
+      if (!k) return false; // nothing across: an ordinary edge light
+      const gap = k + edge; // between the two carriageway edges
+      if (gap < 2.5) return true; // decks joined: no room, the outer lights do
+      // only a twin: a one-way road running alongside (not a side street, not the next block)
+      const twin = world.nearestRoad(px + ox * (k + 2), pz + oz * (k + 2), 6);
+      if (!twin || !((twin.road.f || 0) & 1) || Math.abs(twin.dirX * oz - twin.dirZ * ox) < 0.9 || gap > 20) return false;
+      const mx = px + (ox * (k - edge)) / 2; const mz = pz + (oz * (k - edge)) / 2;
+      if (cw.hit(mx, mz, { y, tol: 4, margin: 0.3, groundAt })) return true;
+      const ci = Math.floor(mx / MEDIAN_SPACING); const cj = Math.floor(mz / MEDIAN_SPACING);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+        for (const [qx, qz] of medians.get(`${ci + a},${cj + b}`) || []) if (Math.hypot(qx - mx, qz - mz) < MEDIAN_SPACING) return true;
+      }
+      const key = `${ci},${cj}`;
+      if (!medians.has(key)) medians.set(key, []);
+      medians.get(key).push([mx, mz]);
+      const base = ground.heightAt(mx, mz);
+      const top = deckY == null ? base + 7.75 : y + 5.8; // lamp heads as high as the edge lights
+      const h = Math.max(0.5, (top - base + 0.05) / 7.8);
+      for (const sd of [1, -1]) {
+        // pole "out" direction away from the carriageway its arm reaches over
+        poles.push(mx, base, mz, ox * sd, oz * sd, h);
+        g.add(mx - ox * sd * 1.25, top, mz - oz * sd * 1.25, LAMP, deckY == null ? 1.5 : 1.4);
+        pools.push(mx - ox * sd * (gap / 2 + 3), mz - oz * sd * (gap / 2 + 3), 12, deckY == null ? NaN : deckY);
+      }
+      lamps++;
+      return true;
+    };
     for (const r of roads) {
       if ((r.f || 0) & 2) continue; // bridges: below
       const gap = LIT[r.k];
@@ -396,28 +436,33 @@ export class NightLayer {
         const len = Math.hypot(bx - ax, bz - az);
         if (len < 0.01) continue;
         const nx = -(bz - az) / len; const nz = (bx - ax) / len;
-        for (let s = carry; s < len; s += gap) {
-          const cx = ax + (bx - ax) * (s / len), cz = az + (bz - az) * (s / len);
-          const curb = profile ? curbDistance(profile,cx,cz,side) : null;
-          // The lamp head is 1.1 m inboard of the pole. Keep its foot on the curb.
-          const off = curb == null ? r.w / 2 + 0.6 : curb - 0.72;
-          const x = cx + nx * off * side;
-          const z = cz + nz * off * side;
+        for (let s0 = carry; s0 < len; s0 += gap) {
           const sd = side;
           if (r.k === 'primary' || r.k === 'secondary' || r.k === 'trunk') side = -side; // both sides on main roads
-          if (!nearBuilding(x, z)) continue;
-          const ox = nx * sd; const oz = nz * sd; // away from the road
-          if (curb != null) {
-            const px=x+ox*1.1, pz=z+oz*1.1;
-            if(world.hitsBuilding(px,pz,0.35)) continue;
-            const other=world.nearestRoad(px,pz,16);
-            if(other && other.road!==r && other.dist<other.road.w/2+0.5) continue;
+          // a light is never on a carriageway (this road's crossing streets, driveways, the
+          // other half of a divided road, ramps, under bridges): nudged along the road, else left out
+          for (const nudge of NUDGE) {
+            const s = s0 + nudge;
+            if (s < 0 || s > len) continue;
+            const cx = ax + (bx - ax) * (s / len), cz = az + (bz - az) * (s / len);
+            const curb = profile ? curbDistance(profile, cx, cz, sd) : null;
+            // The lamp head is 1.1 m inboard of the pole. Keep its foot on the curb.
+            const off = curb == null ? r.w / 2 + 0.6 : curb - 0.72;
+            const x = cx + nx * off * sd;
+            const z = cz + nz * off * sd;
+            if (!nearBuilding(x, z)) break;
+            const ox = nx * sd; const oz = nz * sd; // away from the road
+            const px = x + ox * 1.1, pz = z + oz * 1.1;
+            if (cw.hit(px, pz, { skip: r, margin: 0.6, deckMargin: 1.5 }) || cw.hit(px, pz, { margin: 0 })) continue; // (its own road too, at bends)
+            if (curb != null && world.hitsBuilding(px, pz, 0.35)) continue;
+            const y = ground.heightAt(px, pz);
+            if ((r.f || 0) & 1 && median(px, pz, ox, oz, y, r, 1.7, null)) break;
+            g.add(x, y + 7.75, z, LAMP, 1.5);
+            pools.push(x - ox * off * 0.35, z - oz * off * 0.35, 12, NaN);
+            poles.push(px, y, pz, ox, oz, 1);
+            lamps++;
+            break;
           }
-          const y = ground.heightAt(x + ox * 1.1, z + oz * 1.1);
-          g.add(x, y + 7.75, z, LAMP, 1.5);
-          pools.push(x - ox * off * 0.35, z - oz * off * 0.35, 12, NaN);
-          poles.push(x + ox * 1.1, y, z + oz * 1.1, ox, oz, 1);
-          lamps++;
         }
         carry = ((carry - len) % gap + gap) % gap;
       }
@@ -443,8 +488,13 @@ export class NightLayer {
           const [wl, wr] = br.wide?.[i] || [br.hw, br.hw];
           for (const [sd, w] of [[1, wl], [-1, wr]]) {
             const hx = x + nx * (w - 1.0) * sd; const hz = z + nz * (w - 1.0) * sd;
+            const px = hx + nx * sd * 1.25; const pz = hz + nz * sd * 1.25; // on the deck edge
+            // not where this edge meets another deck or road at its level (the twin carriageway,
+            // a ramp joining, the street at a bridge's end)
+            if (median(px, pz, nx * sd, nz * sd, y, br, 0.25, y)) continue;
+            if (cw.hit(px, pz, { skip: br, y, tol: 4, margin: 0.6, groundAt }) || cw.hit(px, pz, { y, tol: 4, margin: 0, groundAt })) continue;
             g.add(hx, y + 5.8, hz, harbour ? BRIDGE : LAMP, harbour ? 1.6 : 1.4);
-            poles.push(hx + nx * sd * 1.25, y, hz + nz * sd * 1.25, nx * sd, nz * sd, 0.75); // on the deck edge
+            poles.push(px, y, pz, nx * sd, nz * sd, 0.75);
           }
           pools.push(x, z, harbour ? 13 : 12, y);
           lamps++;
@@ -453,6 +503,7 @@ export class NightLayer {
       }
     }
     g.finish();
+    this.medianCount = [...medians.values()].reduce((n, l) => n + l.length, 0);
     this.streets = g;
     this.poles = new LampPoles(this.scene, poles);
     this.pools = new LightPools(this.scene, pools, ground);
