@@ -18,6 +18,9 @@ import { splitHouses } from './house-split.js';
 export const T = { brick: 0, wood: 1, siding: 2, metal: 3, office: 4, flat: 5, shingle: 6, ribs: 7, plain: 8, door: 9, shake: 10, vinyl: 11, veneer: 12,
   masonry: 13, stone: 14, tower: 15, frontage: 16 };
 const N_LAYERS = Object.keys(T).length;
+// windowTile packs 15 complete 17-layer groups (0..254). Use the spare
+// byte for illuminated trim, sharing the existing paint layer.
+export const LAMP_TILE = 255;
 // Store a material and a stable lighting pattern in one unsigned byte.
 export function windowTile(tile, seed) {
   return tile + N_LAYERS * (seed % Math.floor(256 / N_LAYERS));
@@ -319,7 +322,7 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 kitUv;\nattribute float kitTile;\nvarying vec2 vKitUv;\nflat varying float vKitTile;\nflat varying float vKitSeed;')
       // Match windowTile's stride, including storefront glass.
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvKitUv = kitUv;\nvKitTile = mod(kitTile, ${N_LAYERS}.0);\nvKitSeed = floor(kitTile / ${N_LAYERS}.0) * 131.0 + foot * 0.1;`);
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvKitUv = kitUv;\nvKitTile = mod(kitTile, ${N_LAYERS}.0);\nvKitSeed = floor(kitTile / ${N_LAYERS}.0) * 131.0 + foot * 0.1;\nif (kitTile == ${LAMP_TILE}.0) { vKitTile = ${T.plain}.0; vKitSeed = -10000.; }`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray kitTex, kitSurface;\nvarying vec2 vKitUv;\nflat varying float vKitTile;\nflat varying float vKitSeed;\nuniform float lightsOn, litHome, litWork, glowSat;\nuniform vec3 glowGain;\n${glowGLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -336,6 +339,9 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
         }
         diffuseColor.rgb = mix(kit.rgb, diffuseColor.rgb * kit.rgb, kit.a);`)
       .replace('#include <opaque_fragment>', `
+        if (vKitSeed == -10000. && lightsOn > .001) {
+          outgoingLight += lightsOn * nightGlow(diffuseColor.rgb * vec3(1.1,.75,.45));
+        }
         if (surface.r > 0.001) {
           vec3 eye = normalize(vViewPosition);
           vec3 reflected = inverseTransformDirection(reflect(-eye, normal), viewMatrix);
@@ -496,7 +502,7 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: shape, rise, roofColour, houses, houseRoofs, lift = 0, roofBase = base }) {
+export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: shape, rise, roofColour, wallColour, wallTexture, houses, houseRoofs, lift = 0, roofBase = base }) {
   let st = STYLES[style] || STYLES.c;
   if (st.variants) {
     // pick a wall covering (brick veneer only on one-storey houses)
@@ -509,7 +515,7 @@ export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, sty
   const plan = facade?.plan;
   if (plan) st = { ...st, wall: T[plan.family], bay: plan.bay, floor: plan.floor,
     cornice: [0.28 + (plan.seed % 4) * 0.09, 1.05 + ((plan.seed >>> 4) % 4) * 0.25] };
-  const wallHex = plan?.colour ?? pick(st.walls, hash);
+  const wallHex = wallColour ?? plan?.colour ?? pick(st.walls, hash);
   const wall = toRGB(wallHex);
   const wall0 = wall; const wallDark0 = toRGB(wallHex, 0.72);
   // houses along one row (lot by lot): the first in the building's colour, the rest their own
@@ -589,7 +595,7 @@ export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, sty
     for (const run of wallRuns(ring, eh)) {
       // which windows are lit at night: a seed per stretch of wall, kept in the tile's high bits
       const wallSeed = (hash >>> 5) + runNo++ * 7;
-      const wallTile = windowTile(st.wall, wallSeed);
+      const wallTile = windowTile(wallTexture ?? st.wall, wallSeed);
       // whole windows along each straight stretch of wall, never across a corner; a stretch too
       // short for a whole window shows one squeezed in the middle, or plain wall
       const wallTop = top - (cornice?.[1] || 0);
