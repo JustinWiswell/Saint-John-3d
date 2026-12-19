@@ -2,8 +2,8 @@
   "version": 1,
   "combined": {
     "jsonBytes": 4712468,
-    "gzipBytes": 1361691,
-    "brotliBytes": 1274605
+    "gzipBytes": 1361692,
+    "brotliBytes": 1274606
   },
   "geometry": {
     "jsonBytes": 2257509,
@@ -12,8 +12,8 @@
   },
   "records": {
     "jsonBytes": 2508673,
-    "gzipBytes": 471591,
-    "brotliBytes": 418843
+    "gzipBytes": 471594,
+    "brotliBytes": 418849
   },
   "exactRoundTrip": true,
   "parcels": 25917,
