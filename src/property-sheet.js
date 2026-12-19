@@ -9,13 +9,13 @@ export function taxDistribution(total,share){
  if(!Number.isFinite(total)||total<=0||!Number.isFinite(share)||share<0||share>1)return null;
  return {city:total*(1-share),province:total*share,cityPct:(1-share)*100,provincePct:share*100};
 }
-export function bindPropertySheet(card,handle,buttons,onChange,onDismiss){
- let state='expanded',start=null,swiped=false;
+export function bindPropertySheet(card,handle,buttons,onChange,onDismiss,{label='Property sheet',initial='expanded'}={}){
+ let state=initial,start=null,swiped=false;
  function set(next,notify=true){
   if(!STATES.includes(next))return;
   state=next;card.dataset.state=next;card.scrollTop=0;
   for(const b of buttons)b.setAttribute('aria-pressed',String(b.dataset.sheetState===next));
-  handle.setAttribute('aria-label','Property sheet: '+next+'. Tap to change size or swipe up or down.');
+  handle.setAttribute('aria-label',label+': '+next+'. Tap to change size or swipe up or down.');
   if(notify)onChange(next);
  }
  for(const b of buttons)b.addEventListener('click',()=>set(b.dataset.sheetState));
@@ -29,6 +29,6 @@ export function bindPropertySheet(card,handle,buttons,onChange,onDismiss){
   if(next==='dismiss')onDismiss();else set(next);
  });
  handle.addEventListener('click',()=>{if(swiped){swiped=false;return;}set(state==='expanded'?'standard':'expanded');});
- set('expanded',false);
+ set(initial,false);
  return {set,get state(){return state;}};
 }

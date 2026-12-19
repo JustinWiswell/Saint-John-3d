@@ -33,6 +33,7 @@ import { Shadows } from './shadows.js';
 import { PerformanceDiagnostics } from './perf-diagnostics.js';
 import { recordPhase } from './perf-metrics.js';
 import {bindPropertySheet} from './property-sheet.js';
+import { kindLabel } from './ship-info.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = HAZE; // the sky's horizon haze (src/look.js)
@@ -392,15 +393,16 @@ $('traffic-time').addEventListener('click', () => {
 let followed = null;
 let vehicleSparkle = null; // magenta sparkles around the followed ship or crane
 function setFollowing(on, vehicle = null) {
+  const wasOn = following && !!followed;
+  if (!on) followReturn = null;
   if (followed && followed !== vehicle) followed.setHighlight(false);
   following = on;
   followed = on ? vehicle : null;
   if (followed) followed.setHighlight(true);
   vehicleSparkle?.set(followed);
   controls.zoomToCursor = !on; // zoom towards the middle while following, not towards a finger
-  // buses and stops: the card is a sheet that slides up from the bottom (it plays its slide each
-  // time it opens); everything else keeps the small card up top
-  $('veh-card').classList.toggle('sheet', !!(followed && (followed.isBus || followed.isStop)));
+  // the card is the same bottom sheet as the property card; it opens short each time
+  if (on && !wasOn) vehicleSheet.set('standard', false);
   show('veh-card', on);
   if (on) updateCard(true);
   else frameFollowed();
@@ -411,6 +413,8 @@ function follow(v, quiet = false) {
     showHint(true, false, `${v.name} isn't in Saint John right now`);
     return;
   }
+  // remember the view from before, so closing the card glides back there (like the property card)
+  if (!followed) followReturn = propertyReturn || { target: controls.target.clone(), position: camera.position.clone() };
   fly = null; // following a vehicle takes over from any camera glide to a lot
   const p = v.position();
   const c = clampToMap(p);
@@ -428,7 +432,34 @@ function centred() {
   const p = clampToMap(followed.position());
   return Math.hypot(controls.target.x - p.x, controls.target.z - p.z) < 20;
 }
-$('veh-close').addEventListener('click', () => setFollowing(false));
+let followReturn = null; // the view from before following began
+/** ✕ or a swipe down: stop following and glide back to where the view was before (like a property). */
+function closeVehicle() {
+  const back = followReturn;
+  setFollowing(false);
+  if (back) startFly(back.target, back.position);
+}
+$('veh-close').addEventListener('click', closeVehicle);
+const vehicleSheet = bindPropertySheet($('veh-card'), $('veh-handle'), [], () => frameFollowed(), closeVehicle, { label: 'Sheet', initial: 'standard' });
+$('veh-expand').addEventListener('click', () => vehicleSheet.set('expanded'));
+/** The small line above a card's title: what kind of thing it is. */
+function kindOf(v, rows = []) {
+  // the card's own Type / Machine row, when it has one, so the two always agree
+  const own = rows.find(([k, x]) => (k === 'Type' || k === 'Machine') && typeof x === 'string');
+  if (own) return own[1].split(/ · | \(|,/)[0];
+  if (v.isShip) return v.k?.label || kindLabel(v.kind);
+  if (v.isBus) return 'Saint John Transit bus';
+  if (v.isStop) return 'Bus stop';
+  if (v.isCrane) return 'Ship-to-shore crane';
+  if (v.isGull) return 'Seagull';
+  if (v.isUgwug) return 'Local legend';
+  if (v === traffic.terminal) return 'Container terminal';
+  if (/train/i.test(v.name)) return 'Train';
+  if (/reach stacker/i.test(v.name)) return 'Reach stacker';
+  if (/tractor/i.test(v.name)) return 'Terminal tractor';
+  if (v.isTruck) return 'Port truck';
+  return 'Following';
+}
 let cardText = '';
 const busPanel = new BusStopsPanel($('veh-stops'));
 function updateCard(force = false) {
@@ -438,8 +469,10 @@ function updateCard(force = false) {
   const rows = traffic.detailsOf(followed).filter(([, v]) => v != null && v !== 'Not available' && !(Array.isArray(v) && !v.length));
   const key = txt + JSON.stringify(rows);
   if (force || key !== cardText) {
+    $('veh-kind').textContent = kindOf(followed, rows);
     $('veh-name').textContent = followed.name;
     $('veh-status').textContent = txt;
+    $('veh-status').parentElement.classList.toggle('hidden', !txt);
     const box = $('veh-facts');
     box.replaceChildren(...rows.flatMap(([k, v]) => {
       const dt = document.createElement('dt'); dt.textContent = k;
@@ -455,7 +488,9 @@ function updateCard(force = false) {
       } else dd.textContent = v;
       return [dt, dd];
     }));
-    box.classList.toggle('hidden', !rows.length);
+    // one or two rows show straight away; more sit behind "View details" like the property card
+    $('veh-card').classList.toggle('has-details', rows.length > 2);
+    $('veh-card').classList.toggle('few-details', rows.length > 0 && rows.length <= 2);
     cardText = key;
   }
   busPanel.show(followed.stopLine ? followed.stopLine() : null);
@@ -469,16 +504,12 @@ function frameFollowed() {
   const w = window.innerWidth; const h = window.innerHeight;
   let dy = 0; // how far down the screen's middle the followed thing should sit (px; up if < 0)
   if (followed && mode === 'map') {
-    const card = $('veh-card').getBoundingClientRect();
-    if ($('veh-card').classList.contains('sheet')) {
-      // a sheet at the bottom: in the open map between the top buttons and the sheet
+    const card = $('veh-card');
+    if (card.offsetWidth > w * 0.6) {
+      // the sheet along the bottom (phone): in the open map between the top buttons and the sheet
       const top = $('btn-search').getBoundingClientRect().bottom;
-      const sheetTop = $('veh-card').offsetTop; // where it ends up, not where its slide-in is now
+      const sheetTop = card.offsetTop; // where it ends up, not where its slide-in is now
       dy = Math.round(Math.min(0, (top + sheetTop) / 2 - h / 2));
-    } else {
-      const tb = $('time-bar').getBoundingClientRect();
-      const bottom = tb.height ? tb.top : h - 180;
-      dy = Math.round(Math.max(0, (card.bottom + bottom) / 2 - h / 2));
     }
   }
   const v = camera.view;
@@ -959,7 +990,7 @@ function openArea() {
   const W = window.innerWidth;
   const H = window.innerHeight;
   const a = { left: 0, top: 0, right: W, bottom: H };
-  for (const el of [document.querySelector('#map-ui .topbar'), document.querySelector('#map-ui .toprow'), $('prop-hint'), $('veh-card')]) {
+  for (const el of [document.querySelector('#map-ui .topbar'), document.querySelector('#map-ui .toprow'), $('prop-hint')]) {
     if (!el || el.offsetParent === null || el.classList.contains('fading')) continue;
     a.top = Math.max(a.top, el.getBoundingClientRect().bottom);
   }
