@@ -1,3 +1,4 @@
+import {grade} from './street-fit.js';
 // The shape of the ground: real heights from lidar (public/data/terrain.json, made at build time
 // by scripts/terrain.mjs), shared by everything that stands on it.
 //
@@ -23,9 +24,13 @@ const RAMP = 0.07; // steepest climb onto a bridge (7 %)
 async function heightsFrom(res, url) {
   if (!/\.json(\?|$)/.test(url)) return new Int16Array(await res.arrayBuffer());
   const j = await res.json();
-  const s = atob(j.i16);
-  const bytes = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+  let bytes;
+  if (Uint8Array.fromBase64) bytes = Uint8Array.fromBase64(j.i16); // built in (Safari 18.2+), much faster
+  else {
+    const s = atob(j.i16);
+    bytes = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+  }
   if (j.format === 'int16-delta-split-base64') {
     // change from the previous height, low bytes then high bytes (encodeHeightsDeltaJson)
     const n = bytes.length >> 1;
@@ -104,6 +109,82 @@ export const ground = {
     }
     if (u >= v) return h00 + u * (h[o + 1] - h00) + v * (h11 - h[o + 1]);
     return h00 + v * (h[o + nx] - h00) + u * (h11 - h[o + nx]);
+  },
+
+  /**
+   * world.js raiseAbove's work, done here where the grid is at hand: for each triangle (idx into
+   * pos, x/y/z), how far its corners must go up so that every sample point W (barycentric u, v)
+   * is at least `clear` above the ground. Returns the lift per corner (Float32Array of nv).
+   * Same result as sampling heightAt() at every point, only faster: most triangles of a road or
+   * park lie inside one triangle of the ground, where the ground is flat, so the gap is linear
+   * across the triangle and the samples follow from the three corners alone.
+   */
+  liftOver(pos, idx, ni, nv, clear, W) {
+    const up = new Float32Array(nv);
+    if (!this.ready) return up;
+    const { nx, nz, cell, h, flip, levelCell, x0, z0 } = this;
+    const maxX = nx - 1.0001; const maxZ = nz - 1.0001;
+    const nw = W.length;
+    const wu = new Float64Array(nw); const wv = new Float64Array(nw);
+    for (let k = 0; k < nw; k++) { wu[k] = W[k][0]; wv[k] = W[k][1]; }
+    // ground under one point: height, and which ground triangle (-1 if a level area or off the grid)
+    let tri = -1;
+    const hAt = (x, z) => {
+      let fx = (x - x0) / cell;
+      let fz = (z - z0) / cell;
+      let edge = false;
+      if (fx < 0) { fx = 0; edge = true; } else if (fx > maxX) { fx = maxX; edge = true; }
+      if (fz < 0) { fz = 0; edge = true; } else if (fz > maxZ) { fz = maxZ; edge = true; }
+      const i = Math.floor(fx); const j = Math.floor(fz);
+      const u = fx - i; const v = fz - j;
+      const o = j * nx + i;
+      if (levelCell?.[o]) { tri = -1; const y = this.levelAt(x, z); if (y != null) return y; }
+      const h00 = h[o];
+      const h11 = h[o + nx + 1];
+      if (flip?.[o]) {
+        const h10 = h[o + 1]; const h01 = h[o + nx];
+        if (u + v <= 1) { tri = edge || levelCell?.[o] ? -1 : o * 2; return h00 + u * (h10 - h00) + v * (h01 - h00); }
+        tri = edge || levelCell?.[o] ? -1 : o * 2 + 1;
+        return h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
+      }
+      if (u >= v) { tri = edge || levelCell?.[o] ? -1 : o * 2; return h00 + u * (h[o + 1] - h00) + v * (h11 - h[o + 1]); }
+      tri = edge || levelCell?.[o] ? -1 : o * 2 + 1;
+      return h00 + v * (h[o + nx] - h00) + u * (h11 - h[o + nx]);
+    };
+    // each corner's gap once (corners are shared by several triangles)
+    const gap = new Float64Array(nv);
+    const tris = new Int32Array(nv);
+    for (let k = 0; k < nv; k++) { gap[k] = hAt(pos[k * 3], pos[k * 3 + 2]) + clear - pos[k * 3 + 1]; tris[k] = tri; }
+    for (let t = 0; t < ni; t += 3) {
+      const ka = idx[t]; const kb = idx[t + 1]; const kc = idx[t + 2];
+      const a = ka * 3; const b = kb * 3; const c = kc * 3;
+      let excess = 0;
+      const ea = gap[ka]; const eb = gap[kb]; const ec = gap[kc];
+      const ta = tris[ka]; const tb = tris[kb]; const tc = tris[kc];
+      if (ta >= 0 && ta === tb && ta === tc) {
+        // one flat piece of ground under the whole triangle: the gap is linear
+        for (let k = 0; k < nw; k++) {
+          const u = wu[k]; const v = wv[k];
+          const e = ea * (1 - u - v) + eb * u + ec * v;
+          if (e > excess) excess = e;
+        }
+      } else {
+        const ax = pos[a]; const ay = pos[a + 1]; const az = pos[a + 2];
+        const bx = pos[b]; const by = pos[b + 1]; const bz = pos[b + 2];
+        const cx = pos[c]; const cy = pos[c + 1]; const cz = pos[c + 2];
+        for (let k = 0; k < nw; k++) {
+          const u = wu[k]; const v = wv[k]; const w = 1 - u - v;
+          const e = hAt(ax * w + bx * u + cx * v, az * w + bz * u + cz * v) + clear - (ay * w + by * u + cy * v);
+          if (e > excess) excess = e;
+        }
+      }
+      if (excess > 0) {
+        if (up[ka] < excess) up[ka] = excess;
+        if (up[kb] < excess) up[kb] = excess;
+        if (up[kc] < excess) up[kc] = excess;
+      }
+    }
+    return up;
   },
 
   /**
@@ -421,7 +502,7 @@ export const ground = {
    * meets the road, never straight up onto one passing a few metres over the street it is on.
    */
   roadY(x, z, near = null) {
-    const g = this.heightAt(x, z);
+    const g = this.ready ? grade(this,x,z)+0.15 : this.heightAt(x,z);
     const d = this.decks.size ? this.deckAt(x, z, 'road', near, 2) : null;
     return d != null && d > g ? d : g;
   },
