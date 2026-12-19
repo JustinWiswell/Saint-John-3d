@@ -13,6 +13,9 @@ import { fetchOnce } from './prefetch.js';
 import * as THREE from 'three';
 import { SUN } from './look.js';
 import { blocks, eachStored, fillCoarse, storedCount } from './terrain-tiers.js';
+import { TILE, PER, tileDims, fineFlips, patchHeight } from './terrain-fine.js';
+
+const FINE_TRIS = 2 * (2 * TILE) * (2 * TILE); // triangles in a 10 m patch
 
 const DECK_CELL = 40;
 const RAMP = 0.07; // steepest climb onto a bridge (7 %)
@@ -22,17 +25,29 @@ const RAMP = 0.07; // steepest climb onto a bridge (7 %)
  * networks that turn away "binary" files still let it through) or an older terrain.bin.
  */
 async function heightsFrom(res, url) {
-  if (!/\.json(\?|$)/.test(url)) return new Int16Array(await res.arrayBuffer());
+  if (!/\.json(\?|$)/.test(url)) return { raw: new Int16Array(await res.arrayBuffer()) };
   const j = await res.json();
+  // the 10 m ground on steep land (src/terrain-fine.js), if the file has it
+  let fine = null;
+  if (j.fine?.i16) {
+    const tiles = Int32Array.from(j.fine.tiles);
+    for (let k = 1; k < tiles.length; k++) tiles[k] += tiles[k - 1];
+    fine = { tile: j.fine.tile, tiles, raw: int16From(j.fine.i16, 'int16-delta-split-base64') };
+  }
+  return { raw: int16From(j.i16, j.format), fine };
+}
+
+/** Int16 values from base64 text: plain little-endian, or delta-split (encodeHeightsDeltaJson). */
+function int16From(b64, format) {
   let bytes;
-  if (Uint8Array.fromBase64) bytes = Uint8Array.fromBase64(j.i16); // built in (Safari 18.2+), much faster
+  if (Uint8Array.fromBase64) bytes = Uint8Array.fromBase64(b64); // built in (Safari 18.2+), much faster
   else {
-    const s = atob(j.i16);
+    const s = atob(b64);
     bytes = new Uint8Array(s.length);
     for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
   }
-  if (j.format === 'int16-delta-split-base64') {
-    // change from the previous height, low bytes then high bytes (encodeHeightsDeltaJson)
+  if (format === 'int16-delta-split-base64') {
+    // change from the previous height, low bytes then high bytes
     const n = bytes.length >> 1;
     const out = new Int16Array(n);
     let v = 0;
@@ -55,7 +70,7 @@ export const ground = {
   async load(url, meta) {
     const res = await fetchOnce(url);
     if (!res.ok) throw new Error(`terrain ${res.status}`);
-    const raw = await heightsFrom(res, url);
+    const { raw, fine } = await heightsFrom(res, url);
     const { nx, nz } = meta;
     const k = meta.scale || 0.1;
     const h = new Float32Array(nx * nz);
@@ -82,6 +97,32 @@ export const ground = {
     // coarse blocks are drawn without shore diagonals: their cells stay split the usual way
     if (steps) for (const b of blocks(nx, nz, meta.block)) if (steps[b.k] > 1) for (let j = b.bj; j < b.j1; j++) flip.fill(0, j * nx + b.bi, j * nx + b.i1);
     Object.assign(this, { x0: meta.x0, z0: meta.z0, cell: meta.cell, nx, nz, h, seabed, flip, steps, block: meta.block, outside, ready: true });
+    this.fine = null;
+    if (fine && fine.tile === TILE && fine.raw.length === fine.tiles.length * PER) {
+      // 10 m patches on steep land: which 20 m cell is in which patch, and their heights
+      const n = fine.tiles.length;
+      const vals = new Float32Array(fine.raw.length);
+      for (let i = 0; i < vals.length; i++) vals[i] = fine.raw[i] * k;
+      const { tnx, tnz } = tileDims(nx, nz);
+      const tileOf = new Int32Array(tnx * tnz).fill(-1);
+      for (let p = 0; p < n; p++) tileOf[fine.tiles[p]] = p;
+      this.fine = { n, tiles: fine.tiles, vals, flips: fineFlips(vals, n), tnx, tnz, tileOf };
+    }
+  },
+
+  /** The 10 m patch covering 20 m grid cell (i, j), or -1. */
+  patchOf(i, j) {
+    const f = this.fine;
+    if (!f) return -1;
+    const ti = (i / TILE) | 0; const tj = (j / TILE) | 0;
+    return ti < f.tnx && tj < f.tnz ? f.tileOf[tj * f.tnx + ti] : -1;
+  },
+
+  /** Ground height inside 10 m patch p, at grid coordinates (fx, fz) of the 20 m grid. */
+  fineAt(p, fx, fz, out = null) {
+    const t = this.fine.tiles[p];
+    const ti = t % this.fine.tnx; const tj = (t - ti) / this.fine.tnx;
+    return patchHeight(this.fine.vals, this.fine.flips, p, (fx - ti * TILE) * 2, (fz - tj * TILE) * 2, out);
   },
 
   /** Ground height at (x, z), on the same triangles the ground mesh draws. */
@@ -99,6 +140,9 @@ export const ground = {
     const o = j * nx + i;
     // level paved areas (the terminal deck), only looked for in the grid cells they touch
     if (this.levelCell?.[o]) { const y = this.levelAt(x, z); if (y != null) return y; }
+    // steep land: the 10 m patch
+    const p = this.fine ? this.patchOf(i, j) : -1;
+    if (p >= 0) return this.fineAt(p, fx, fz);
     const h00 = h[o];
     const h11 = h[o + nx + 1];
     // each cell is split along its (0,0)-(1,1) diagonal, or (1,0)-(0,1) on some shore cells
@@ -122,7 +166,8 @@ export const ground = {
   liftOver(pos, idx, ni, nv, clear, W) {
     const up = new Float32Array(nv);
     if (!this.ready) return up;
-    const { nx, nz, cell, h, flip, levelCell, x0, z0 } = this;
+    const { nx, nz, cell, h, flip, levelCell, x0, z0, fine } = this;
+    const fo = { tri: 0 };
     const maxX = nx - 1.0001; const maxZ = nz - 1.0001;
     const nw = W.length;
     const wu = new Float64Array(nw); const wv = new Float64Array(nw);
@@ -139,6 +184,13 @@ export const ground = {
       const u = fx - i; const v = fz - j;
       const o = j * nx + i;
       if (levelCell?.[o]) { tri = -1; const y = this.levelAt(x, z); if (y != null) return y; }
+      const p = fine ? this.patchOf(i, j) : -1;
+      if (p >= 0) {
+        const y = this.fineAt(p, fx, fz, fo);
+        // patch triangles numbered after the 20 m grid's
+        tri = edge ? -1 : 2 * nx * nz + p * FINE_TRIS + fo.tri;
+        return y;
+      }
       const h00 = h[o];
       const h11 = h[o + nx + 1];
       if (flip?.[o]) {

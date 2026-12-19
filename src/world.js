@@ -13,6 +13,7 @@ import { pairsOf } from './packed.js';
 import { ground, onGround, decksFromData, onOtherLine, shadeSlope } from './ground.js';
 import { joinBridgeWays } from './road-join.js';
 import { blocks, lattice } from './terrain-tiers.js';
+import { TILE, PER as FINE_PER, SIDE as FINE_SIDE } from './terrain-fine.js';
 import { addKitBuilding, kitMaterial, orientedBox } from './building-kit.js';
 import { buildingLook, canopyGrain, groundGrain, waterLook } from './look.js';
 import { addHouseDetails } from './building-details.js';
@@ -384,9 +385,11 @@ export class World {
     const PALETTE = [GRASS, MUD_C, SHORE].flatMap((c) => [c, [c[0] * OUTSIDE[0], c[1] * OUTSIDE[1], c[2] * OUTSIDE[2]]]);
     const painted = this.paintGreen(nx, nz, cell, x0, z0);
     const kinds = Object.values(PAINTED);
-    const groundColour = (o) => {
-      let c = PALETTE[(mud[o] ? 2 : shore[o] ? 4 : 0) + (ground.outside?.[o] ? 1 : 0)];
-      if (painted[o] && !mud[o]) {
+    const groundColour = (o, y = null) => {
+      // (a 10 m point high up a cliff above the shore is not mud or shore stone)
+      const low = y == null || y <= (mud[o] ? 5.5 : 9);
+      let c = PALETTE[(low && mud[o] ? 2 : low && shore[o] ? 4 : 0) + (ground.outside?.[o] ? 1 : 0)];
+      if (painted[o] && !(low && mud[o])) {
         c = kinds[painted[o] - 1];
         if (ground.outside?.[o]) c = [c[0] * OUTSIDE[0], c[1] * OUTSIDE[1], c[2] * OUTSIDE[2]];
       }
@@ -425,12 +428,57 @@ export class World {
             n += 3;
           }
         }
+        // 10 m patches on steep land inside this block (src/terrain-fine.js): their own points,
+        // drawn instead of the 20 m cells they cover (full detail only; far away the 20 m does)
+        const patches = [];
+        if (s === 1 && ground.fine) {
+          for (let j = bj; j < j1; j += TILE) for (let i = bi; i < i1; i += TILE) {
+            const p = ground.patchOf(i, j);
+            if (p >= 0) patches.push(p);
+          }
+        }
         const skirt0 = n / 3;
+        const halfCell = cell / 2;
         for (const [i, j] of edge) {
           const o = (j * w + i) * 3;
-          pos[n] = pos[o]; pos[n + 1] = pos[o + 1] - drop; pos[n + 2] = pos[o + 2];
+          let top = pos[o + 1];
+          // beside a patch the ground between two 20 m points can dip below their straight line:
+          // the skirt starts below the lowest of it, so it never stands up out of the ground
+          if (patches.length) {
+            const x = pos[o]; const z = pos[o + 2];
+            top = Math.min(top, ground.heightAt(x - halfCell, z), ground.heightAt(x + halfCell, z), ground.heightAt(x, z - halfCell), ground.heightAt(x, z + halfCell));
+          }
+          pos[n] = pos[o]; pos[n + 1] = top - drop; pos[n + 2] = pos[o + 2];
           col[n] = col[o]; col[n + 1] = col[o + 1]; col[n + 2] = col[o + 2];
           n += 3;
+        }
+        let geoPos = pos; let geoCol = col;
+        const patch0 = n / 3;
+        if (patches.length) {
+          geoPos = new Float32Array(pos.length + patches.length * FINE_PER * 3);
+          geoPos.set(pos);
+          geoCol = new Uint8Array(geoPos.length);
+          geoCol.set(col);
+          const half = cell / 2;
+          for (const p of patches) {
+            const t = ground.fine.tiles[p];
+            const ci = (t % ground.fine.tnx) * TILE; const cj = Math.floor(t / ground.fine.tnx) * TILE;
+            const vals = ground.fine.vals;
+            for (let j = 0; j < FINE_SIDE; j++) {
+              for (let i = 0; i < FINE_SIDE; i++) {
+                const x = x0 + ci * cell + i * half; const z = z0 + cj * cell + j * half;
+                const y = vals[p * FINE_PER + j * FINE_SIDE + i];
+                geoPos[n] = x; geoPos[n + 1] = y; geoPos[n + 2] = z;
+                // colour of the nearest 20 m point (mud and shore only low down), shade from the 10 m slope
+                const o = (cj + Math.round(j / 2)) * nx + ci + Math.round(i / 2);
+                const sh = shadeSlope((ground.heightAt(x + half, z) - ground.heightAt(x - half, z)) / cell, (ground.heightAt(x, z + half) - ground.heightAt(x, z - half)) / cell);
+                const v = Math.round(Math.min(255, (255 * sh) / 1.25));
+                const c = groundColour(o, y);
+                geoCol[n] = Math.round(v * c[0]); geoCol[n + 1] = Math.round(v * c[1]); geoCol[n + 2] = Math.round(v * c[2]);
+                n += 3;
+              }
+            }
+          }
         }
         const index = (step) => {
           const idx = [];
@@ -443,6 +491,7 @@ export class World {
           // split along the (0,0)-(1,1) diagonal, like ground.heightAt
           for (let r = 0; r < rows.length - 1; r++) {
             for (let c = 0; c < cols.length - 1; c++) {
+              if (step === 1 && patches.length && ground.patchOf(gi[cols[c]], gj[rows[r]]) >= 0) continue; // drawn by its patch
               const a = rows[r] * w + cols[c];
               const b = rows[r] * w + cols[c + 1];
               const d = rows[r + 1] * w + cols[c];
@@ -451,6 +500,19 @@ export class World {
               if (step === 1 && s === 1 && ground.flip?.[gj[rows[r]] * nx + gi[cols[c]]]) idx.push(a, b, d, b, e, d);
               else idx.push(a, b, e, a, e, d);
             }
+          }
+          if (step === 1) {
+            patches.forEach((p, q) => {
+              const v0 = patch0 + q * FINE_PER;
+              const C = 2 * TILE;
+              for (let j = 0; j < C; j++) {
+                for (let i = 0; i < C; i++) {
+                  const a = v0 + j * FINE_SIDE + i; const b = a + 1; const d = a + FINE_SIDE; const e = d + 1;
+                  if (ground.fine.flips[p * C * C + j * C + i]) idx.push(a, b, d, b, e, d);
+                  else idx.push(a, b, e, a, e, d);
+                }
+              }
+            });
           }
           // the skirt all round (on the points this detail level uses)
           const used = edge.map(([i, j], k) => ((cols.includes(i) && rows.includes(j)) ? k : -1)).filter((k) => k >= 0);
@@ -466,8 +528,8 @@ export class World {
           return idx;
         };
         const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-        geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+        geo.setAttribute('position', new THREE.BufferAttribute(geoPos, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(geoCol, 3, true));
         geo.setIndex(index(1));
         geo.computeBoundingSphere();
         const far = new THREE.BufferGeometry();
