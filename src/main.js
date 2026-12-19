@@ -4,7 +4,8 @@ import { fetchOnce, fromPhone, prefetch, tidyStore } from './prefetch.js';
 import { prefetchParcels } from './parcel-loader.js';
 import { compactShapes, unpack } from './packed.js';
 import { MapControls } from 'three/addons/controls/MapControls.js';
-import { World, warmMapWorker } from './world.js';
+import { World, warmMapWorker, usePeopleCityColours } from './world.js';
+import { PC, PCC, initPC, setPC } from './pc-look.js';
 import { ground, onGround } from './ground.js';
 import { Car } from './car.js';
 import { ParcelLayer, pointIn } from './parcels.js';
@@ -36,7 +37,9 @@ import {bindPropertySheet} from './property-sheet.js';
 import { kindLabel } from './ship-info.js';
 
 const $ = (id) => document.getElementById(id);
-const SKY = HAZE; // the sky's horizon haze (src/look.js)
+// the PeopleCity look (?look=peoplecity): colours set before anything is built
+if (initPC()) usePeopleCityColours();
+const SKY = PC.on ? PCC.stone : HAZE; // the sky's horizon haze (src/look.js)
 
 // ---------- renderer, scene, camera ----------
 const canvas = $('view');
@@ -237,7 +240,8 @@ async function load() {
   // the steel arch under the Reversing Falls road bridge (the rail truss comes with the railway decks)
   mapOrigin = data.origin;
   try { scene.add(buildLandmarkBridges(mapConfig.landmarkBridges?.list, data.origin, 'road')); } catch (err) { console.warn('No bridge steelwork', err); }
-  setLook(localStorage.getItem('look') === 'basic' ? 'basic' : 'detailed');
+  if (PC.on) world.setLook('basic'); // PeopleCity look: plain blocks in the standard's greys
+  else setLook(localStorage.getItem('look') === 'basic' ? 'basic' : 'detailed');
   if (data.generated) $('data-date').textContent = `Data from ${data.generated.slice(0, 10)}.`;
   if (data.name) document.title = `${data.name} Digital Twin`;
 
@@ -900,6 +904,10 @@ $('btn-search').addEventListener('click', () => { layers.close(); if (search.ope
 // ---------- 🗂 Layers: extra things drawn on the map, switched on and off ----------
 const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), list: $('layers-list') });
 layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
+// trial: the PeopleCity Design Standard's colours and type (src/pc-look.js); switching reloads
+layers.add({ id: 'pclook', icon: '🎨', label: 'PeopleCity style', swatch: '#d63f28', setting: true,
+  note: () => (PC.on ? 'Trial of the PeopleCity design standard. Off: the usual colours' : 'Try the map in the PeopleCity design standard'),
+  isOn: () => PC.on, setVisible: (on) => { if (on !== PC.on) setPC(on); } });
 // Fundy light and night are always on (the time ribbon drives them): not in Layers (Justin, Dec 18)
 const coastalLight = fundyLayer(scene, sun, sky);
 const nightLayer = new NightLayer({ scene, renderer, sun, sky, world, traffic, ground, camera });
@@ -927,7 +935,7 @@ function buildingOnLot(x, z) {
 
 // A street found by search: a magenta band along it, and the view framed on the whole street.
 let streetMark = null;
-const streetMat = onGround(new THREE.MeshBasicMaterial({ toneMapped: false, color: 0xff1fcf, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide }), 0.004);
+const streetMat = onGround(new THREE.MeshBasicMaterial({ toneMapped: false, color: PC.on ? PCC.red : 0xff1fcf, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide }), 0.004);
 function clearStreet() {
   if (!streetMark) return;
   scene.remove(streetMark);

@@ -290,3 +290,81 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #veh-card #veh-stops { margin:6px 0; }
 @media (min-width:700px) { #veh-card { left:auto; width:380px; right:12px; max-height:55vh; } #veh-card[data-state="expanded"] { max-height:80vh; } }
 @media (prefers-reduced-motion:reduce) { #veh-card:not(.hidden) { animation:none; } }
+
+/* ---------- The PeopleCity look (trial, ?look=peoplecity; src/pc-look.js, DESIGN.md) ----------
+   Schibsted Grotesk for headings, labels and numbers; Inter for reading text. Ink text on white
+   and stone, one red highlight, note grey for small print, hairline rules. Fonts are served from
+   this site (work networks block other hosts). Corner radii and shadows are kept from the app:
+   the standard doesn't set them yet (DESIGN.md Q-8). */
+@font-face { font-family: 'Schibsted Grotesk'; src: url('/fonts/schibsted-grotesk.woff2') format('woff2'); font-weight: 400 900; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('/fonts/inter.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('/fonts/inter-italic.woff2') format('woff2'); font-weight: 100 900; font-style: italic; font-display: swap; }
+html.pc {
+  --pc-red:#D63F28; --pc-amber:#E9A23B; --pc-blue:#2E6F95; --pc-coral:#F0604A; --pc-street:#9A9A9A;
+  --pc-stone:#F4F3F1; --pc-ink:#363737; --pc-sky:#ABABAB; --pc-note:#868787; --pc-hair:#E6E6E6;
+  --pc-fill:#F0F0F0; --pc-pale:#FCE3DF; --pc-deep:#8A2414;
+  --pc-head:'Schibsted Grotesk', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+  --pc-body:'Inter', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif;
+}
+html.pc, html.pc body { background: var(--pc-stone); font-family: var(--pc-body); color: var(--pc-ink); }
+html.pc button { color: var(--pc-ink); background: rgba(255,255,255,.95); }
+html.pc button.primary, html.pc .hint { background: var(--pc-red); color: #fff; }
+html.pc .crosshair { border-color: var(--pc-red); }
+html.pc #loading { background: rgba(244,243,241,.92); }
+html.pc .card h1, html.pc .card h2, html.pc h3 { font-family: var(--pc-head); font-weight: 700; }
+html.pc .loader .fill { stroke: var(--pc-red); }
+html.pc .loader .track, html.pc .bar { stroke: var(--pc-hair); background: var(--pc-hair); }
+html.pc #loading-pct { font-family: var(--pc-head); color: var(--pc-ink); }
+html.pc #loading-label, html.pc .card .small { color: var(--pc-note); }
+/* the title: a stone tab with the name in Schibsted Grotesk, the clock in note grey */
+html.pc .title { background: var(--pc-stone); font-family: var(--pc-head); font-weight: 800; font-size: 17px; letter-spacing: -.01em; }
+html.pc .title #traffic-time { font-family: var(--pc-body); color: var(--pc-note); }
+html.pc .title #traffic-time:not(.live) { color: var(--pc-red); }
+html.pc #btn-search, html.pc #btn-layers, html.pc #btn-drive, html.pc #btn-cruise { font-family: var(--pc-head); font-weight: 700; }
+html.pc #btn-layers.on { background: var(--pc-ink); color: #fff; }
+html.pc #btn-layers[data-count]:not([data-count=""])::after { background: var(--pc-red); }
+html.pc button.toggle.on, html.pc #time-bar button.on, html.pc #prop-hint { background: var(--pc-amber); color: var(--pc-ink); }
+/* neighbourhood names: Schibsted Grotesk capitals, letter-spaced, note grey with a stone halo (standard, maps) */
+html.pc .nb-label { font-family: var(--pc-head); font-weight: 700; letter-spacing: .14em; color: var(--pc-note);
+  text-shadow: 0 0 2px var(--pc-stone), 0 0 4px var(--pc-stone), 0 0 8px var(--pc-stone); }
+html.pc .nb-label.park { color: var(--pc-note); font-family: var(--pc-body); font-weight: 400; }
+/* the time ribbon: ink pills instead of dark glass */
+html.pc #time-bar button, html.pc #time-ribbon .tr-read { background: rgba(54,55,55,.88) !important; font-family: var(--pc-head); }
+html.pc #time-bar #time-ribbon .tr-live.on { background: var(--pc-red) !important; color: #fff !important; }
+html.pc #time-ribbon .tr-sub.live { color: #fff; }
+html.pc #time-ribbon .tr-sub.ahead, html.pc #time-ribbon .tr-sub.wall { color: var(--pc-amber); }
+html.pc #time-ribbon .tr-sub.past { color: var(--pc-hair); }
+/* search and layers panels: white, hairline rules, ink type */
+html.pc #search, html.pc #layers { color: var(--pc-ink); }
+html.pc #search-input { background: var(--pc-fill); color: var(--pc-ink); font-family: var(--pc-body); }
+html.pc #search-results li + li, html.pc #layers-list li + li, html.pc #layers .layers-head, html.pc #search .search-head { border-color: var(--pc-hair); }
+html.pc #search-results li:active { background: var(--pc-pale); }
+html.pc #search-results .tx b, html.pc #layers-list .tx b, html.pc #layers .layers-head { font-family: var(--pc-head); font-weight: 700; }
+html.pc #search-results .tx small, html.pc #layers-list .tx small, html.pc #search-results li.note { color: var(--pc-note); }
+html.pc #layers-list li.on .tg { background: var(--pc-red); }
+html.pc #layers-list .tg { background: var(--pc-sky); }
+/* bottom sheets (property, ship, bus...): ink text, red kicker in capitals (standard: section kicker), Schibsted numbers */
+html.pc #prop-card, html.pc #veh-card { --sheet-navy: var(--pc-ink); --sheet-cyan: var(--pc-red); color: var(--pc-ink); }
+html.pc #prop-body .property-kicker, html.pc #veh-body .property-kicker, html.pc #prop-body .project .kicker { color: var(--pc-red); font-family: var(--pc-head); letter-spacing: .06em; }
+html.pc #prop-body h3, html.pc #veh-body h3 { font-family: var(--pc-head); font-weight: 800; }
+html.pc .property-metrics strong, html.pc .property-tax-labels b, html.pc #prop-body dd, html.pc #veh-body dd, html.pc #veh-body .veh-now strong { font-family: var(--pc-head); }
+html.pc .property-metrics span, html.pc .property-last-sale > span, html.pc .property-last-sale small, html.pc .property-tax-note,
+html.pc #prop-body .src, html.pc #prop-body dt, html.pc #veh-body dt, html.pc #veh-body .veh-now span, html.pc #prop-body .desc { color: var(--pc-note); }
+html.pc .property-tax-breakdown, html.pc .property-last-sale, html.pc .property-section, html.pc #prop-body .units, html.pc #prop-body .bulk { border-color: var(--pc-hair); }
+html.pc .property-tax-track { background: var(--pc-hair); }
+html.pc .property-tax-track span:first-child, html.pc #prop-body .tax-city::before { background: var(--pc-amber); }
+html.pc .property-tax-track span:last-child, html.pc #prop-body .tax-prov::before { background: var(--pc-blue); }
+html.pc #prop-card .property-expand, html.pc #veh-card .property-expand, html.pc #prop-body .property-section a.maps, html.pc #prop-body a.maps { background: var(--pc-ink) !important; color: #fff; font-family: var(--pc-head); }
+html.pc #prop-card #prop-close, html.pc #veh-card #veh-close { background: var(--pc-fill); color: var(--pc-ink); }
+html.pc #prop-handle span, html.pc #veh-handle span { background: var(--pc-sky); }
+html.pc #prop-body a, html.pc #veh-body dd a, html.pc #veh-card #veh-stops a, html.pc #prop-body .bulk a, html.pc #prop-body .project a { color: var(--pc-red); text-decoration: underline; }
+html.pc #prop-body .property-section a.maps { text-decoration: none; }
+html.pc #veh-stops { --done: var(--pc-blue); }
+html.pc #veh-stops .bus-stop.here i { box-shadow: 0 0 0 3px var(--pc-red); }
+html.pc #veh-stops .bus-list { background: var(--pc-stone); }
+/* about sheet and credits */
+html.pc #info .sheet { background: rgba(54,55,55,.94); }
+html.pc #info h3 { color: var(--pc-amber); }
+html.pc #info .sheet-head h2 { font-family: var(--pc-head); font-weight: 800; }
+html.pc #attribution { font-family: var(--pc-body); font-style: italic; color: var(--pc-note); background: rgba(244,243,241,.85); }
+html.pc .gull-bubble { font-family: var(--pc-head); color: var(--pc-ink); }
