@@ -279,8 +279,8 @@ export function buildingLook(material, { windows = false } = {}) {
   material.onBeforeCompile = (shader, r) => {
     if (prev) prev.call(material, shader, r);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float foot;\nvarying float vAbove;\nflat varying float vFootSeed;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAbove = (modelMatrix * vec4(transformed, 1.0)).y - foot * 0.1;\nvFootSeed = foot;');
+      .replace('#include <common>', `#include <common>\nattribute float foot;\nvarying float vAbove;\nflat varying float vFootSeed;${windows ? '\nattribute float wallU;\nvarying float vWallU;' : ''}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvAbove = (modelMatrix * vec4(transformed, 1.0)).y - foot * 0.1;\nvFootSeed = foot;${windows ? '\nvWallU = wallU;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vAbove;\nflat varying float vFootSeed;')
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -294,14 +294,14 @@ export function buildingLook(material, { windows = false } = {}) {
       // share of them lit (the same share as the detailed buildings). Small and far: the average.
       Object.assign(shader.uniforms, { lightsOn, litHome, glowGain, glowSat });
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\nuniform float lightsOn, litHome, glowSat;\nuniform vec3 glowGain;\n${glowGLSL}`)
+        .replace('#include <common>', `#include <common>\nuniform float lightsOn, litHome, glowSat;\nuniform vec3 glowGain;\nvarying float vWallU;\n${glowGLSL}`)
         .replace('#include <opaque_fragment>', `
         if (lightsOn > 0.001) {
-          vec3 nrm = normalize(cross(dFdx(vLookPos), dFdy(vLookPos)));
-          vec2 t = normalize(vec2(-nrm.z, nrm.x) + 1e-6);
-          vec2 q = vec2(dot(vLookPos.xz, t) / 4.2, vAbove / 3.3);
+          // across: metres along the building's walls (a steady per-corner value, not worked out
+          // from screen derivatives, which jitter on phones); up: height above the wall's foot
+          vec2 q = vec2(vWallU / (4.0 * 4.2), vAbove / 3.3);
           float fw = max(fwidth(q.x), fwidth(q.y));
-          if (abs(nrm.y) < 0.3 && vAbove > 1.2) {
+          if (vWallU < 60000.0 && vAbove > 1.2) {
             vec2 cell = floor(q); vec2 f = fract(q);
             float pane = step(0.3, f.x) * step(f.x, 0.7) * step(0.3, f.y) * step(f.y, 0.78);
             float h = fract(sin(dot(cell + vec2(vFootSeed * 0.0137, vFootSeed * 0.0071), vec2(12.9898, 78.233))) * 43758.5453);
