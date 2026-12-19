@@ -33,3 +33,38 @@ export function waterRuns(ring, y, heightAt) {
   return runs;
 }
 
+
+/**
+ * A boardwalk's line along a water run, evened out: spikes (a point the edge runs out to and
+ * straight back from) dropped, then the small jogs of the traced outline straightened
+ * (Douglas-Peucker, tol metres), so the planks and railing run in clean straight lengths. The
+ * run's two ends stay where they are.
+ */
+export function smoothRun(run, tol = 2) {
+  let pts = run.slice();
+  // spikes: the edge turns back on itself by more than 120 degrees
+  for (let changed = true; changed && pts.length > 2;) {
+    changed = false;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [ax, az] = pts[i - 1]; const [bx, bz] = pts[i]; const [cx, cz] = pts[i + 1];
+      const ux = bx - ax; const uz = bz - az; const vx = cx - bx; const vz = cz - bz;
+      const cos = (ux * vx + uz * vz) / ((Math.hypot(ux, uz) * Math.hypot(vx, vz)) || 1);
+      if (cos < -0.5) { pts.splice(i, 1); changed = true; break; }
+    }
+  }
+  const keep = new Uint8Array(pts.length);
+  keep[0] = keep[pts.length - 1] = 1;
+  const stack = [[0, pts.length - 1]];
+  while (stack.length) {
+    const [a, b] = stack.pop();
+    const [ax, az] = pts[a]; const [bx, bz] = pts[b];
+    const l = Math.hypot(bx - ax, bz - az) || 1;
+    let far = -1; let dmax = tol;
+    for (let i = a + 1; i < b; i++) {
+      const d = Math.abs((bx - ax) * (az - pts[i][1]) - (ax - pts[i][0]) * (bz - az)) / l;
+      if (d > dmax) { dmax = d; far = i; }
+    }
+    if (far > 0) { keep[far] = 1; stack.push([a, far], [far, b]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}

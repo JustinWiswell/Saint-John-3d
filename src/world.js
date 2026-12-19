@@ -7,7 +7,7 @@ import {grade} from './street-fit.js';
 import * as THREE from 'three';
 import { pavement, finishPaving } from './sidewalks.js';
 const sidewalkURL = new URL('./sidewalk-data.json', import.meta.url);
-import { waterRuns } from './wharf.js';
+import { smoothRun, waterRuns } from './wharf.js';
 import { gpuOnly, uploadNow } from './gpu-only.js';
 import { pairsOf } from './packed.js';
 import { ground, onGround, decksFromData, onOtherLine, shadeSlope } from './ground.js';
@@ -684,7 +684,7 @@ export class World {
     for (const { pts, y, boardwalk } of levels) {
       if (!boardwalk) continue;
       const ring = areaXZ(pts) < 0 ? pts.slice().reverse() : pts; // (-dz, dx) along an edge points inside
-      for (const run of waterRuns(ring, y, (x, z) => ground.heightAt(x, z))) {
+      for (const run of waterRuns(ring, y, (x, z) => ground.heightAt(x, z)).map((r) => smoothRun(r))) {
         const k0 = pos.length / 3;
         const r0 = rPos.length / 3;
         let along = 0;
