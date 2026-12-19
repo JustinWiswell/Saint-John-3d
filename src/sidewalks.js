@@ -19,6 +19,12 @@ export function pavement(world, data, ground, densify, ribbon, rgb8, inCore) {
   const walls=footprintIndex(world.data.buildings||[],inCore);
   const paths=streetIndex();
   world.walkClearance=paths.clearance;
+  // Within r metres of a municipal sidewalk (trees keep off them).
+  world.onSidewalk=(x,z,r)=>paths.near([x,z]).some(({a,b,r:half})=>{
+    const dx=b[0]-a[0], dz=b[1]-a[1], len2=dx*dx+dz*dz||1e-9;
+    const t=Math.max(0,Math.min(1,((x-a[0])*dx+(z-a[1])*dz)/len2));
+    return Math.hypot(x-a[0]-t*dx,z-a[1]-t*dz)<half+r;
+  });
   for (const [,material,width,type,p] of data.rows) {
     const line=[];
     for (let i=0;i<p.length;i+=2) line.push([p[i]/10,p[i+1]/10]);
@@ -45,7 +51,7 @@ export function pavement(world, data, ground, densify, ribbon, rgb8, inCore) {
     const side=aligned && (road.z-z)*dx-(road.x-x)*dz>0?0:1;
     const king=aligned && world.roadName(road.road)==='King Street';
     const spare=king?Math.max(0,Math.min(1.6,road.dist-road.road.w/2-w/2-0.3)):0;
-    const widths=aligned && !width ? fitWalk(pts,side,w,walls,spare) : null;
+    const widths=aligned && !width ? fitWalk(pts,side,w,walls,spare,king?24:0) : null;
     if (central) for(let i=1;i<line.length;i++) paths.add(line[i-1],line[i],w/2);
     const [colour,tile]=surfaces[material] || surfaces.Miscellaneous;
     const b=world.builder(x,z,'sidewalk');
