@@ -277,6 +277,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     await writeFile(join(outDir, `${day}.json`), json);
   }
   const index = { ...indexOf(days), backfilled, ...(backfilled ? {} : { backfillUntil }) };
+  // while the week is still being filled in, the clock goes back only as far as the filled part
+  // (a boat last heard days ago leaves one report there, with nothing around it yet)
+  if (!backfilled && backfillUntil > index.from) index.from = Math.min(backfillUntil, index.to);
   await writeFile(join(outDir, 'index.json'), JSON.stringify(index));
   await writeFile(join(outDir, 'README.md'), README);
   console.log(`AIS log: ${index.days.length} days (${index.days[0] || '-'} to ${index.days.at(-1) || '-'}), ${(bytes / 1e3).toFixed(0)} KB`);
