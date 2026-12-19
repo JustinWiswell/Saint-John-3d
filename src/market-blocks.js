@@ -2,6 +2,7 @@
 // The source footprints contain multiple heights. Fit inset tower plates
 // to the elevation breaks and keep the tallest source height on one roof.
 import {T,addKitBuilding} from './building-kit.js';
+import {brunswickSquare} from './brunswick-square.js';
 import {beam} from './landmark-mesh.js';
 
 const sites=[
@@ -29,13 +30,7 @@ const sites=[
   },
   {
     bounds:[-213.3,-62.9,-497.6,-335.7],count:74,
-    podium:26,style:'c',colour:0xd0c4b3,
-    parts:[
-      {ring:[[-128,-477],[-120,-444],[-88,-452],[-101,-483]],colour:0x855b4d},
-      {ring:[[-184,-365],[-179,-340],[-161,-344],[-167,-369]],height:54,colour:0x9d927f},
-      {ring:[[-138,-409],[-125,-352],[-71,-365],[-83,-421]],height:35,colour:0xc0a69b},
-      {ring:[[-175,-484],[-159,-425],[-136,-430],[-150,-490]],height:39,colour:0xb07d65},
-    ]
+    build:brunswickSquare
   },
 ];
 export function nearbySite({outer,minX,maxX,minZ,maxZ,holes}) {
@@ -45,6 +40,7 @@ export function nearbySite({outer,minX,maxX,minZ,maxZ,holes}) {
 }
 
 export function backdrop(b,pre,site,hash) {
+  if(site.build) return site.build(b,pre,hash);
   const {outer,base,top}=pre;
   const shadows=[];
   const podium=site.parts.length?Math.min(top,base+site.podium):top;
