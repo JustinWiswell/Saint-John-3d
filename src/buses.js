@@ -11,7 +11,7 @@ import { box } from './traffic-geom.js';
 import { Path } from './traffic-sim.js';
 import { ground } from './ground.js';
 import { fitRouteToDecks, heightAlong } from './route-fit.js';
-import { activeBlocks, anchors, arrivalsAt, distanceAt, nextStopIndex, stopProgress, stopTime } from './bus-plan.js';
+import { activeBlocks, motion, arrivalsAt, motionDistance, nextStopIndex, stopProgress, stopTime } from './bus-plan.js';
 
 const MAX = 120; // buses drawn at once (a weekday has about 25 out)
 const LENGTH = 12.2;
@@ -133,10 +133,10 @@ export class BusFleet {
     this.followedId = null;
   }
 
-  /** Smoothed timing for a trip (cached; see anchors() in bus-plan.js). */
-  anchorsOf(trip) {
+  /** Stop-and-go timing for a trip (cached; see motion() in bus-plan.js). */
+  motionOf(trip) {
     let a = this.anchorCache.get(trip);
-    if (!a) { a = anchors(this.data.patterns[trip[0]], trip); this.anchorCache.set(trip, a); }
+    if (!a) { a = motion(this.data.patterns[trip[0]], trip); this.anchorCache.set(trip, a); }
     return a;
   }
 
@@ -154,8 +154,7 @@ export class BusFleet {
       const { trip, s, wait, next, k } = b.at;
       const pat = this.data.patterns[trip[0]];
       const path = this.paths[pat.sh];
-      const an = this.anchorsOf(trip);
-      const dist = wait ? an[an.length - 1][0] : distanceAt(an, s);
+      const dist = wait ? pat.d[pat.d.length - 1] : motionDistance(this.motionOf(trip), s);
       Object.assign(st, { trip, k, pat, wait: !!wait, next, sec: b.sec, dist, bi: b.bi, ymd: b.ymd });
       // the bus between two points on its route, a little to the right of the line
       path.at(dist - LENGTH * 0.45, P1);
