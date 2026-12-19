@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deflateRawSync } from 'node:zlib';
 import { parseCsv, tidyHeadsign, stopDistances, readZip, gtfsSeconds, gtfsToTransit } from './transit.mjs';
-import { zoneParts, dayBefore, runsOn, anchors, distanceAt, blockAt, nextStopIndex, activeBlocks } from '../src/bus-plan.js';
+import { zoneParts, dayBefore, runsOn, anchors, distanceAt, motion, motionDistance, dwellingAt, legTime, blockAt, nextStopIndex, activeBlocks } from '../src/bus-plan.js';
 
 test('CSV with quotes, CRLF and a byte-order mark', () => {
   const rows = parseCsv('﻿a,b\r\n1,"x, ""y"""\r\n2,\r\n');
@@ -105,6 +105,30 @@ test('timetable minutes are eased, never backwards, and hit the ends', () => {
   for (let s = 0; s <= 600; s += 10) { const d = distanceAt(an, s); assert.ok(d >= last); last = d; }
   assert.equal(nextStopIndex(trip, 30), 3);
   assert.equal(nextStopIndex(trip, 700), -1);
+});
+
+test('buses pull in and stand at stops, and stay on the timetable', () => {
+  // 12 stops 250 m apart, 8 minutes: like a city route (about 22 km/h on average)
+  const pat = { d: Array.from({ length: 12 }, (_, i) => i * 250) };
+  const trip = [0, 7 * 3600, ...Array.from({ length: 11 }, (_, i) => Math.round(((i + 1) * 480) / 11 / 60) * 60)];
+  const m = motion(pat, trip);
+  const T = trip[trip.length - 1];
+  const dwells = m.filter((p) => p.dwell);
+  assert.ok(dwells.length >= 6, `stands at most stops (${dwells.length})`);
+  assert.ok(dwells.every((p) => pat.d.includes(p.d)), 'stands only at stops');
+  for (const p of m) if (p.L) assert.ok(p.v <= 80 / 3.6 + 1e-6, 'drives no faster than 80 km/h');
+  let last = -1; let still = 0;
+  for (let s = 0; s <= T; s += 1) {
+    const d = motionDistance(m, s);
+    assert.ok(d >= last - 1e-6, 'never backwards');
+    if (dwellingAt(m, s)) still++;
+    last = d;
+  }
+  assert.ok(still > 30, 'spends time standing');
+  assert.ok(Math.abs(motionDistance(m, T) - 2750) < 0.5, 'arrives at the end on time');
+  // every anchor kept: the bus leaves each timing point at its timetabled time
+  for (const [d, t] of anchors(pat, trip)) assert.ok(Math.abs(motionDistance(m, t) - d) < 0.5);
+  assert.ok(Math.abs(legTime(250, 50 / 3.6) - 31.5) < 2);
 });
 
 test('late-night runs belong to the day before', () => {
