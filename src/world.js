@@ -1,13 +1,10 @@
-import {grade} from './street-fit.js';
 // Builds three.js meshes from the compact map file and keeps spatial indexes
 // for "nearest road" and "did the car hit a building" queries.
 //
 // World axes: x = east, z = south (so north is -z), y = up. Units are metres.
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
-import { pavement, finishPaving } from './sidewalks.js';
-const sidewalkURL = new URL('./sidewalk-data.json', import.meta.url);
-import { waterRuns } from './wharf.js';
+import { smoothRun, waterRuns } from './wharf.js';
 import { gpuOnly, uploadNow } from './gpu-only.js';
 import { pairsOf } from './packed.js';
 import { ground, onGround, decksFromData, onOtherLine, shadeSlope } from './ground.js';
@@ -16,7 +13,6 @@ import { blocks, lattice } from './terrain-tiers.js';
 import { addKitBuilding, kitMaterial, orientedBox } from './building-kit.js';
 import { buildingLook, canopyGrain, groundGrain, waterLook } from './look.js';
 import { addHouseDetails } from './building-details.js';
-import { elevationPlan } from './uptown.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
 
@@ -40,7 +36,6 @@ const LAYERS = {
   wood: { order: -7, color: 0x6f9a5c },
   scrub: { order: -7, color: 0x93a970 },
   pitch: { order: -7, color: 0x7fb46a },
-  sidewalk: { order: -5.5, color: 0xffffff },
   path: { order: -6, color: 0xb9b2a3 },
   // one asphalt for every street, main road, ramp and bridge deck, so they meet with no seam
   road: { order: -5, color: ASPHALT },
@@ -78,7 +73,7 @@ const DETAIL_NEAR = 1800;
 const DETAIL_DROP = 3200; // past shadows.js DROP, so a block's shadows are always gone first
 const PAINTED = { wood: lin(0x6f9a5c), scrub: lin(0x93a970) };
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
-const RAISE = { sidewalk: 0.04, bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
+const RAISE = { bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
 
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link']);
 const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
@@ -86,14 +81,6 @@ const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'uncla
 // sample points inside a triangle (barycentric u, v) for raiseAbove
 const W_ALL = [[1 / 3, 1 / 3], [0.5, 0.5], [0, 0.5], [0.5, 0], [2 / 3, 1 / 6], [1 / 6, 2 / 3], [1 / 6, 1 / 6], [0.25, 0.75], [0.75, 0.25], [0, 0.25], [0.25, 0], [0, 0.75], [0.75, 0]];
 
-const NO_WINDOWS = 65535;
-/** A round outline (a tank or silo): many corners, close to a circle. No windows on those. */
-export function isRound(ring) {
-  if (ring.length < 10) return false;
-  let per = 0;
-  for (let i = 0; i < ring.length; i++) { const p = ring[i]; const q = ring[(i + 1) % ring.length]; per += Math.hypot(q[0] - p[0], q[1] - p[1]); }
-  return (4 * Math.PI * Math.abs(areaXZ(ring))) / (per * per) > 0.85;
-}
 /** Growable typed-array geometry accumulator (indexed). */
 class GeoBuilder {
   constructor(withColor, kit = false, foot = kit) {
@@ -105,9 +92,6 @@ class GeoBuilder {
     // buildings: each corner's wall-foot height (decimetres), for the shade near the ground
     this.foot = foot ? new Int16Array(1024) : null;
     this.footDm = -3000; // set per building; this default (300 m down) means no shade
-    // plain boxes: metres along each building's walls (x4), for the night windows; NO_WINDOWS = none
-    this.wu = null;
-    this.wuNow = NO_WINDOWS;
     this.idx = new Uint32Array(3 * 1024);
     this.nv = 0;
     this.ni = 0;
@@ -118,14 +102,12 @@ class GeoBuilder {
       if (this.col) this.col = grow(this.col);
       if (this.uv) { this.uv = grow(this.uv); this.tile = grow(this.tile); }
       if (this.foot) this.foot = grow(this.foot);
-      if (this.wu) this.wu = grow(this.wu);
     }
     const o = this.nv * 3;
     this.pos[o] = x; this.pos[o + 1] = y; this.pos[o + 2] = z;
     if (this.col) { this.col[o] = c[0]; this.col[o + 1] = c[1]; this.col[o + 2] = c[2]; }
     if (this.uv) { this.uv[this.nv * 2] = u; this.uv[this.nv * 2 + 1] = v; this.tile[this.nv] = t; }
     if (this.foot) this.foot[this.nv] = this.footDm;
-    if (this.wu) this.wu[this.nv] = this.wuNow;
     return this.nv++;
   }
   tri(a, b, c) {
@@ -141,9 +123,25 @@ class GeoBuilder {
    * than `clear` below the triangle, raise its corners by that much (only ever up, a few cm to
    * a metre, so neighbours sharing a corner stay above the ground too).
    */
-  raiseAbove(ground, clear) {
-    const up = ground.liftOver(this.pos, this.idx, this.ni, this.nv, clear, W_ALL);
+  raiseAbove(heightAt, clear) {
     const P = this.pos;
+    const up = new Float32Array(this.nv);
+    const W = W_ALL;
+    for (let t = 0; t < this.ni; t += 3) {
+      const a = this.idx[t] * 3; const b = this.idx[t + 1] * 3; const c = this.idx[t + 2] * 3;
+      let excess = 0;
+      for (const [u, v] of W) {
+        const w = 1 - u - v;
+        const x = P[a] * w + P[b] * u + P[c] * v;
+        const z = P[a + 2] * w + P[b + 2] * u + P[c + 2] * v;
+        const y = P[a + 1] * w + P[b + 1] * u + P[c + 1] * v;
+        const e = heightAt(x, z) + clear - y;
+        if (e > excess) excess = e;
+      }
+      if (excess > 0) {
+        for (const k of [a, b, c]) if (up[k / 3] < excess) up[k / 3] = excess;
+      }
+    }
     for (let v = 0; v < this.nv; v++) P[v * 3 + 1] += up[v];
   }
   toGeometry() {
@@ -155,7 +153,6 @@ class GeoBuilder {
       g.setAttribute('kitTile', new THREE.BufferAttribute(this.tile.slice(0, this.nv), 1));
     }
     if (this.foot) g.setAttribute('foot', new THREE.BufferAttribute(this.foot.slice(0, this.nv), 1));
-    if (this.wu) g.setAttribute('wallU', new THREE.BufferAttribute(this.wu.slice(0, this.nv), 1));
     g.setIndex(new THREE.BufferAttribute(this.nv > 65535 ? this.idx.slice(0, this.ni) : Uint16Array.from(this.idx.subarray(0, this.ni)), 1));
     g.computeBoundingSphere();
     return g;
@@ -170,17 +167,10 @@ function grow(a) {
 // the basic look's plain colours (the first version's)
 const BASIC_WALLS = [0xd8cfc0, 0xc9b9a3, 0xb08a74, 0x9c6b57, 0xcfd2d4, 0xe6e1d6, 0xa8a49c, 0xbfae95, 0x8f8f8f, 0xd9c7a8];
 const BASIC_ROOFS = [0x6b6b6b, 0x5a5550, 0x7a7068, 0x4f5358, 0x8a8580];
-const rgb8Cache = new Map(); // a handful of colours, asked for once per building
 const rgb8 = (hex, k = 1) => {
-  const key = `${hex},${k}`;
-  let out = rgb8Cache.get(key);
-  if (!out) {
-    // vertex colours are stored as linear values
-    const c = new THREE.Color(hex);
-    out = [Math.round(Math.min(1, c.r * k) * 255), Math.round(Math.min(1, c.g * k) * 255), Math.round(Math.min(1, c.b * k) * 255)];
-    rgb8Cache.set(key, out);
-  }
-  return out;
+  // vertex colours are stored as linear values
+  const c = new THREE.Color(hex);
+  return [Math.round(Math.min(1, c.r * k) * 255), Math.round(Math.min(1, c.g * k) * 255), Math.round(Math.min(1, c.b * k) * 255)];
 };
 
 /** Decimetre flat array [x,y,x,y,…] (y = north) -> array of [x, z] in metres. */
@@ -402,6 +392,18 @@ export class World {
         const gj = lattice(bj, j1, s);
         const w = gi.length;
         const h = gj.length;
+        const pos = [];
+        const col = [];
+        for (const j of gj) {
+          for (const i of gi) {
+            pos.push(x0 + i * cell, ground.at(i, j), z0 + j * cell);
+            const o = j * nx + i;
+            const sh = ground.shadeVertex(i, j, s);
+            const v = Math.round(Math.min(255, (255 * sh) / 1.25));
+            const c = groundColour(o);
+            col.push(Math.round(v * c[0]), Math.round(v * c[1]), Math.round(v * c[2]));
+          }
+        }
         // skirt: a copy of the edge points, hanging down (further where blocks of different
         // detail meet on steep ground)
         const drop = s > 1 ? 30 : 12;
@@ -410,53 +412,11 @@ export class World {
         for (let j = 1; j < h; j++) edge.push([w - 1, j]);
         for (let i = w - 2; i >= 0; i--) edge.push([i, h - 1]);
         for (let j = h - 2; j > 0; j--) edge.push([0, j]);
-        // cells a deck's outline crosses: drawn finer, cut along the quay line (ground.cellPatch),
-        // in the full-detail mesh of blocks that keep every grid point
-        const patches = [];
-        let patchVerts = 0;
-        if (s === 1 && ground.cutCell) {
-          for (let j = bj; j < j1; j++) {
-            for (let i = bi; i < i1; i++) {
-              if (!ground.cutCell[j * nx + i]) continue;
-              const p = ground.cellPatch(i, j);
-              patches.push(p);
-              patchVerts += p.pos.length / 3;
-            }
-          }
-        }
-        // straight into typed arrays of the right size (plain arrays grown point by point were slow)
-        const pos = new Float32Array((w * h + edge.length + patchVerts) * 3);
-        const col = new Uint8Array(pos.length);
-        let n = 0;
-        for (const j of gj) {
-          for (const i of gi) {
-            pos[n] = x0 + i * cell; pos[n + 1] = ground.at(i, j); pos[n + 2] = z0 + j * cell;
-            const o = j * nx + i;
-            const sh = ground.shadeVertex(i, j, s);
-            const v = Math.round(Math.min(255, (255 * sh) / 1.25));
-            const c = groundColour(o);
-            col[n] = Math.round(v * c[0]); col[n + 1] = Math.round(v * c[1]); col[n + 2] = Math.round(v * c[2]);
-            n += 3;
-          }
-        }
-        const skirt0 = n / 3;
+        const skirt0 = pos.length / 3;
         for (const [i, j] of edge) {
           const o = (j * w + i) * 3;
-          pos[n] = pos[o]; pos[n + 1] = pos[o + 1] - drop; pos[n + 2] = pos[o + 2];
-          col[n] = col[o]; col[n + 1] = col[o + 1]; col[n + 2] = col[o + 2];
-          n += 3;
-        }
-        const patch0 = n / 3;
-        for (const p of patches) {
-          for (let v = 0; v < p.near.length; v++) {
-            const o = p.near[v];
-            const sh = ground.shadeVertex(o % nx, Math.floor(o / nx));
-            const c = groundColour(o);
-            const l = Math.round(Math.min(255, (255 * sh) / 1.25));
-            pos[n] = p.pos[v * 3]; pos[n + 1] = p.pos[v * 3 + 1]; pos[n + 2] = p.pos[v * 3 + 2];
-            col[n] = Math.round(l * c[0]); col[n + 1] = Math.round(l * c[1]); col[n + 2] = Math.round(l * c[2]);
-            n += 3;
-          }
+          pos.push(pos[o], pos[o + 1] - drop, pos[o + 2]);
+          col.push(col[o], col[o + 1], col[o + 2]);
         }
         const index = (step) => {
           const idx = [];
@@ -473,8 +433,6 @@ export class World {
               const b = rows[r] * w + cols[c + 1];
               const d = rows[r + 1] * w + cols[c];
               const e = rows[r + 1] * w + cols[c + 1];
-              // cut cells are drawn from their patches below
-              if (step === 1 && patches.length && ground.cutCell[gj[rows[r]] * nx + gi[cols[c]]]) continue;
               // shore cells split the other way (ground.flip), for the full detail mesh
               if (step === 1 && s === 1 && ground.flip?.[gj[rows[r]] * nx + gi[cols[c]]]) idx.push(a, b, d, b, e, d);
               else idx.push(a, b, e, a, e, d);
@@ -491,18 +449,11 @@ export class World {
             const top1 = qj * w + qi;
             idx.push(top0, top1, skirt0 + q, top0, skirt0 + q, skirt0 + p);
           }
-          if (step === 1) {
-            let k0 = patch0;
-            for (const p of patches) {
-              for (const v of p.idx) idx.push(k0 + v);
-              k0 += p.near.length;
-            }
-          }
           return idx;
         };
         const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-        geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(col), 3, true));
         geo.setIndex(index(1));
         geo.computeBoundingSphere();
         const far = new THREE.BufferGeometry();
@@ -593,7 +544,7 @@ export class World {
     for (const { pts, y, boardwalk } of levels) {
       if (!boardwalk) continue;
       const ring = areaXZ(pts) < 0 ? pts.slice().reverse() : pts; // (-dz, dx) along an edge points inside
-      for (const run of waterRuns(ring, y, (x, z) => ground.heightAt(x, z))) {
+      for (const run of waterRuns(ring, y, (x, z) => ground.heightAt(x, z)).map((r) => smoothRun(r))) {
         const k0 = pos.length / 3;
         const r0 = rPos.length / 3;
         let along = 0;
@@ -681,7 +632,6 @@ export class World {
       if (layer === 'terrain') m.color.set(0xffffff).multiplyScalar(1.25);
       this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'tide' ? 0.0003 : layer === 'bridge' || layer === 'barrier' || layer === 'deckmark' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
       // the natural look (src/look.js): grain on grass and ground, treetops in the woods, moving water
-      if (layer === 'sidewalk') finishPaving(this.materials[layer]);
       if (layer === 'terrain' || layer === 'land' || layer === 'park' || layer === 'scrub' || layer === 'pitch') groundGrain(this.materials[layer], layer === 'pitch' ? 0.5 : 1, layer === 'land' || layer === 'terrain');
       else if (layer === 'wood') canopyGrain(this.materials[layer]);
       else if (layer === 'water' || layer === 'tide') waterLook(this.materials[layer], layer === 'tide');
@@ -694,11 +644,6 @@ export class World {
     const s = Math.round(Math.min(255, 255 * ground.shadeAt(x, z) / 1.25));
     SH[0] = SH[1] = SH[2] = s;
     return b.vert(x, ground.heightAt(x, z) + lift, z, SH);
-  }
-
-  pavedVertex(b,x,z,lift) {
-    const y=grade(ground,x,z);
-    return this.gv(b,x,z,lift+y-ground.heightAt(x,z));
   }
 
   chunk(x, z, global = false) {
@@ -716,13 +661,12 @@ export class World {
     const source = this.chunk(x, z, global);
     const key = staticBatchKey(x, z, layer, global);
     const c = key === null ? source : staticBatchFor(this.staticBatches, key, source, layer);
-    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings' || layer === 'sidewalk', layer === 'buildings');
+    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings');
     return c.builders[layer];
   }
 
   /** Build everything. onProgress(fraction, label) lets the UI update between steps. */
   async build(data, onProgress = () => {}) {
-    const walks = fetch(sidewalkURL).then(r=>r.ok?r.json():null).catch(()=>null);
     this.data = data;
     this.names = data.names || [];
     const r = data.rect;
@@ -756,7 +700,6 @@ export class World {
     onProgress(0.15, 'Roads');
     await tick();
     this.bridgeRoads = [];
-    this.roadsData = data.roads || []; // (night.js puts street lights along them)
     for (const road of joinBridgeWays(data.roads || [])) this.addRoad(road);
     if (ground.ready) this.addBridgeBarriers();
 
@@ -767,9 +710,6 @@ export class World {
     // older map files have no kit style per building: guess it from size, height and area
     const o = data.origin;
     this.coreAreas = o ? coreAreas((lat, lon) => [(lon - o.lon) * o.mLon, (lat - o.lat) * o.mLat]) : [];
-    const inventory = await walks;
-    if (inventory) pavement(this, inventory, ground, densify, ribbon, rgb8,
-      (x,z)=>coreAt(x,-z,this.coreAreas)==='brick');
     // the buildings themselves come after the map is on screen: see streamBuildings()
     this.buildingsLoading = blds.length > 0;
 
@@ -827,7 +767,7 @@ export class World {
   flushChunk(c) {
     for (const [layer, b] of Object.entries(c.builders)) {
       if (b.empty) continue;
-      if (ground.ready && RAISE[layer] != null) b.raiseAbove(ground, RAISE[layer]);
+      if (ground.ready && RAISE[layer] != null) b.raiseAbove((x, z) => ground.heightAt(x, z), RAISE[layer]);
       const bld = layer === 'buildings';
       // buildings keep their shape in the page (taps ray-cast against it), the rest lives on the GPU
       const mesh = new THREE.Mesh(gpuOnly(b.toGeometry(), bld ? ['position', 'index'] : []), bld ? kitMaterial(this.renderer) : this.material(layer));
@@ -1021,8 +961,7 @@ export class World {
     const bridge = ground.ready && f & 2;
     // short pieces so the ribbon follows the hills; bridges (ramps) are also rounded through
     // their bends so the deck and its barriers curve smoothly
-    const local=ground.ready && Math.abs(all[0][0])<700 && Math.abs(all[0][1]+350)<700;
-    const dense = bridge ? densify(smoothLine(all), 10) : densify(all, local ? 7 : ground.ready ? DRAPE : 100);
+    const dense = bridge ? densify(smoothLine(all), 10) : densify(all, ground.ready ? DRAPE : 100);
     const hw = road.w / 2;
     // a bridge joined from pieces of different widths (see joinBridgeWays) widens gradually
     const base = bridge ? taperWidths(all, road.ws, dense, hw) : null;
@@ -1122,22 +1061,9 @@ export class World {
       for (const [x, z] of it.poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
       it.box = [x0, x1, z0, z1];
     }
-    // decks by 100 m grid cell of their box, so a test looks only at the decks near it
-    const DG = 100;
-    const deckGrid = new Map();
-    for (const it of items) {
-      const [x0, x1, z0, z1] = it.box;
-      for (let i = Math.floor(x0 / DG); i <= Math.floor(x1 / DG); i++) {
-        for (let j = Math.floor(z0 / DG); j <= Math.floor(z1 / DG); j++) {
-          const k = `${i},${j}`;
-          if (!deckGrid.has(k)) deckGrid.set(k, []);
-          deckGrid.get(k).push(it);
-        }
-      }
-    }
     // is (x, z) on the road surface of another deck at about height y, or of a street there?
     const covered = (self, x, z, y) => {
-      for (const it of deckGrid.get(`${Math.floor(x / DG)},${Math.floor(z / DG)}`) || []) {
+      for (const it of items) {
         if (it === self) continue;
         const [x0, x1, z0, z1] = it.box;
         if (x < x0 || x > x1 || z < z0 || z > z1) continue;
@@ -1276,7 +1202,7 @@ export class World {
     const ys = bridge ? deckYs(pts) : null;
     // a deck is lit like a road on the ground climbing as steeply (the same shade where they meet)
     const lit = ys && deckShades(pts, ys);
-    const put = (bb, x, z, i, up) => (ys ? bb.vert(x, ys[i] + up, z, lit[i]) : drivable ? this.pavedVertex(bb,x,z,lift+up) : this.gv(bb, x, z, lift + up));
+    const put = (bb, x, z, i, up) => (ys ? bb.vert(x, ys[i] + up, z, lit[i]) : this.gv(bb, x, z, lift + up));
     const wide = ys ? wideIn ?? this.bridgeWidths(pts, hw).wide : null;
     ribbon(b, pts, hw, put, wide);
     // round-ish caps so joins and intersections look filled
@@ -1349,29 +1275,20 @@ export class World {
     cz /= outer.length;
     base = Math.min(base, ground.heightAt(cx, cz));
     const lift = item.m || 0;
-    // a building stepping down a cliff: the build stores the ground its height counts from (gy, so
-    // the roof sits where the lidar measured it) and the walls run down to the grid
-    // (scripts/terrain.mjs groundUnderBuildings)
-    const roofBase = item.gy != null ? Math.max(base, item.gy / 10) : base;
-    return { outer, holes, houses, cx, cz, minX, maxX, minZ, maxZ, base, roofBase, lift, bottom: base + lift, top: roofBase + Math.max(lift + 2, item.z || 8) };
+    return { outer, holes, houses, cx, cz, minX, maxX, minZ, maxZ, base, lift, bottom: base + lift, top: base + Math.max(lift + 2, item.z || 8) };
   }
 
   addBuilding(item, index, pre) {
     const { outer, holes, cx, cz, minX, maxX, minZ, maxZ, base, lift, bottom, top } = pre;
     const b = this.builder(cx, cz, 'buildings');
     const hash = (index * 2654435761) >>> 0;
-    let style = isRound(outer) ? 'i' : item.k; // tanks and silos: plain metal, no windows
+    let style = item.k;
     if (!style) {
       const area = Math.abs(areaXZ(outer));
       style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas), roof: item.r });
     }
     b.footDm = Math.round(bottom * 10);
-    const plan = (style === 'b' || style === 'c') && coreAt(cx, -cz, this.coreAreas) === 'brick'
-      ? elevationPlan({ x: cx, z: cz, height: top - bottom, style, area: Math.abs(areaXZ(outer)),
-        roof: item.r, lift, divided: !!pre.houses, core: 'brick' }) : null;
-    const facade = plan && { plan, clearance: this.walkClearance, nearest: (x, z) => this.nearestRoad(x, z, 27, 25),
-      terrain: (x, z) => ground.heightAt(x, z) };
-    const kit = addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift, roofBase: pre.roofBase });
+    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift });
     const eave = kit.eave;
     // for its shadow on the ground (shadows.js), made when the camera comes near
     // outlines kept flat (x, z, x, z …): nested [x, z] pairs for every building cost ~45 MB
@@ -1522,7 +1439,7 @@ export class World {
     for (const [, c] of want.slice(0, 2)) {
       const b = new GeoBuilder(true, true);
       const near = (px, pz, m) => this.nearestRoad(px, pz, m, 25);
-      for (const h of c.details) addHouseDetails(b, { ...h, outer: pairsOf(h.pts), clearance: this.walkClearance }, (px, pz) => ground.heightAt(px, pz), near);
+      for (const h of c.details) addHouseDetails(b, { ...h, outer: pairsOf(h.pts) }, (px, pz) => ground.heightAt(px, pz), near);
       if (b.empty) { c.details = null; continue; }
       const mesh = new THREE.Mesh(b.toGeometry(), kitMaterial(this.renderer, { doubleSided: true }));
       mesh.matrixAutoUpdate = false;
@@ -1611,14 +1528,8 @@ export class World {
 
   /** Plain boxes for every building in the city, block by block (each sent to the GPU as it's made). */
   async buildBasic(pause = async () => {}) {
-    const mat = buildingLook(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), { windows: true });
+    const mat = buildingLook(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
     this.basicMeshes = [];
-    const pending = [];
-    const send = () => {
-      uploadNow(this.renderer, pending);
-      for (const m of pending) m.visible = this.shows(m) && (m.userData.chunk.inView ?? true);
-      pending.length = 0;
-    };
     for (const list of (this.bldBuckets || new Map()).values()) {
       let b = null; let c = null;
       for (const index of list) {
@@ -1626,7 +1537,7 @@ export class World {
         const pre = this.prepareBuilding(item);
         if (!pre) continue;
         c ||= this.chunk(pre.cx, pre.cz);
-        if (!b) { b = new GeoBuilder(true, false, true); b.wu = new Uint16Array(1024); }
+        b ||= new GeoBuilder(true, false, true);
         this.addBasicBox(b, item, index, pre);
       }
       if (b && !b.empty) {
@@ -1639,15 +1550,11 @@ export class World {
         c.meshes.push(mesh);
         this.basicMeshes.push(mesh);
         this.buildingMeshes.push(mesh);
-        // sent to the graphics chip a few blocks at a time: one hand-over per block cost more
-        // than the sending itself
-        mesh.visible = false; // until sent
-        pending.push(mesh);
-        if (pending.length >= 24) send();
+        uploadNow(this.renderer, [mesh]);
+        mesh.visible = this.shows(mesh) && (c.inView ?? true);
       }
       await pause();
     }
-    send();
   }
 
   addBasicBox(b, item, index, pre) {
@@ -1662,26 +1569,16 @@ export class World {
     const wall = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length]);
     const wallDark = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length], 0.72);
     const roof = rgb8(BASIC_ROOFS[(hash >>> 8) % BASIC_ROOFS.length]);
-    // night windows only on buildings people are in: not industrial sheds, not tanks or silos
-    const windows = item.k !== 'i' && !isRound(outer);
     for (const ring of [outer, ...holes]) {
       const n = ring.length;
       const s0 = b.nv;
-      // corner 0 again at the end, so the distance along the walls runs on round the building
-      let along = 0;
-      for (let k = 0; k <= n; k++) {
-        const [x, z] = ring[k % n];
-        if (k) along += Math.hypot(x - ring[k - 1][0], z - ring[(k - 1)][1]);
-        b.wuNow = windows ? Math.round(along * 4) % 60000 : NO_WINDOWS;
-        b.vert(x, bottom, z, wallDark); b.vert(x, top, z, wall);
-      }
+      for (const [x, z] of ring) { b.vert(x, bottom, z, wallDark); b.vert(x, top, z, wall); }
       for (let i = 0; i < n; i++) {
-        const j = i + 1;
+        const j = (i + 1) % n;
         b.tri(s0 + i * 2, s0 + j * 2, s0 + j * 2 + 1);
         b.tri(s0 + i * 2, s0 + j * 2 + 1, s0 + i * 2 + 1);
       }
     }
-    b.wuNow = NO_WINDOWS;
     const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
     const holeV = holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
     let tris;
@@ -1706,7 +1603,7 @@ export class World {
       for (const m of c.meshes) m.visible = vis && this.shows(m);
     }
     for (const c of this.staticBatches.values()) {
-      const vis = staticBatchVisible(c.cells, x, z, c.layer === 'sidewalk' ? Math.min(lim, 1050) : lim);
+      const vis = staticBatchVisible(c.cells, x, z, lim);
       for (const m of c.meshes) m.visible = vis;
     }
     // the ground: full detail nearby, half detail further away
