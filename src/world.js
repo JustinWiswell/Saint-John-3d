@@ -1,9 +1,12 @@
+import {grade} from './street-fit.js';
 // Builds three.js meshes from the compact map file and keeps spatial indexes
 // for "nearest road" and "did the car hit a building" queries.
 //
 // World axes: x = east, z = south (so north is -z), y = up. Units are metres.
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
+import { pavement, finishPaving } from './sidewalks.js';
+const sidewalkURL = new URL('./sidewalk-data.json', import.meta.url);
 import { waterRuns } from './wharf.js';
 import { gpuOnly, uploadNow } from './gpu-only.js';
 import { pairsOf } from './packed.js';
@@ -13,6 +16,7 @@ import { blocks, lattice } from './terrain-tiers.js';
 import { addKitBuilding, kitMaterial, orientedBox } from './building-kit.js';
 import { buildingLook, canopyGrain, groundGrain, waterLook } from './look.js';
 import { addHouseDetails } from './building-details.js';
+import { elevationPlan } from './uptown.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
 
@@ -36,6 +40,7 @@ const LAYERS = {
   wood: { order: -7, color: 0x6f9a5c },
   scrub: { order: -7, color: 0x93a970 },
   pitch: { order: -7, color: 0x7fb46a },
+  sidewalk: { order: -5.5, color: 0xffffff },
   path: { order: -6, color: 0xb9b2a3 },
   // one asphalt for every street, main road, ramp and bridge deck, so they meet with no seam
   road: { order: -5, color: ASPHALT },
@@ -73,7 +78,7 @@ const DETAIL_NEAR = 1800;
 const DETAIL_DROP = 3200; // past shadows.js DROP, so a block's shadows are always gone first
 const PAINTED = { wood: lin(0x6f9a5c), scrub: lin(0x93a970) };
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
-const RAISE = { bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
+const RAISE = { sidewalk: 0.04, bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
 
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link']);
 const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
@@ -641,6 +646,7 @@ export class World {
       if (layer === 'terrain') m.color.set(0xffffff).multiplyScalar(1.25);
       this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'tide' ? 0.0003 : layer === 'bridge' || layer === 'barrier' || layer === 'deckmark' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
       // the natural look (src/look.js): grain on grass and ground, treetops in the woods, moving water
+      if (layer === 'sidewalk') finishPaving(this.materials[layer]);
       if (layer === 'terrain' || layer === 'land' || layer === 'park' || layer === 'scrub' || layer === 'pitch') groundGrain(this.materials[layer], layer === 'pitch' ? 0.5 : 1, layer === 'land' || layer === 'terrain');
       else if (layer === 'wood') canopyGrain(this.materials[layer]);
       else if (layer === 'water' || layer === 'tide') waterLook(this.materials[layer], layer === 'tide');
@@ -653,6 +659,11 @@ export class World {
     const s = Math.round(Math.min(255, 255 * ground.shadeAt(x, z) / 1.25));
     SH[0] = SH[1] = SH[2] = s;
     return b.vert(x, ground.heightAt(x, z) + lift, z, SH);
+  }
+
+  pavedVertex(b,x,z,lift) {
+    const y=grade(ground,x,z);
+    return this.gv(b,x,z,lift+y-ground.heightAt(x,z));
   }
 
   chunk(x, z, global = false) {
@@ -670,12 +681,13 @@ export class World {
     const source = this.chunk(x, z, global);
     const key = staticBatchKey(x, z, layer, global);
     const c = key === null ? source : staticBatchFor(this.staticBatches, key, source, layer);
-    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings');
+    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings' || layer === 'sidewalk', layer === 'buildings');
     return c.builders[layer];
   }
 
   /** Build everything. onProgress(fraction, label) lets the UI update between steps. */
   async build(data, onProgress = () => {}) {
+    const walks = fetch(sidewalkURL).then(r=>r.ok?r.json():null).catch(()=>null);
     this.data = data;
     this.names = data.names || [];
     const r = data.rect;
@@ -720,6 +732,9 @@ export class World {
     // older map files have no kit style per building: guess it from size, height and area
     const o = data.origin;
     this.coreAreas = o ? coreAreas((lat, lon) => [(lon - o.lon) * o.mLon, (lat - o.lat) * o.mLat]) : [];
+    const inventory = await walks;
+    if (inventory) pavement(this, inventory, ground, densify, ribbon, rgb8,
+      (x,z)=>coreAt(x,-z,this.coreAreas)==='brick');
     // the buildings themselves come after the map is on screen: see streamBuildings()
     this.buildingsLoading = blds.length > 0;
 
@@ -971,7 +986,8 @@ export class World {
     const bridge = ground.ready && f & 2;
     // short pieces so the ribbon follows the hills; bridges (ramps) are also rounded through
     // their bends so the deck and its barriers curve smoothly
-    const dense = bridge ? densify(smoothLine(all), 10) : densify(all, ground.ready ? DRAPE : 100);
+    const local=ground.ready && Math.abs(all[0][0])<700 && Math.abs(all[0][1]+350)<700;
+    const dense = bridge ? densify(smoothLine(all), 10) : densify(all, local ? 7 : ground.ready ? DRAPE : 100);
     const hw = road.w / 2;
     // a bridge joined from pieces of different widths (see joinBridgeWays) widens gradually
     const base = bridge ? taperWidths(all, road.ws, dense, hw) : null;
@@ -1225,7 +1241,7 @@ export class World {
     const ys = bridge ? deckYs(pts) : null;
     // a deck is lit like a road on the ground climbing as steeply (the same shade where they meet)
     const lit = ys && deckShades(pts, ys);
-    const put = (bb, x, z, i, up) => (ys ? bb.vert(x, ys[i] + up, z, lit[i]) : this.gv(bb, x, z, lift + up));
+    const put = (bb, x, z, i, up) => (ys ? bb.vert(x, ys[i] + up, z, lit[i]) : drivable ? this.pavedVertex(bb,x,z,lift+up) : this.gv(bb, x, z, lift + up));
     const wide = ys ? wideIn ?? this.bridgeWidths(pts, hw).wide : null;
     ribbon(b, pts, hw, put, wide);
     // round-ish caps so joins and intersections look filled
@@ -1311,7 +1327,12 @@ export class World {
       style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas), roof: item.r });
     }
     b.footDm = Math.round(bottom * 10);
-    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift });
+    const plan = (style === 'b' || style === 'c') && coreAt(cx, -cz, this.coreAreas) === 'brick'
+      ? elevationPlan({ x: cx, z: cz, height: top - bottom, style, area: Math.abs(areaXZ(outer)),
+        roof: item.r, lift, divided: !!pre.houses, core: 'brick' }) : null;
+    const facade = plan && { plan, clearance: this.walkClearance, nearest: (x, z) => this.nearestRoad(x, z, 27, 25),
+      terrain: (x, z) => ground.heightAt(x, z) };
+    const kit = addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift });
     const eave = kit.eave;
     // for its shadow on the ground (shadows.js), made when the camera comes near
     // outlines kept flat (x, z, x, z …): nested [x, z] pairs for every building cost ~45 MB
@@ -1462,7 +1483,7 @@ export class World {
     for (const [, c] of want.slice(0, 2)) {
       const b = new GeoBuilder(true, true);
       const near = (px, pz, m) => this.nearestRoad(px, pz, m, 25);
-      for (const h of c.details) addHouseDetails(b, { ...h, outer: pairsOf(h.pts) }, (px, pz) => ground.heightAt(px, pz), near);
+      for (const h of c.details) addHouseDetails(b, { ...h, outer: pairsOf(h.pts), clearance: this.walkClearance }, (px, pz) => ground.heightAt(px, pz), near);
       if (b.empty) { c.details = null; continue; }
       const mesh = new THREE.Mesh(b.toGeometry(), kitMaterial(this.renderer, { doubleSided: true }));
       mesh.matrixAutoUpdate = false;
@@ -1646,7 +1667,7 @@ export class World {
       for (const m of c.meshes) m.visible = vis && this.shows(m);
     }
     for (const c of this.staticBatches.values()) {
-      const vis = staticBatchVisible(c.cells, x, z, lim);
+      const vis = staticBatchVisible(c.cells, x, z, c.layer === 'sidewalk' ? Math.min(lim, 1050) : lim);
       for (const m of c.meshes) m.visible = vis;
     }
     // the ground: full detail nearby, half detail further away

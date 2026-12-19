@@ -1,3 +1,4 @@
+import { curbDistance } from './sidewalks.js';
 // Night: the sun sets on the app's clock (real time, or wherever the telegraph lever has taken it).
 //
 // Think of it like a theatre's lighting desk rather than new scenery: nothing in the city is
@@ -389,19 +390,29 @@ export class NightLayer {
       const p = r.p; const pts = [];
       for (let i = 0; i < p.length; i += 2) pts.push([p[i] / 10, -p[i + 1] / 10]);
       let carry = gap * 0.5; let side = (pts.length & 1) ? 1 : -1;
-      const off = r.w / 2 + 0.6;
+      const profile = world.curbProfiles?.get(r);
       for (let i = 1; i < pts.length; i++) {
         const [ax, az] = pts[i - 1]; const [bx, bz] = pts[i];
         const len = Math.hypot(bx - ax, bz - az);
         if (len < 0.01) continue;
         const nx = -(bz - az) / len; const nz = (bx - ax) / len;
         for (let s = carry; s < len; s += gap) {
-          const x = ax + (bx - ax) * (s / len) + nx * off * side;
-          const z = az + (bz - az) * (s / len) + nz * off * side;
+          const cx = ax + (bx - ax) * (s / len), cz = az + (bz - az) * (s / len);
+          const curb = profile ? curbDistance(profile,cx,cz,side) : null;
+          // The lamp head is 1.1 m inboard of the pole. Keep its foot on the curb.
+          const off = curb == null ? r.w / 2 + 0.6 : curb - 0.72;
+          const x = cx + nx * off * side;
+          const z = cz + nz * off * side;
           const sd = side;
           if (r.k === 'primary' || r.k === 'secondary' || r.k === 'trunk') side = -side; // both sides on main roads
           if (!nearBuilding(x, z)) continue;
           const ox = nx * sd; const oz = nz * sd; // away from the road
+          if (curb != null) {
+            const px=x+ox*1.1, pz=z+oz*1.1;
+            if(world.hitsBuilding(px,pz,0.35)) continue;
+            const other=world.nearestRoad(px,pz,16);
+            if(other && other.road!==r && other.dist<other.road.w/2+0.5) continue;
+          }
           const y = ground.heightAt(x + ox * 1.1, z + oz * 1.1);
           g.add(x, y + 7.75, z, LAMP, 1.5);
           pools.push(x - ox * off * 0.35, z - oz * off * 0.35, 12, NaN);
