@@ -71,7 +71,7 @@ test('keeps a week: older days are dropped', () => {
   assert.deepEqual([...later.keys()], ['2026-12-18']);
 });
 
-test('backfill asks for the week before the last day in 12-hour pieces, volunteer boats only', async () => {
+test('backfill: 12-hour pieces newest first, volunteer boats only, stops at its time budget and carries on next run', async () => {
   const asked = [];
   const get = async (path) => {
     asked.push(path);
@@ -83,8 +83,17 @@ test('backfill asks for the week before the last day in 12-hour pieces, voluntee
     }
     return { type: 'Feature', geometry: { type: 'Point', coordinates: [-66.06, 45.27] }, properties: { times: [iso(now - 3 * 86400e3)] } };
   };
-  const s = await backfill(get, now, 7, () => {});
+  const all = await backfill(get, { now, log: () => {} });
   assert.equal(asked.length, 1 + 12);
   assert.ok(asked.slice(1).every((p) => p.startsWith('/v1/vessels/316000001/track') && p.includes('interval=60')));
-  assert.equal(s.tracks.length, 12);
+  assert.ok(asked[1].includes(`to=${new Date(now - 86400e3).toISOString()}`), 'newest piece first');
+  assert.ok(all.done);
+  assert.equal(all.snapshot.tracks.length, 12);
+  // no time left: one piece, then the next run starts where it stopped
+  const part = await backfill(get, { now, budgetMs: -1, log: () => {} });
+  assert.ok(!part.done);
+  assert.equal(part.snapshot.tracks.length, 0);
+  const next = await backfill(get, { now, until: now - 2 * 86400e3, log: () => {} });
+  assert.equal(next.snapshot.tracks.length, 10);
+  assert.ok(next.done);
 });

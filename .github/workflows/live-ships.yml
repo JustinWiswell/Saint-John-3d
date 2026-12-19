@@ -36,7 +36,7 @@ concurrency:
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 20 # the AIS log's one-time backfill takes ~6 min
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
 
@@ -83,6 +83,8 @@ jobs:
           mkdir -p prevlog
           git archive FETCH_HEAD live/log 2>/dev/null | tar -x -C prevlog || echo "No log yet: starting one"
           node scripts/ais-log.mjs out/ais.json prevlog/live/log out/log
+        # backfill spends at most 4 minutes a run; never hold up the ships and tides after it
+        timeout-minutes: 7
         continue-on-error: true
 
       - name: Work out ships in port

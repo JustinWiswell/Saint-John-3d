@@ -14,8 +14,9 @@
 // never other feeds (AISHub forbids passing tracks on); keep each boat's source; publish the log
 // with the ODbL notice (README.md here and in the app's Data sources).
 //
-// The first run (no "backfilled" mark in the previous index.json) also asks Open Waters for the
-// week before, as far back as it keeps tracks, so the log doesn't start empty.
+// Until the previous index.json says "backfilled", each run also spends up to 4 minutes asking
+// Open Waters for the week before (newest first, as far back as it keeps tracks), so the log
+// doesn't start empty.
 //
 // Usage: node scripts/ais-log.mjs out/ais.json <previous log dir> <output log dir>
 // Day file: { day, credit, licence, vessels: [{ mmsi, source, name, type, length, beam, to_bow,
@@ -190,29 +191,35 @@ export function indexOf(days) {
 }
 
 /**
- * The week before the last day, from Open Waters itself: every boat heard in the harbour in the
- * week, its track in 12-hour pieces one report a minute at most (a track answer keeps only its
- * newest 1000 reports). get(path) -> JSON. Returns a snapshot-shaped object for mergeLog.
+ * The week before the last day, from Open Waters itself, a few minutes per run so the job stays
+ * short: 12-hour pieces from `until` backwards (newest first), each piece the tracks of every boat
+ * heard in the harbour in the week, one report a minute at most (a track answer keeps only its
+ * newest 1000 reports). get(path) -> JSON.
+ * Returns { snapshot (shaped for mergeLog), until (ms: pieces before this still to do), done }.
+ * The first try (Dec 18) asked for every piece in one go and ran past the job's 20 minutes.
  */
-export async function backfill(get, now = Date.now(), keep = KEEP_DAYS, log = console.log) {
+export async function backfill(get, { now = Date.now(), keep = KEEP_DAYS, until = now - DAY, budgetMs = 4 * 60e3, log = console.log } = {}) {
+  const started = Date.now();
   const list = await get(`/v1/vessels?bbox=${HARBOUR.join(',')}&max_age=${keep * 24}h`);
+  const boats = (list.features || []).map((f) => f.properties || {})
+    .filter((p) => (p.mmsi) && volunteer(p.source) && Date.parse(p.seen) > now - keep * DAY)
+    .map((p) => p.mmsi);
   const tracks = [];
-  const end = now - DAY; // the last day comes from the regular snapshot at full detail
-  let asked = 0; let failed = 0;
-  for (const f of list.features || []) {
-    const p = f.properties || {};
-    const m = p.mmsi || f.id;
-    if (!m || !volunteer(p.source) || !(Date.parse(p.seen) > now - keep * DAY)) continue;
-    for (let a = now - keep * DAY; a < end; a += DAY / 2) {
-      const b = Math.min(end, a + DAY / 2);
-      asked++;
+  const oldest = now - keep * DAY;
+  let failed = 0; let pieces = 0;
+  while (until > oldest && Date.now() - started < budgetMs) {
+    const a = Math.max(oldest, until - DAY / 2);
+    for (const m of boats) {
       try {
-        tracks.push([m, await get(`/v1/vessels/${m}/track?from=${new Date(a).toISOString()}&to=${new Date(b).toISOString()}&interval=60&limit=1000`)]);
+        tracks.push([m, await get(`/v1/vessels/${m}/track?from=${new Date(a).toISOString()}&to=${new Date(until).toISOString()}&interval=60&limit=1000`)]);
       } catch (err) { failed++; if (failed < 5) log(`backfill ${m}: ${err.message}`); }
     }
+    until = a;
+    pieces++;
   }
-  log(`AIS log backfill: ${list.features?.length || 0} boats in the week, ${asked} track pieces asked, ${failed} failed`);
-  return { at: new Date(now).toISOString(), list, details: [], tracks };
+  const done = until <= oldest;
+  log(`AIS log backfill: ${boats.length} boats, ${pieces} half-day pieces, back to ${new Date(until).toISOString()}${done ? ' (done)' : ''}, ${failed} requests failed, ${((Date.now() - started) / 1000).toFixed(0)} s`);
+  return { snapshot: { at: new Date(now).toISOString(), list, details: [], tracks }, until, done };
 }
 
 const README = `A rolling one-week log of the boats the "Uptown Saint John" AIS receiver heard in Saint John
@@ -245,17 +252,20 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   let prevIndex = null;
   try { prevIndex = JSON.parse(await readFile(join(prevDir, 'index.json'), 'utf8')); } catch { /* the first run */ }
+  // the week before, a few minutes a run until it reaches a week back (or Open Waters' own start)
   let backfilled = !!prevIndex?.backfilled;
+  let backfillUntil = prevIndex?.backfillUntil;
   if (!backfilled && prevDir) {
     try {
       const { get } = await import('./ais-snapshot.mjs');
-      const week = await backfill(get);
+      const week = await backfill(get, backfillUntil > 0 ? { until: backfillUntil } : {});
       // as if it were an earlier run's log
-      for (const [day, file] of mergeLog(new Map(), week)) {
+      for (const [day, file] of mergeLog(new Map(), week.snapshot)) {
         const had = prev.get(day);
         prev.set(day, had ? writeDay(day, mergeBoats(readDay(had), readDay(file))) : file);
       }
-      backfilled = true;
+      backfilled = week.done;
+      backfillUntil = week.until;
     } catch (err) { console.warn(`AIS log backfill failed (${err.message}); trying again next run`); }
   }
   const days = mergeLog(prev, snapshot);
@@ -266,7 +276,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     bytes += json.length;
     await writeFile(join(outDir, `${day}.json`), json);
   }
-  const index = { ...indexOf(days), backfilled };
+  const index = { ...indexOf(days), backfilled, ...(backfilled ? {} : { backfillUntil }) };
   await writeFile(join(outDir, 'index.json'), JSON.stringify(index));
   await writeFile(join(outDir, 'README.md'), README);
   console.log(`AIS log: ${index.days.length} days (${index.days[0] || '-'} to ${index.days.at(-1) || '-'}), ${(bytes / 1e3).toFixed(0)} KB`);
