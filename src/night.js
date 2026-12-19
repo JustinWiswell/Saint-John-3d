@@ -384,10 +384,45 @@ export class NightLayer {
     const roads = world.roadsData || [];
     const cw = new Carriageways(world.roadGrid, world.gridSize); // streets as World indexed them; decks:
     for (const br of world.bridgeRoads || []) cw.add(br.pts, (i) => br.wide?.[i] || [br.hw, br.hw], br.ys, br);
-    this.carriageways = cw;
     let lamps = 0;
     const poles = []; // x, y, z, out x, out z, height scale (per lamp)
     const pools = []; // x, z, radius, deck height (NaN: on the ground)
+    const groundAt = (a, b) => ground.heightAt(a, b);
+    // Divided roads (two one-way carriageways side by side): a light on the inner edge of one
+    // would stand in the middle facing in. The middle gets one pole on the median's centre line
+    // instead, with an arm out over each carriageway (one per median spot: the twin finds it too).
+    const medians = new Map();
+    const MEDIAN_SPACING = 14;
+    const median = (px, pz, ox, oz, y, own, edge, deckY) => {
+      let k = 0;
+      for (let t = 1; t <= 30; t += 1) if (cw.hit(px + ox * t, pz + oz * t, { skip: own, y, tol: 4, margin: 0, groundAt })) { k = t; break; }
+      if (!k) return false; // nothing across: an ordinary edge light
+      const gap = k + edge; // between the two carriageway edges
+      if (gap < 2.5) return true; // decks joined: no room, the outer lights do
+      // only a twin: a one-way road running alongside (not a side street, not the next block)
+      const twin = world.nearestRoad(px + ox * (k + 2), pz + oz * (k + 2), 6);
+      if (!twin || !((twin.road.f || 0) & 1) || Math.abs(twin.dirX * oz - twin.dirZ * ox) < 0.9 || gap > 20) return false;
+      const mx = px + (ox * (k - edge)) / 2; const mz = pz + (oz * (k - edge)) / 2;
+      if (cw.hit(mx, mz, { y, tol: 4, margin: 0.3, groundAt })) return true;
+      const ci = Math.floor(mx / MEDIAN_SPACING); const cj = Math.floor(mz / MEDIAN_SPACING);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+        for (const [qx, qz] of medians.get(`${ci + a},${cj + b}`) || []) if (Math.hypot(qx - mx, qz - mz) < MEDIAN_SPACING) return true;
+      }
+      const key = `${ci},${cj}`;
+      if (!medians.has(key)) medians.set(key, []);
+      medians.get(key).push([mx, mz]);
+      const base = ground.heightAt(mx, mz);
+      const top = deckY == null ? base + 7.75 : y + 5.8; // lamp heads as high as the edge lights
+      const h = Math.max(0.5, (top - base + 0.05) / 7.8);
+      for (const sd of [1, -1]) {
+        // pole "out" direction away from the carriageway its arm reaches over
+        poles.push(mx, base, mz, ox * sd, oz * sd, h);
+        g.add(mx - ox * sd * 1.25, top, mz - oz * sd * 1.25, LAMP, deckY == null ? 1.5 : 1.4);
+        pools.push(mx - ox * sd * (gap / 2 + 3), mz - oz * sd * (gap / 2 + 3), 12, deckY == null ? NaN : deckY);
+      }
+      lamps++;
+      return true;
+    };
     for (const r of roads) {
       if ((r.f || 0) & 2) continue; // bridges: below
       const gap = LIT[r.k];
@@ -421,6 +456,7 @@ export class NightLayer {
             if (cw.hit(px, pz, { skip: r, margin: 0.6, deckMargin: 1.5 }) || cw.hit(px, pz, { margin: 0 })) continue; // (its own road too, at bends)
             if (curb != null && world.hitsBuilding(px, pz, 0.35)) continue;
             const y = ground.heightAt(px, pz);
+            if ((r.f || 0) & 1 && median(px, pz, ox, oz, y, r, 1.7, null)) break;
             g.add(x, y + 7.75, z, LAMP, 1.5);
             pools.push(x - ox * off * 0.35, z - oz * off * 0.35, 12, NaN);
             poles.push(px, y, pz, ox, oz, 1);
@@ -455,7 +491,7 @@ export class NightLayer {
             const px = hx + nx * sd * 1.25; const pz = hz + nz * sd * 1.25; // on the deck edge
             // not where this edge meets another deck or road at its level (the twin carriageway,
             // a ramp joining, the street at a bridge's end)
-            const groundAt = (a, b) => ground.heightAt(a, b);
+            if (median(px, pz, nx * sd, nz * sd, y, br, 0.25, y)) continue;
             if (cw.hit(px, pz, { skip: br, y, tol: 4, margin: 0.6, groundAt }) || cw.hit(px, pz, { y, tol: 4, margin: 0, groundAt })) continue;
             g.add(hx, y + 5.8, hz, harbour ? BRIDGE : LAMP, harbour ? 1.6 : 1.4);
             poles.push(px, y, pz, nx * sd, nz * sd, 0.75);
@@ -467,6 +503,7 @@ export class NightLayer {
       }
     }
     g.finish();
+    this.medianCount = [...medians.values()].reduce((n, l) => n + l.length, 0);
     this.streets = g;
     this.poles = new LampPoles(this.scene, poles);
     this.pools = new LightPools(this.scene, pools, ground);
