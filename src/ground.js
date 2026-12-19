@@ -163,7 +163,8 @@ export const ground = {
    * park lie inside one triangle of the ground, where the ground is flat, so the gap is linear
    * across the triangle and the samples follow from the three corners alone.
    */
-  liftOver(pos, idx, ni, nv, clear, W) {
+  liftOver(pos, idx, ni, nv, clear, W, v0 = 0) {
+    // v0: idx only uses corners from v0 on (the ones before were lifted already)
     const up = new Float32Array(nv);
     if (!this.ready) return up;
     const { nx, nz, cell, h, flip, levelCell, x0, z0, fine } = this;
@@ -206,7 +207,7 @@ export const ground = {
     // each corner's gap once (corners are shared by several triangles)
     const gap = new Float64Array(nv);
     const tris = new Int32Array(nv);
-    for (let k = 0; k < nv; k++) { gap[k] = hAt(pos[k * 3], pos[k * 3 + 2]) + clear - pos[k * 3 + 1]; tris[k] = tri; }
+    for (let k = v0; k < nv; k++) { gap[k] = hAt(pos[k * 3], pos[k * 3 + 2]) + clear - pos[k * 3 + 1]; tris[k] = tri; }
     for (let t = 0; t < ni; t += 3) {
       const ka = idx[t]; const kb = idx[t + 1]; const kc = idx[t + 2];
       const a = ka * 3; const b = kb * 3; const c = kc * 3;
