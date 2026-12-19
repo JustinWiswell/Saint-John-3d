@@ -1,0 +1,2 @@
+Live ship data for the Saint John map, rewritten every 15 minutes by .github/workflows/live-ships.yml.
+Sources: Port Saint John daily vessel report (sjport.com), DP World Saint John vessel & berth schedule (dpworld.com), Atlantic Pilotage Authority current assignments (atlanticpilotage.com), Open Waters AIS (openwaters.io/ais); tides: Canadian Hydrographic Service predictions, Saint John station 00065 (tides.gc.ca). Personal, non-commercial use.
