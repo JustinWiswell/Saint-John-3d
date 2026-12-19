@@ -86,26 +86,35 @@ export function plantingMesh(builder){
   return mesh;
 }
 
-// A course of concrete panels seen from the slip. The Y coordinate is fixed
-// to the deck; the tide changes the exposed interval of this texture.
+// A course of concrete panels for every quay wall on the harbour. The texture is pinned to WORLD
+// heights, not to each deck, so the tide marks sit at the same level on every wharf, as they do in
+// the real harbour: v = (y - QUAY_FOOT) / QUAY_SPAN, from 6 m below mean water to 10 m above it
+// (32 px a metre). Above the high-water line (QUAY_HW) the concrete is dry and pale; below it,
+// a splash zone, a band of weed and wet, darker concrete down to the water. The tide only changes
+// how much of the wall shows (world.setTide moves the wall's foot and its v together).
+export const QUAY_FOOT=-6, QUAY_SPAN=16, QUAY_HW=3.4;
+export const quayV=y=>(y-QUAY_FOOT)/QUAY_SPAN;
+let quay;
 export function quayMaterial(){
+  if(quay) return quay;
   const c=canvas(512,512),random=sequence(1923);
   const data=c.createImageData(512,512);
+  const px=512/QUAY_SPAN, top=QUAY_FOOT+QUAY_SPAN;
+  const hw=(top-QUAY_HW)*px; // canvas row of the high-water line
   let streak=0;
   for(let x=0;x<512;x++){
     streak=.88*streak+random()-.5;
     const seam=x%128,run=seam<9?1-seam/9:0;
-    const damp=195+7*Math.sin(.08*x)+3*Math.sin(.49*x)+random()*8;
+    const damp=hw+5*Math.sin(.08*x)+2*Math.sin(.49*x)+random()*6;
     for(let y=0;y<512;y++){
-      const splash=Math.min(1,Math.max(0,(y-damp)/85));
-      const algae=Math.exp(-Math.abs(y-damp-48)*.031);
-      let lum=145+streak*(5+13*Math.exp(-y/68))+(random()-.5)*27+4*Math.sin(x*.69+y*.02);
+      const splash=Math.min(1,Math.max(0,(y-damp)/64));
+      const algae=Math.exp(-Math.abs(y-damp-36)*.041);
+      // rust and drip streaks running down from the dry wall into the splash zone
+      let lum=150+streak*(5+13*Math.exp(-Math.max(0,y-damp+90)/60))+(random()-.5)*27+4*Math.sin(x*.69+y*.02);
       lum+=Math.floor(x/128)%2?5:-4;
-      lum-=Math.exp(-y/48)*(45+70*run)+splash*65+algae*18;
-      if(seam<2||y%66===0) lum*=.59;
-      if(seam===2||y%66===1) lum+=12;
-      if(y<12) lum=201+random()*16;
-      if(y>=12&&y<17) lum*=.48;
+      lum-=splash*65+algae*18+run*20*(1-splash);
+      if(seam<2||y%64===0) lum*=.59;
+      if(seam===2||y%64===1) lum+=12;
       const i=4*(512*y+x);
       data.data[i]=lum+7-14*splash;
       data.data[i+1]=lum+algae*13;
@@ -114,10 +123,13 @@ export function quayMaterial(){
     }
   }
   c.putImageData(data,0,0);
-  for(let x=15;x<512;x+=32) for(let y=31;y<224;y+=32){
+  // tie-rod plates in the dry wall
+  for(let x=15;x<512;x+=32) for(let y=Math.round(hw)-32*5;y<hw-16;y+=32){
+    if(y<0) continue;
     c.fillStyle='#453e37'; c.beginPath(); c.arc(x,y,1.65,0,6.29); c.fill();
   }
   const map=texture(c);
   map.wrapS=THREE.RepeatWrapping;
-  return onGround(new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide}),.001);
+  quay=onGround(new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide}),.001);
+  return quay;
 }

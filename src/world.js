@@ -1,7 +1,7 @@
 import {villageBuildings,villageStack,villageDetails,villageHeight} from './container-village.js';
 import {church,germainSite} from './germain.js';
-import {plantingMesh,quayMaterial} from './market-materials.js';
-import {shore,rockGarden,slipEdge,coping} from './market-shore.js';
+import {plantingMesh,quayMaterial,quayV} from './market-materials.js';
+import {shore,rockGarden,coping} from './market-shore.js';
 import {nearbySite,backdrop} from './market-blocks.js';
 import {gatheringSpaceOverrides} from './market-plaza.js';
 import {stage,plazaDetails,gardenDetails,planting} from './waterfront.js';
@@ -635,18 +635,24 @@ export class World {
     const pos = [];
     const col = [];
     const uv = [];
-    const idx = [], slip = [], slipFeet = [];
+    const idx = [], quay = [], quayFeet = [], edges = [];
     const TOP = [0xff, 0xff, 0xff]; // the concrete texture's own colour
     const WALL = [0xb4, 0xb6, 0xb8]; // the quay wall, in shade
     const wallFoot = []; // the wall's bottom corners: kept just above the water as the tide moves (setTide)
+    const heightAt = (x, z) => ground.heightAt(x, z);
     for (const { name, pts, y } of levels) {
       const ring = areaXZ(pts) < 0 ? pts.slice().reverse() : pts;
       const base = pos.length / 3;
       for (const [x, z] of ring) { pos.push(x, y, z); col.push(...TOP); uv.push(x / SLAB_TILE, z / SLAB_TILE); }
       const tris = THREE.ShapeUtils.triangulateShape(ring.map(([x, z]) => new THREE.Vector2(x, z)), []);
       for (const [a, b, c] of tris) idx.push(base + a, base + b, base + c);
+      // edges on the harbour (wharf.js waterRuns): tidal quay wall (market-materials.js quayMaterial),
+      // coping and fenders; the landward sides stay plain concrete
+      const wet = new Set();
+      for (const run of waterRuns(ring, y, heightAt)) for (let i = 0; i + 1 < run.length; i++) wet.add(run[i]);
       // the wall: down to just above the water (it follows the tide, see setTide)
       const n = ring.length;
+      let along = 0;
       for (let i = 0; i < n; i++) {
         const [ax, az] = ring[i];
         const [bx, bz] = ring[(i + 1) % n];
@@ -654,35 +660,52 @@ export class World {
         pos.push(ax, y, az, bx, y, bz, bx, 0.2, bz, ax, 0.2, az);
         wallFoot.push(k + 2, k + 3);
         for (let v = 0; v < 4; v++) col.push(...WALL);
-        const l = Math.hypot(bx - ax, bz - az) / SLAB_TILE;
-        const local=slipEdge(name,ring[i],ring[(i+1)%n]);
-        if(local){
-          const width=l*SLAB_TILE/12, depth=(y-.2)/12;
-          uv.push(0,1,width,1,width,1-depth,0,1-depth);
-          slipFeet.push(k+2,k+3);
-        } else uv.push(0, 0, l, 0, l, 0.12, 0, 0.12);
-        (local?slip:idx).push(k, k + 1, k + 2, k, k + 2, k + 3);
+        const len = Math.hypot(bx - ax, bz - az);
+        const l = len / SLAB_TILE;
+        if (wet.has(ring[i])) {
+          // panels 12 m to a texture width, carried on round the corners
+          const u0 = along / 12; const u1 = (along + len) / 12;
+          along += len;
+          uv.push(u0, quayV(y), u1, quayV(y), u1, quayV(0.2), u0, quayV(0.2));
+          quayFeet.push(k + 2, k + 3);
+          quay.push(k, k + 1, k + 2, k, k + 2, k + 3);
+          edges.push({ name, a: ring[i], c: ring[(i + 1) % n], y });
+        } else {
+          uv.push(0, 0, l, 0, l, 0.12, 0, 0.12);
+          idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
+        }
       }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(col), 3, true));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.setIndex(idx.concat(slip));
-    if(slip.length){
-      geo.addGroup(0,idx.length,0);
-      geo.addGroup(idx.length,slip.length,1);
+    geo.setIndex(idx.concat(quay));
+    if (quay.length) {
+      geo.addGroup(0, idx.length, 0);
+      geo.addGroup(idx.length, quay.length, 1);
     }
-    this.slipFeet=slipFeet;
+    this.quayFeet = quayFeet;
     geo.computeBoundingSphere();
     const mat = onGround(new THREE.MeshBasicMaterial({ vertexColors: true, map: concreteTexture(), side: THREE.DoubleSide }), 0.001);
-    const mesh = new THREE.Mesh(geo, slip.length?[mat,quayMaterial()]:mat);
+    const mesh = new THREE.Mesh(geo, quay.length ? [mat, quayMaterial()] : mat);
     mesh.renderOrder = LAYERS.path.order - 0.5;
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrixWorld(true);
     this.scene.add(mesh);
     this.levelDecks = mesh;
     this.wallFoot = wallFoot;
+    // Market Slip's coping and timber piles (market-shore.js)
+    const b = new GeoBuilder(true, true);
+    coping(b, edges);
+    if (b.nv) {
+      const fend = new THREE.Mesh(b.toGeometry(), kitMaterial(this.renderer));
+      fend.name = 'Market Slip coping and piles';
+      fend.matrixAutoUpdate = false;
+      fend.updateMatrixWorld(true);
+      this.scene.add(fend);
+      this.quayFenders = fend;
+    }
     this.addBoardwalks(levels);
   }
 
@@ -766,10 +789,11 @@ export class World {
     const d = this.levelDecks;
     if (d && this.wallFoot?.length) {
       const pos = d.geometry.attributes.position;
-      if(this.slipFeet?.length){
-        const uv=d.geometry.attributes.uv;
-        for(const v of this.slipFeet) uv.setY(v,1-(pos.getY(v-2)-y-.2)/12);
-        uv.needsUpdate=true;
+      if (this.quayFeet?.length) {
+        // the quay texture is pinned to world heights: the foot's v follows it down and up
+        const uv = d.geometry.attributes.uv;
+        for (const v of this.quayFeet) uv.setY(v, quayV(y + 0.2));
+        uv.needsUpdate = true;
       }
       for (const v of this.wallFoot) pos.setY(v, y + 0.2);
       pos.needsUpdate = true;
@@ -1632,7 +1656,6 @@ export class World {
     if(item.village?.n===0) (this.chunk(cx,cz).details ||= []).push({village:true});
     if(landmark==='stage') {
       shore(b,ground);
-      coping(b,ground.levels);
       const c=this.chunk(cx,cz);
       (c.details ||= []).push({plaza:true});
     }

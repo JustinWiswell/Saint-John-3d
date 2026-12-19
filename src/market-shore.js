@@ -103,9 +103,10 @@ export function slipEdge(name,a,c){
   return Math.min(u,x)<-25 && Math.max(u,x)>-82 && Math.min(v,z)>10 && Math.max(v,z)<54;
 }
 
-export function coping(b,levels){
-  for(const {name,pts,y} of levels||[]) for(let i=0;i<pts.length;i++){
-    const a=pts[i],c=pts[(i+1)%pts.length];
+// Coping and timber piles on the slip's own walls only (edges: {name, a, c, y}). Every other quay
+// wall gets just the tidal concrete (market-materials.js quayMaterial).
+export function coping(b,edges){
+  for(const {name,a,c,y} of edges){
     if(!slipEdge(name,a,c)) continue;
     const len=Math.hypot(a[0]-c[0],a[1]-c[1]);
     const pt=(t,h)=>[a[0]+t*(c[0]-a[0]),y+h,a[1]+t*(c[1]-a[1])];
