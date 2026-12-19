@@ -60,21 +60,40 @@ export function footprintIndex(buildings,core) {
 
 // Positive offsets point away from the street. Only borrow width from
 // surplus paved margins. Never move the surveyed centreline or the wall.
-export function fitWalk(pts,side,width,walls,spare) {
+// With reach > 0 (a commercial frontage) the building-side edge runs out to
+// the wall when one stands within reach of the walk, so no verge shows.
+export function fitWalk(pts,side,width,walls,spare,reach=0) {
   const sign=side===0?-1:1;
+  const met=pts.map(()=>false), walled=pts.map(()=>Infinity);
   const outer=pts.map((p,i)=>{
     const a=pts[Math.max(0,i-1)],b=pts[Math.min(pts.length-1,i+1)];
     const len=Math.hypot(b[0]-a[0],b[1]-a[1]);
     if(!len) return width/2;
     const u=sign*(b[0]-a[0])/len,v=sign*(b[1]-a[1])/len;
     const span=Math.max(Math.hypot(p[0]-a[0],p[1]-a[1]),Math.hypot(p[0]-b[0],p[1]-b[1]));
-    let max=width/2;
+    let wall=Infinity;
     for(const s of walls.near(p)) {
       const d=stripMin(p,u,v,-span,span,s.a,s.b);
-      if(d!=null && d>=-1.5) max=Math.min(max,d-0.06);
+      if(d!=null && d>=-1.5) wall=Math.min(wall,d-0.06);
     }
-    return Math.max(-width/2+0.15,max);
+    walled[i]=wall;
+    if(reach && wall>width/2 && wall<=width/2+reach) { met[i]=true; return wall; }
+    return Math.max(-width/2+0.15,Math.min(width/2,wall));
   });
+  // Carry the frontage across breaks under 30 m: into a recessed forecourt
+  // up to its wall, else straight across (a lane or a gap between buildings).
+  if(reach) {
+    const along=[0];
+    for(let i=1;i<pts.length;i++) along.push(along[i-1]+Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]));
+    for(let i=0;i<pts.length;i++) {
+      if(met[i] || outer[i]<width/2) continue;
+      const a=met.findLastIndex((m,j)=>m&&j<i), b=met.findIndex((m,j)=>m&&j>i);
+      if(a<0 || b<0 || along[b]-along[a]>30) continue;
+      const f=(along[i]-along[a])/(along[b]-along[a]);
+      const across=(1-f)*outer[a]+f*outer[b];
+      outer[i]=walled[i]<=across+16 ? walled[i] : Math.max(outer[i],across);
+    }
+  }
   // A transition can only reduce the available setback, never cut a corner.
   const inner=outer.map(d=>Math.min(width/2+spare,Math.max(width/2,Math.min(2.4,width)-d)));
   for(const step of [1,-1]) {

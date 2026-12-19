@@ -257,7 +257,7 @@ export class Trees {
           const pz = gz + (rnd() - 0.5) * step * 0.9;
           const pick = rnd(); const size = rnd(); const shade = rnd(); const rank = rnd();
           if ((this.world.plazaSites?.size && onPlaza(px,pz)) || !pointInFlat(px, pz, a.ring)) continue;
-          if (this.world.hitsBuilding(px, pz, 4) || this.world.nearestRoad(px, pz, 7)) continue;
+          if (this.world.hitsBuilding(px, pz, 4) || this.offStreet(px, pz)) continue;
           if (ground.levelAt(px, pz) != null) continue; // not on the wharves' concrete decks
           const y = ground.heightAt(px, pz);
           if (y < 4) continue; // not on the shore or the mud
@@ -304,6 +304,24 @@ export class Trees {
     add(leafy, this.geo.leafy, 'leafy');
     yield;
     add(spruce, this.geo.spruce, 'spruce');
+  }
+
+  /**
+   * Whether a tree here would stand in a street: within 3 m of the road's mapped edge, on a
+   * municipal sidewalk, or between a road and its sidewalk (a wide street such as King Street
+   * is paved well past its mapped width).
+   */
+  offStreet(x, z) {
+    const hit = this.world.nearestRoad(x, z, 30);
+    if (hit && hit.dist < Math.max(7, hit.road.w / 2 + 3)) return true;
+    const walk = this.world.onSidewalk;
+    if (!walk) return false;
+    if (walk(x, z, 1.5)) return true;
+    // between the road and its sidewalk is still the street (wide uptown carriageways)
+    if (!hit || hit.dist > 30 || hit.dist < 0.1) return false;
+    const ux = (x - hit.x) / hit.dist; const uz = (z - hit.z) / hit.dist;
+    for (let d = 1; d <= 8; d += 1) if (walk(x + ux * d, z + uz * d, 0)) return true;
+    return false;
   }
 
   /** Number of trees drawn now (for checks). */

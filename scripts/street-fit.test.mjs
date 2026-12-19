@@ -51,3 +51,19 @@ test('round only shared, nearly perpendicular interior junctions',()=>{
   assert.equal(cornerFans(a,a).length,0);
   assert.equal(cornerFans(a,{...b,pts:[[2,1],[2,0],[2,-1]]}).length,0);
 });
+
+test('a commercial frontage walk reaches the wall, across a recess', () => {
+  const walls=streetIndex();
+  // wall 6 m from the walk's centreline, with a 10 m deep recess between x=20 and x=30
+  walls.add([-5,6],[20,6]); walls.add([20,6],[20,16]); walls.add([20,16],[30,16]);
+  walls.add([30,16],[30,6]); walls.add([30,6],[60,6]);
+  const pts=[]; for(let x=0;x<=50;x+=2) pts.push([x,0]);
+  const plain=fitWalk(pts,1,2.5,walls,0);
+  assert.ok(plain.every(([a])=>a===1.25));
+  const wide=fitWalk(pts,1,2.5,walls,0,24);
+  for(const [i,[a]] of wide.entries()) {
+    const x=pts[i][0];
+    if(x>22 && x<28) assert.ok(Math.abs(a-15.94)<0.01, `recess at ${x}: ${a}`);
+    else if(x<19 || x>31) assert.ok(Math.abs(a-5.94)<0.01, `wall at ${x}: ${a}`);
+  }
+});
