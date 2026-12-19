@@ -800,12 +800,24 @@ export class TrafficLayer {
         if (c.live && !c.mmsi) {
           // the port's daily report, DP World's schedule or the pilot board
           const st8 = c.dpworld && c.status ? ` · ${c.status}` : '';
+          // drawn ahead of now from its booking, not heard yet: say so (Justin, Dec 12 and 18)
+          if (this.bookedAhead(c, this.localToMs(t)) && !this.heardFor(c, this.localToMs(t))) {
+            if (st.phase === 'in') return `Simulated · booked alongside ${fmt(c.arrive)}`;
+            if (st.phase === 'berth') return `Simulated · booked to sail ${c.open ? '(not booked yet)' : fmt(c.depart)}`;
+            return 'Simulated · leaving for the Bay of Fundy';
+          }
           const sails = c.open ? 'sailing not booked yet' : `sails ${fmt(c.depart)}`;
           if (st.phase === 'in') return `Arriving · alongside ${fmt(c.arrive)}${st8}`;
           if (st.phase === 'berth') return `Alongside · ${sails}${st8}`;
           return 'Leaving for the Bay of Fundy';
         }
         if (c.live) {
+          // heard out in the Bay heading here, not in yet: where it will be is a guess
+          if (this.bookedAhead(c, this.localToMs(t)) && !this.heardFor(c, this.localToMs(t))) {
+            if (st.phase === 'in') return `Simulated · due alongside about ${fmt(c.arrive)}`;
+            if (st.phase === 'berth') return `Simulated · likely sails around ${fmt(c.depart)}`;
+            return 'Simulated · leaving for the Bay of Fundy';
+          }
           if (st.phase === 'in') return `Due alongside about ${fmt(c.arrive)}`;
           if (st.phase === 'berth') return `In port · likely sails around ${fmt(c.depart)}`;
           return 'Leaving for the Bay of Fundy';
@@ -886,8 +898,8 @@ export class TrafficLayer {
     return { min, max, tideEnd: c.max < r.max, tideStart: c.min > r.min };
   }
   /**
-   * While the harbour receiver works, the clock reaches ahead only as far as the last sailing of
-   * a ship it has heard (ships not heard yet aren't drawn, so there is nothing to see past that).
+   * While the harbour receiver works, the clock reaches ahead as far as the last sailing of a ship
+   * it has heard, or of a booked ship due in after now (drawn ahead of now from its booking).
    * null = receiver not working (the schedules' own reach applies). Worked out every 20 s.
    */
   heardMax() {
@@ -899,7 +911,7 @@ export class TrafficLayer {
       max = now;
       for (const c of [...(this.liveCalls || []), ...(this.realCalls || [])]) {
         const d = this.localToMs(c.depart);
-        if (d > max && this.heardFor(c, now)) max = d;
+        if (d > max && (this.heardFor(c, now) || this.bookedAhead(c, d))) max = d;
       }
     }
     this.heardMaxVal = max;
@@ -971,7 +983,7 @@ export class TrafficLayer {
       if (v.kind === 'ferry' && aisFerry && v.mesh.visible) { v.mesh.visible = false; v.pos.offMap = true; continue; }
       const c = v.state?.c;
       if (!c?.real) continue;
-      const hide = (working && !this.heardFor(c, t)) || (heard.length && heard.some((n) => sameName(n, c.ship || v.name)));
+      const hide = (working && !this.heardFor(c, t) && !this.bookedAhead(c, t)) || (heard.length && heard.some((n) => sameName(n, c.ship || v.name)));
       if (hide && v.mesh.visible) {
         v.mesh.visible = false;
         v.pos.offMap = true;
@@ -1052,7 +1064,25 @@ export class TrafficLayer {
   /** Would this listed call be drawn at local time tSec (for the ship hops and the clock's reach)? */
   wouldShow(c, tSec) {
     if (c.notShip) return false;
-    return !this.aisWorking() || this.heardFor(c, this.localToMs(tSec));
+    const t = this.localToMs(tSec);
+    return !this.aisWorking() || this.heardFor(c, t) || this.bookedAhead(c, t);
+  }
+
+  /**
+   * True if this listed call is a booked ship (or one AIS heard out in the Bay heading here) due in after now and the clock (ms) is ahead of now:
+   * it's drawn from its booking even though the harbour receiver can't have heard it yet. Times
+   * ahead may be simulated as long as they say so (Justin, Dec 12), and booked ships are the only
+   * way to see further ahead than the ships already here (Justin chose this Dec 18). Now and the
+   * past stay real: an unheard ship whose booked arrival has passed isn't drawn (it may be late or
+   * at anchor). A port-report "expected" row more than a day overdue isn't either (the report keeps
+   * pushing those to "in an hour").
+   */
+  bookedAhead(c, t) {
+    const now = Date.now();
+    if (!c || c.notShip || !c.live || !(t > now)) return false;
+    if (!(this.localToMs(c.arrive) > now)) return false;
+    if (c.report && !c.dpworld && !c.pilot && Number.isFinite(c.eta) && c.eta < now - 24 * 3600e3) return false;
+    return true;
   }
 
   /**
@@ -1068,6 +1098,12 @@ export class TrafficLayer {
       for (const f of v.fixes) if (f.t <= t && f.t > last) last = f.t;
     }
     const src = c.dpworld ? 'the DP World schedule' : c.report ? "the port's daily report" : c.pilot ? 'the pilot board' : 'the schedule';
+    if (this.bookedAhead(c, t) && !this.heardFor(c, t)) {
+      const how = c.etaFrom === 'ais' && c.heardAt
+        ? `Its arrival is worked out from where AIS heard it out in the Bay at ${fmtMs(Date.parse(c.heard))} and how fast it was going${c.booked ? ` (booked for ${fmtMs(Date.parse(c.booked))})` : ''}.`
+        : `Times are from ${src}; it may be early or late.`;
+      return ['Simulated', `This time is in the future and the ship isn't in yet, so it's drawn where it's booked. ${how}`];
+    }
     if (!this.aisWorking()) return ['AIS', `The harbour receiver isn't being heard right now, so placed from ${src}`];
     if (!last) return ['AIS', `Not heard by the harbour receiver yet, so placed from ${src}`];
     return ['AIS', `Last heard ${fmtMs(last)} (${ago(t - last)}); not heard since, so placed from ${src}`];

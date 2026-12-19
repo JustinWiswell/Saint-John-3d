@@ -40,6 +40,8 @@ export function callsFromTable(rows) {
     const name = String(r[iName] || '').trim().toUpperCase().replace(/\s+/g, ' ');
     const times = scheduleTimes(iTime >= 0 ? r[iTime] : r.join(' '));
     if (!name || times.length < 2 || !(times[1] > times[0])) continue;
+    // placeholder rows for a slot with no ship named yet ("CMA DUMMY", Dec 18): not a ship
+    if (/\b(DUMMY|TBN|TBA|TBC|BLANK|OMIT|VOID)\b/.test(name)) continue;
     calls.push({
       name, arrive: times[0], depart: times[1],
       status: iStatus >= 0 ? String(r[iStatus] || '').trim() : '',

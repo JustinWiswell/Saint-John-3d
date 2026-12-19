@@ -10,6 +10,7 @@ const rows = [
   ['CGM SURABAYA', 'DP26229', 'CGM0A0S / CGM0A0S', 'Mon | 2026 Dec 7 | 0800\nMon | 2026 Dec 7 | 2300', 'ERD:26/11/26', 'Pre-arrival'],
   ['SFL HAWAII', 'DP26236', '645W / 648E', 'Tue | 2026 Dec 8 | 0800\nTue | 2026 Dec 8 | 2300', 'ERD:01/12/26', 'Pre-arrival'],
   ['BROKEN', 'X', 'Y', 'TBA', '', ''],
+  ['CMA DUMMY', 'DP26250', '', 'Thu | 2026 Dec 31 | 0800\nThu | 2026 Dec 31 | 2300', '', 'Pre-arrival'],
 ];
 
 test('schedule times are Atlantic wall-clock times', () => {
@@ -18,7 +19,7 @@ test('schedule times are Atlantic wall-clock times', () => {
   assert.equal(new Date(d).toISOString(), '2026-12-08T03:00:00.000Z');
 });
 
-test('table rows become container calls at the DP World terminal; unreadable rows skipped', () => {
+test('table rows become container calls at the DP World terminal; unreadable and placeholder rows skipped', () => {
   const calls = callsFromTable(rows);
   assert.equal(calls.length, 2);
   assert.deepEqual([calls[0].name, calls[0].berth, calls[0].kind, calls[0].status], ['CGM SURABAYA', 'rodney', 'container', 'Pre-arrival']);
