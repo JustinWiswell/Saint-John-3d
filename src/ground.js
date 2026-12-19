@@ -1,3 +1,4 @@
+import {grade} from './street-fit.js';
 // The shape of the ground: real heights from lidar (public/data/terrain.json, made at build time
 // by scripts/terrain.mjs), shared by everything that stands on it.
 //
@@ -501,7 +502,7 @@ export const ground = {
    * meets the road, never straight up onto one passing a few metres over the street it is on.
    */
   roadY(x, z, near = null) {
-    const g = this.heightAt(x, z);
+    const g = this.ready ? grade(this,x,z)+0.15 : this.heightAt(x,z);
     const d = this.decks.size ? this.deckAt(x, z, 'road', near, 2) : null;
     return d != null && d > g ? d : g;
   },
