@@ -2,11 +2,12 @@
 // container terminal). Everything is plain boxes with vertex colours, merged or instanced, so a
 // phone draws the whole harbour in a handful of draw calls.
 import * as THREE from 'three';
+import { PC } from './pc-look.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { onGround } from './ground.js';
 import { smallCraftGeometry, bigShipGeometry } from './boat-geom.js';
 
-export const GLOW = 0xff1fcf; // same magenta as a selected lot
+export const GLOW = PC.on ? 0xd63f28 : 0xff1fcf; // same magenta as a selected lot (PeopleCity look: red)
 
 // ---------- geometry ----------
 

@@ -16,6 +16,7 @@ import { blocks, lattice } from './terrain-tiers.js';
 import { TILE, PER as FINE_PER, SIDE as FINE_SIDE } from './terrain-fine.js';
 import { addKitBuilding, kitMaterial, orientedBox } from './building-kit.js';
 import { buildingLook, canopyGrain, groundGrain, waterLook } from './look.js';
+import { PC, PCC } from './pc-look.js';
 import { addHouseDetails } from './building-details.js';
 import { elevationPlan } from './uptown.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
@@ -68,7 +69,7 @@ const GRASS = lin(0x9db47a);
 const SHORE = mixRGB(GRASS, lin(0xb3a88f), 0.75);
 const MUD_C = lin(0x8a7a66);
 // ground outside the city limits: times the green ground colour, a plain grey
-const OUTSIDE = [0.86, 0.76, 0.98];
+const OUTSIDE = [0.86, 0.76, 0.98]; // (changed by usePeopleCityColours)
 // Woods and scrub are painted into the ground's own colours (addTerrain) rather than laid over it as
 // meshes of their own: across the whole city those meshes were ~650k triangles and ~47 MB of
 // graphics memory, enough to tip iPhones over. Parks and pitches (small, sharp edges) stay meshes.
@@ -80,6 +81,28 @@ const DETAIL_DROP = 3200; // past shadows.js DROP, so a block's shadows are alwa
 const PAINTED = { wood: lin(0x6f9a5c), scrub: lin(0x93a970) };
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
 const RAISE = { sidewalk: 0.04, bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
+
+/** The PeopleCity look (src/pc-look.js): flat map colours from the design standard. Call before
+ * anything is built (the page at start, the map worker with its first job). */
+export function usePeopleCityColours() {
+  PC.on = true;
+  const set = (k, c) => { LAYERS[k].color = c; };
+  // standard, section 9: stone land, pale harbour-blue water, white streets
+  for (const k of ['terrain', 'ground', 'land']) set(k, PCC.land);
+  set('water', PCC.water); set('tide', PCC.water);
+  // parks and woods: the standard has no green; hairline grey, a shade off the land (stand-in)
+  for (const k of ['park', 'wood', 'scrub', 'pitch']) set(k, PCC.hairline);
+  set('path', PCC.hairline); set('sidewalk', PCC.white);
+  for (const k of ['road', 'major', 'bridge']) set(k, PCC.white);
+  set('marking', PCC.hairline); set('deckmark', PCC.hairline);
+  const put = (arr, hex) => { const c = lin(hex); arr[0] = c[0]; arr[1] = c[1]; arr[2] = c[2]; };
+  put(GRASS, PCC.land); put(SHORE, PCC.land); put(MUD_C, PCC.hairline);
+  OUTSIDE[0] = OUTSIDE[1] = OUTSIDE[2] = 0.97; // outside the city: barely greyer
+  put(PAINTED.wood, PCC.hairline); put(PAINTED.scrub, PCC.hairline);
+  // buildings (plain boxes): stone and light-fill walls, skyline and street-grey roofs (stand-in)
+  BASIC_WALLS.splice(0, BASIC_WALLS.length, PCC.stone, PCC.lightFill, PCC.hairline, 0xebe9e4);
+  BASIC_ROOFS.splice(0, BASIC_ROOFS.length, PCC.skyline, 0xb5b5b5, PCC.streetGrey);
+}
 
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link']);
 const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
@@ -773,7 +796,8 @@ export class World {
       this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'tide' ? 0.0003 : layer === 'bridge' || layer === 'barrier' || layer === 'deckmark' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
       // the natural look (src/look.js): grain on grass and ground, treetops in the woods, moving water
       if (layer === 'sidewalk') finishPaving(this.materials[layer]);
-      if (layer === 'terrain' || layer === 'land' || layer === 'park' || layer === 'scrub' || layer === 'pitch') groundGrain(this.materials[layer], layer === 'pitch' ? 0.5 : 1, layer === 'land' || layer === 'terrain');
+      if (PC.on) { /* PeopleCity look: flat map colours, no grain or ripples */ }
+      else if (layer === 'terrain' || layer === 'land' || layer === 'park' || layer === 'scrub' || layer === 'pitch') groundGrain(this.materials[layer], layer === 'pitch' ? 0.5 : 1, layer === 'land' || layer === 'terrain');
       else if (layer === 'wood') canopyGrain(this.materials[layer]);
       else if (layer === 'water' || layer === 'tide') waterLook(this.materials[layer], layer === 'tide');
     }
@@ -901,7 +925,7 @@ export class World {
     const G = ground;
     // heights, how the cells are split, the 10 m patches on steep land and the seabed (levelling
     // uses it): all the roads need
-    w.postMessage({ ground: { x0: G.x0, z0: G.z0, cell: G.cell, nx: G.nx, nz: G.nz, h: G.h, flip: G.flip, seabed: G.seabed, fine: G.fine }, data: input });
+    w.postMessage({ ground: { x0: G.x0, z0: G.z0, cell: G.cell, nx: G.nx, nz: G.nz, h: G.h, flip: G.flip, seabed: G.seabed, fine: G.fine }, data: input, pc: PC.on });
     this.baseInWorker = true;
     return job.catch((err) => { console.warn('Map worker failed; building the map here instead', err); this.baseInWorker = false; return null; });
   }
