@@ -23,6 +23,8 @@ const POLL_MS = 10000;
 const GAP_MS = 700; // between requests to Open Waters: about 85 a minute, under its 120
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MIN = 60e3;
+const DAY = 86400e3;
+const LOG_KEEP = 8 * DAY; // the week log (live/log/, scripts/ais-log.mjs) and a bit
 
 /** ITU ship type -> the model the map draws, and a plain name. */
 export function aisKind(type) {
@@ -62,6 +64,50 @@ export class HarbourAis {
     this.ok = false;
     this.lastPoll = 0;
     this.listeners = new Set();
+    this.log = null; // index of the week log on the site: { days, from, to }
+    this.loadedFrom = Date.now() - HISTORY_H * 3600e3; // reports older than this come from the log
+    this.logDays = new Set(); // days fetched or being fetched
+  }
+
+  /**
+   * The week log the site keeps (live/log/, written every 15 minutes by scripts/ais-log.mjs):
+   * only its small index on load, so the clock knows how far back it can go. A day's reports are
+   * fetched when the clock is moved back to it (see covers -> loadLog).
+   */
+  async startLog(urls = liveUrls('log/index.json').slice(0, 1)) { // only on the site, not the live-data branch
+    const idx = await fetchFirst(urls, { cache: 'no-cache' }, 15000).catch(() => null);
+    if (!idx?.days?.length || !(idx.from > 0)) return;
+    this.log = idx;
+    this.logUrls = urls;
+    this.emit();
+  }
+
+  /** Fetch the log's days from time t up to what is already loaded, newest first. */
+  async loadLog(t, base = this.logUrls) {
+    if (!this.log || this.logLoading) return;
+    const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+    const want = this.log.days.filter((d) => d >= dayOf(t) && d <= dayOf(this.loadedFrom) && !this.logDays.has(d)).reverse();
+    if (!want.length) return;
+    this.logLoading = true;
+    try {
+      for (const d of want) {
+        this.logDays.add(d);
+        const file = await fetchFirst(base.map((u) => u.replace(/index\.json$/, `${d}.json`)), { cache: 'no-cache' }, 20000).catch(() => null);
+        if (file) this.absorbDay(file);
+        this.loadedFrom = Math.min(this.loadedFrom, Date.parse(`${d}T00:00:00Z`));
+        this.emit();
+      }
+    } finally { this.logLoading = false; }
+  }
+
+  /** One day of the log: { day, vessels: [{ mmsi, name, …, fixes: [[s, lon, lat, sog, cog, hdg]] }] }. */
+  absorbDay(file) {
+    const t0 = Date.parse(`${file.day}T00:00:00Z`);
+    for (const r of file.vessels || []) {
+      const m = Number(r.mmsi);
+      const v = this.vessel(this.vessels.has(m) ? m : this.vessels.has(String(r.mmsi)) ? String(r.mmsi) : m, r);
+      for (const [s, lon, lat, sog, cog, hdg] of r.fixes || []) this.addFix(v, t0 + s * 1000, lat, lon, sog, cog, hdg);
+    }
   }
 
   xz(lat, lon) {
@@ -98,9 +144,12 @@ export class HarbourAis {
       this.ok = true;
     } catch (err) {
       console.warn('Open Waters AIS not reachable, using the map site\u2019s copy', err);
-      return this.startSnapshot();
+      const ok = await this.startSnapshot();
+      if (ok) this.startLog();
+      return ok;
     }
     this.emit();
+    this.startLog();
     // tracks for the time lever, one request at a time (see getJson), ships before small boats
     const big = (v) => (v.length || 0) >= 50 || (Number(v.type) >= 60 && Number(v.type) < 90 && !(v.length < 50));
     const ids = [...this.vessels.values()].sort((a, b) => big(b) - big(a)).map((v) => v.mmsi);
@@ -222,8 +271,8 @@ export class HarbourAis {
     if (!a.length || t > a[a.length - 1].t) a.push(f);
     else if (!a.some((q) => q.t === t)) { a.push(f); a.sort((p, q) => p.t - q.t); } else return;
     v.heard = Math.max(v.heard || 0, t);
-    // keep a day and a bit
-    const cut = Date.now() - (HISTORY_H + 2) * 3600e3;
+    // keep a day and a bit (a week and a bit once the week log is in use)
+    const cut = Date.now() - (this.log ? LOG_KEEP : (HISTORY_H + 2) * 3600e3);
     while (a.length > 2 && a[0].t < cut) a.shift();
   }
 
@@ -252,7 +301,7 @@ export class HarbourAis {
 
   /** Earliest moment we have any report for (ms), or null. */
   get first() {
-    let t = Infinity;
+    let t = this.log?.from ?? Infinity;
     for (const v of this.vessels.values()) if (v.fixes.length) t = Math.min(t, v.fixes[0].t);
     return t < Infinity ? t : null;
   }
@@ -261,6 +310,8 @@ export class HarbourAis {
   covers(t) {
     const f = this.first;
     if (f == null || t < f) return false;
+    // further back than the reports loaded so far: fetch those days of the week log
+    if (this.log && t < this.loadedFrom) this.loadLog(t);
     if (t > Date.now() + 5 * MIN) return false; // the future: no reports yet
     if (t >= Date.now() - 10 * MIN) return this.ok || Date.now() - this.newest() < 15 * MIN;
     return true;

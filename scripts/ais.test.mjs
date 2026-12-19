@@ -114,3 +114,31 @@ test('Open Waters requests are spaced out, and a refused one (429) is asked agai
   assert.ok(times[1] - times[0] >= 650, 'spaced');
   assert.ok(times[2] - times[1] >= 950, 'waits as asked (Retry-After: 1 s)');
 });
+
+test('week log: the clock can go back to its start, and a day is fetched when the clock gets there', async () => {
+  const ais = new HarbourAis(origin);
+  const day = new Date(Date.now() - 3 * 86400e3).toISOString().slice(0, 10);
+  const t0 = Date.parse(`${day}T00:00:00Z`);
+  const fetched = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (u) => {
+    fetched.push(String(u));
+    const body = String(u).endsWith('index.json')
+      ? { days: [day], from: t0 + 3600e3, to: t0 + 7200e3 }
+      : { day, vessels: [{ mmsi: '316000001', name: 'ATLANTIC BEAR', type: 52, fixes: [[3600, -66.06, 45.27, 0, null, 90], [7200, -66.06, 45.27, 0, null, 90]] }] };
+    return { ok: true, json: async () => body };
+  };
+  try {
+    await ais.startLog(['https://x/live/log/index.json']);
+    assert.equal(ais.first, t0 + 3600e3);
+    assert.ok(ais.covers(t0 + 5400e3), 'heard then (the day is on its way)');
+    while (ais.logLoading) await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(fetched, ['https://x/live/log/index.json', `https://x/live/log/${day}.json`]);
+    const v = ais.vessels.get(316000001);
+    assert.equal(v.name, 'ATLANTIC BEAR');
+    assert.equal(v.fixes.length, 2, 'week-old reports are kept');
+    assert.ok(ais.stateAt(v, t0 + 5400e3), 'drawn at that time');
+    await ais.loadLog(t0 + 5400e3);
+    assert.equal(fetched.length, 2, 'each day fetched once');
+  } finally { globalThis.fetch = realFetch; }
+});
