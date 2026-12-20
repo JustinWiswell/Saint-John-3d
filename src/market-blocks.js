@@ -1,3 +1,4 @@
+import {kingFront,isKingSpan,kingSpan} from './king-corner.js';
 // Surrounding complex envelopes from the HRDEM 2 m DSM tile 10_3.
 // The source footprints contain multiple heights. Fit inset tower plates
 // to the elevation breaks and keep the tallest source height on one roof.
@@ -22,7 +23,7 @@ const sites=[
   },
   {
     bounds:[-366,-203.4,-457.4,-345],count:93,
-    podium:17,style:'b',colour:0x9a4d39,
+    podium:17,king:true,style:'b',colour:0x9a4d39,
     parts:[
       {ring:[[-248,-397],[-241,-369],[-209,-377],[-219,-403]],colour:0x526963},
       {ring:[[-358,-437],[-322,-402],[-311,-414],[-340,-444]],height:20,colour:0x744035},
@@ -33,7 +34,8 @@ const sites=[
     build:brunswickSquare
   },
 ];
-export function nearbySite({outer,minX,maxX,minZ,maxZ,holes}) {
+export function nearbySite({outer,minX,maxX,minZ,maxZ,holes,lift}) {
+  if(isKingSpan({outer,lift,holes}))return {build:kingSpan};
   if(holes.length || maxX< -550 || minX> -60 || minZ> -300 || maxZ< -472) return;
   return sites.find(s=>s.count===outer.length &&
     s.bounds.every((n,i)=>Math.abs(n-[minX,maxX,minZ,maxZ][i])<.15));
@@ -48,7 +50,9 @@ export function backdrop(b,pre,site,hash) {
     addKitBuilding(b,ring,[],{bottom,base:bottom,top:high,hash,style,roof:'f',wallTexture:bottom>base ? T.tower : undefined,wallColour:colour,roofColour:0x858786});
     shadows.push({pts:new Float32Array(ring.flat()),base,top:high});
   }
-  block(outer,base,podium,site.style,site.colour);
+  const body=site.king?kingFront(b,outer,base,podium):outer;
+  block(body,base,podium,site.style,site.colour);
+  if(body!==outer) shadows[0].pts=new Float32Array(outer.flat());
   if(site.bands){
     for(let i=0;i<outer.length;i++){
       const [x,z]=outer[i],[u,v]=outer[(i+1)%outer.length];
