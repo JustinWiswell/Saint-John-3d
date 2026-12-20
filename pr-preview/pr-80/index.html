@@ -7,17 +7,23 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <title>Saint John Digital Twin</title>
-    <script type="module" crossorigin src="./assets/index-GY0Y2h86.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-bqT4USdt.css">
+    <script type="module" crossorigin src="./assets/index-g1uEFtFs.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-7VpXQpM8.css">
   </head>
   <body>
     <canvas id="view"></canvas>
 
     <div id="loading">
-      <div class="card">
+      <div class="card loader">
         <h1>Saint John Digital Twin</h1>
-        <p id="loading-label">Loading map…</p>
-        <div class="bar"><div id="loading-bar"></div></div>
+        <div class="ring">
+          <svg viewBox="0 0 120 120" aria-hidden="true">
+            <circle class="track" cx="60" cy="60" r="52" />
+            <circle id="loading-ring" class="fill" cx="60" cy="60" r="52" />
+          </svg>
+          <span id="loading-pct">0%</span>
+        </div>
+        <p id="loading-label">Downloading Saint John…</p>
       </div>
     </div>
 
@@ -34,11 +40,7 @@
         <button id="btn-drive" class="secondary" aria-label="Drive a car">🚗 Drive</button>
       </div>
       <div id="time-bar" class="hidden">
-        <div id="hop-row" class="hidden">
-          <button id="hop-prev" aria-label="Previous ship arrival or departure">‹</button>
-          <button id="hop-next" aria-label="Next ship arrival or departure"></button>
-        </div>
-        <div id="telegraph"></div>
+        <div id="time-ribbon"></div>
       </div>
     </div>
 
@@ -70,15 +72,30 @@
       </div>
     </div>
 
-    <div id="veh-card" class="hidden">
-      <div class="veh-text"><b id="veh-name"></b><div id="veh-status"></div><dl id="veh-facts" class="hidden"></dl><div id="veh-stops" class="hidden"></div></div>
-      <button id="veh-close" class="round" aria-label="Stop following">✕</button>
+    <div id="veh-card" class="hidden" role="region" aria-label="Selected vehicle" data-state="standard">
+      <div class="property-sheet-tools">
+        <button id="veh-handle" type="button" aria-label="Resize sheet"><span></span></button>
+        <button id="veh-close" class="round" aria-label="Stop following">✕</button>
+      </div>
+      <div id="veh-body">
+        <div id="veh-kind" class="property-kicker"></div>
+        <h3 id="veh-name"></h3>
+        <div class="veh-now"><span>Right now</span><strong id="veh-status"></strong></div>
+        <div class="property-extra">
+          <details id="veh-details" class="property-section" open><summary>Details</summary><div class="property-section-content"><dl id="veh-facts"></dl></div></details>
+        </div>
+        <div id="veh-stops" class="hidden"></div>
+        <button id="veh-expand" type="button" class="property-expand">View details ↑</button>
+      </div>
     </div>
 
     <div id="prop-hint" class="hint hidden">Tap a building or lot for its tax info</div>
 
-    <div id="prop-card" class="hidden">
-      <button id="prop-close" class="round" aria-label="Close">✕</button>
+    <div id="prop-card" class="hidden" role="region" aria-label="Property information" data-state="expanded">
+      <div class="property-sheet-tools">
+        <button id="prop-handle" type="button" aria-label="Resize property sheet"><span></span></button>
+        <button id="prop-close" class="round" aria-label="Close property information">✕</button>
+      </div>
       <div id="prop-body"></div>
     </div>
 
@@ -105,6 +122,7 @@
         </div>
         <div class="sheet-body">
           <p class="lead">A 3D Saint John with the tax info for every lot, and the port's real ships moving in real time.</p>
+          <p><button id="btn-perf" type="button" style="min-height:44px;padding:6px 12px">Performance diagnostics</button></p>
 
           <h3>🏠 Property tax</h3>
           <ul>
@@ -124,10 +142,11 @@
 
           <h3>⏱ Time</h3>
           <ul>
-            <li>Push the <b>telegraph lever</b> toward AHEAD to fast-forward or ASTERN to rewind. Further means faster. Let go and it springs back to STOP and runs in real time.</li>
-            <li>The <span class="pill">next ship docks in… ›</span> chip jumps to the next real arrival or departure; <span class="pill">‹</span> goes back one.</li>
-            <li>The clock under the title turns gold when you're away from now. Tap it to come back.</li>
-            <li>Time stops at the ends of the real ship data. Nothing is made up past them.</li>
+            <li>The <b>time ribbon</b> at the bottom is a strip of time under a white needle. Drag it left to go ahead, right to go back; flick it and it coasts. Pinch it to see a few hours or a whole week. Tap a spot on it to glide there.</li>
+            <li>Night is shaded dark on the ribbon, and the light-blue line is the real tide. The green <b>NOW</b> line is the present; everything after it is hatched orange because what's ahead is partly simulated (labelled <i>simulated</i> above the ribbon).</li>
+            <li>Yellow pins are real ship arrivals (▼) and sailings (▲). Tap one to jump there and follow the ship.</li>
+            <li><span class="pill">❚❚</span> pauses and plays, the speed chip cycles 1×, 60×, 10 min/s and 1 h/s, and <span class="pill">LIVE</span> (or the clock under the title) brings you back to now.</li>
+            <li>The ribbon stops at the ends of the real data (dark, behind an orange wall). Nothing is made up before the first radio report, and the future only reaches as far as the ships we know about.</li>
             <li>The harbour rises and falls with the <b>real tide</b> (the Canadian Hydrographic Service's predictions for Saint John), and the ships float up and down with it. The clock shows the tide height (above chart datum, like the tide tables) and ↑ rising or ↓ falling. At low tide the mud flats and the harbour bottom show, from CHS depth soundings. The river above the Reversing Falls stays at its usual level.</li>
           </ul>
 
@@ -150,9 +169,11 @@
           <ul class="sources">
             <li>Map, roads, rail and water: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a> (ODbL)</li>
             <li>Buildings: <a href="https://www.gnb.ca/fr/campagne/geonb/catalogue-donnees/batiments.html" target="_blank" rel="noopener">GeoNB lidar buildings</a> (2015–2018)</li>
+            <li>Sidewalks: Contains information licensed under the <a href="https://www.arcgis.com/home/item.html?id=02b56e64a7eb41af9f0534620fe01be6" target="_blank" rel="noopener">Open Government Licence – City of Saint John</a>. Widths estimated where missing.</li>
             <li>Roof colours: <a href="https://www.gnb.ca/en/campaign/geonb.html" target="_blank" rel="noopener">GeoNB orthoimagery</a> (Open Government Licence – New Brunswick)</li>
             <li>Property assessment and tax: <a href="https://gnb.socrata.com/d/r46k-5j2j" target="_blank" rel="noopener">Service New Brunswick</a></li>
             <li>Ships: <a href="https://www.sjport.com/daily-vessel-report" target="_blank" rel="noopener">Port Saint John daily report</a> and <a href="https://www.sjport.com/cruise-schedule" target="_blank" rel="noopener">cruise schedule</a>, <a href="https://www.dpworld.com/en/ports-terminals/canada/saint-john/tools-resources/vessel-berth-schedule" target="_blank" rel="noopener">DP World berth schedule</a>, <a href="https://www.atlanticpilotage.com/operations/current-assignments/" target="_blank" rel="noopener">Atlantic Pilotage</a>, <a href="https://openwaters.io" target="_blank" rel="noopener">Open Waters AIS</a></li>
+            <li>Boats heard in the harbour (live and the last week): contains information from the <a href="https://openwaters.io/ais/" target="_blank" rel="noopener">Open Waters AIS volunteer database</a>, available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">Open Database License (ODbL)</a>. Uptown Saint John receiver.</li>
           </ul>
           <p class="credit">Contains information licensed under the <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">Open Government Licence – New Brunswick</a>. <span id="data-date"></span></p>
         </div>
