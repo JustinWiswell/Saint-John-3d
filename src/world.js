@@ -30,7 +30,7 @@ import { addHouseDetails } from './building-details.js';
 import { elevationPlan } from './uptown.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
-import { junctionBoxes, inBox, outsideRuns, smoothBox, triangles, INSET } from './junction-paving.js';
+import { junctionBoxes, inBox, outsideRuns, smoothBox, triangles, coverAt, INSET } from './junction-paving.js';
 
 import { staticBatchKey, staticBatchVisible, staticBatchFor } from './static-batch.js';
 
@@ -1009,7 +1009,7 @@ export class World {
     const chunks = [...this.chunks].map(([key, c]) => ({ key, layers: out(c.builders) }));
     const batches = [...this.staticBatches].map(([key, c]) => ({ key, layer: c.layer, cells: [...c.cells].map((x) => keyOf.get(x)), layers: out(c.builders) }));
     this.roadGrid = new Map(); // (the page has its own)
-    return { chunks, batches, bridgeRoads: this.bridgeRoads, barrierLog: this.barrierLog ?? null };
+    return { chunks, batches, bridgeRoads: this.bridgeRoads, barrierLog: this.barrierLog ?? null, covers: (this.smoothJunctions || []).map((j) => j.cover) };
   }
 
   /** The chunk filed under key (chunkKey or 'global'). */
@@ -1051,8 +1051,11 @@ export class World {
     this.bridgeRoads = base.bridgeRoads;
     this.barrierLog = base.barrierLog;
     const all = [...this.chunks.values(), ...this.staticBatches.values()];
+    // the City's sidewalk panels stop at the smooth junctions' curbs and brick (no panel out in the road)
+    const covers = base.covers || [];
     for (const c of all) {
       if (!c.early) continue;
+      if (covers.length && c.early.sidewalk) dropCovered(c.early.sidewalk, covers);
       for (const [layer, b] of Object.entries(c.early)) {
         if (c.builders[layer]) c.builders[layer].append(b);
         else { c.builders[layer] = b; mine.add(b); }
@@ -1322,7 +1325,7 @@ export class World {
     const brick = rgb8(0x9c5046);
     for (const box of boxes) {
       const res = smoothBox(box, lines, walkLines);
-      this.smoothJunctions.push({ box, quiet: res.quiet });
+      this.smoothJunctions.push({ box, quiet: res.quiet, cover: res.cover });
       const cx = (box.minX + box.maxX) / 2; const cz = (box.minZ + box.maxZ) / 2;
       // the road: one draped surface, corners shared
       const b = this.builder(cx, cz, 'pave');
@@ -2159,6 +2162,19 @@ function densify(pts, maxLen) {
     out.push(pts[i]);
   }
   return out;
+}
+
+/** Drop a builder's triangles whose middle lies on a smooth junction's road or brick. */
+function dropCovered(b, covers) {
+  const P = b.pos; const I = b.idx;
+  let n = 0;
+  for (let t = 0; t < b.ni; t += 3) {
+    const a = I[t] * 3; const c = I[t + 1] * 3; const d = I[t + 2] * 3;
+    const x = (P[a] + P[c] + P[d]) / 3; const z = (P[a + 2] + P[c + 2] + P[d + 2]) / 3;
+    if (covers.some((cv) => coverAt(cv, x, z))) continue;
+    I[n++] = I[t]; I[n++] = I[t + 1]; I[n++] = I[t + 2];
+  }
+  b.ni = n;
 }
 
 /** The runs of a (dense) line outside every disc { x, z, r }. */

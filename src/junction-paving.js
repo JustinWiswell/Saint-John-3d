@@ -34,6 +34,12 @@ export function junctionBoxes(list = [], origin) {
   }));
 }
 
+/** What covers (x, z) in a box's cover grid (smoothBox().cover): 0 nothing, 1 road, 2 brick. */
+export function coverAt(c, x, z) {
+  const i = Math.floor((x - c.x0) / c.cell); const j = Math.floor((z - c.z0) / c.cell);
+  return i >= 0 && j >= 0 && i < c.nx && j < c.nz ? c.m[j * c.nx + i] : 0;
+}
+
 export function inBox(box, x, z, inset = 0) {
   return x > box.minX + inset && x < box.maxX - inset && z > box.minZ + inset && z < box.maxZ - inset;
 }
@@ -169,6 +175,32 @@ function closing(m, g, r) {
   const out = g.mask();
   for (let k = 0; k < g.n; k++) out[k] = e[k] > r ? 1 : 0;
   return out;
+}
+
+/**
+ * Each 4-connected piece of cells equal to `value`: where drop(cells, touchesGridEdge) is true,
+ * set them to `to` (or hand them to then()).
+ */
+function pieces(m, g, value, drop, to, then = null) {
+  const seen = new Uint8Array(g.n);
+  const stack = [];
+  for (let s = 0; s < g.n; s++) {
+    if (m[s] !== value || seen[s]) continue;
+    const cells = [];
+    let edge = false;
+    stack.push(s); seen[s] = 1;
+    while (stack.length) {
+      const k = stack.pop();
+      cells.push(k);
+      const i = k % g.nx; const j = (k - i) / g.nx;
+      if (i === 0 || j === 0 || i === g.nx - 1 || j === g.nz - 1) edge = true;
+      if (i > 0 && m[k - 1] === value && !seen[k - 1]) { seen[k - 1] = 1; stack.push(k - 1); }
+      if (i < g.nx - 1 && m[k + 1] === value && !seen[k + 1]) { seen[k + 1] = 1; stack.push(k + 1); }
+      if (j > 0 && m[k - g.nx] === value && !seen[k - g.nx]) { seen[k - g.nx] = 1; stack.push(k - g.nx); }
+      if (j < g.nz - 1 && m[k + g.nx] === value && !seen[k + g.nx]) { seen[k + g.nx] = 1; stack.push(k + g.nx); }
+    }
+    if (drop(cells, edge)) { if (then) then(cells); else for (const k of cells) m[k] = to; }
+  }
 }
 
 /** Gaussian-blurred 0..1 field of a mask (separable). */
@@ -521,6 +553,10 @@ export function smoothBox(box, lines, walks) {
   }
   for (const ring of box.paved || []) polygon(paved, g, ring);
   const roadShape = closing(paved, g, 0.7);
+  // little unpaved pockets out in the road (left between the strips) are road too
+  const holes = g.mask();
+  for (let k = 0; k < g.n; k++) holes[k] = roadShape[k] ? 0 : 1;
+  pieces(holes, g, 1, (cells, edge) => !edge && cells.length * CELL * CELL < 40, 0, (cells) => { for (const k of cells) roadShape[k] = 1; });
   if (box.islands?.length) {
     const island = g.mask();
     for (const ring of box.islands) polygon(island, g, ring);
@@ -536,6 +572,11 @@ export function smoothBox(box, lines, walks) {
   for (const l of lines) for (let i = 1; i < l.pts.length; i++) capsule(l.k === 'service' ? lanes : streets, g, ...l.pts[i - 1], ...l.pts[i], l.hw);
   const dStreet = distance(streets, g); const dLane = distance(lanes, g);
   for (let k = 0; k < g.n; k++) brick[k] = !roadShape[k] && dPave[k] <= BRICK && dStreet[k] <= dLane[k] ? 1 : 0;
+  // no stray blobs of brick, and no little islands of grass left inside it (Justin, Dec 20)
+  pieces(brick, g, 1, (cells) => cells.length * CELL * CELL < 14, 0);
+  const grass = g.mask();
+  for (let k = 0; k < g.n; k++) grass[k] = !brick[k] && !roadShape[k] ? 1 : 0;
+  pieces(grass, g, 1, (cells, edge) => !edge && cells.length * CELL * CELL < 30, 0, (cells) => { for (const k of cells) brick[k] = 1; });
   // only inside the box (strips outside overlap from INSET)
   const clip = (f) => {
     for (let j = 0; j < g.nz; j++) {
@@ -551,6 +592,15 @@ export function smoothBox(box, lines, walks) {
     road: shape(roadShape, 0.7, 0.06),
     walk: shape(brick, 0.5, 0.06),
     quiet,
+    // the page trims the City's sidewalks with this: 1 = road, 2 = brick (inside the box only)
+    cover: { x0: g.x0, z0: g.z0, nx: g.nx, nz: g.nz, cell: CELL, box, m: (() => {
+      const c = g.mask();
+      for (let j = 0; j < g.nz; j++) for (let i = 0; i < g.nx; i++) {
+        const k = j * g.nx + i;
+        if (inBox(box, g.cx(i), g.cz(j))) c[k] = roadShape[k] ? 1 : brick[k] ? 2 : 0;
+      }
+      return c;
+    })() },
     // is (x, z) on the smooth road (for the curb face along the brick)
     onRoad: (x, z) => {
       const i = Math.floor((x - g.x0) / CELL); const j = Math.floor((z - g.z0) / CELL);
