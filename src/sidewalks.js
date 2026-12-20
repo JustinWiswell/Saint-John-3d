@@ -9,6 +9,31 @@ const surfaces = {
   Cobblestone: [0x918981,3], Miscellaneous: [0xaaa69c,0],
 };
 
+// Harbour Passage's red asphalt (the same red as the trail in world.js).
+const HARBOUR_PASSAGE=[0x9b4a3d,0];
+
+// The City's rows that are Harbour Passage: "Miscellaneous" rows that run on from the OSM trail
+// (kind 'trail'), or from another such row, end to end within 15 m. Along the uptown waterfront
+// that carries the red trail on from where OSM stops to the head of Market Slip.
+export function harbourPassageRows(world,rows) {
+  const ends=[];
+  for (const r of world.data.roads || []) {
+    if (r.k!=='trail') continue;
+    for (let i=0;i<r.p.length;i+=2) ends.push([r.p[i]/10,-r.p[i+1]/10]);
+  }
+  const out=new Set();
+  const lines=rows.map(([,material,,,p])=>material==='Miscellaneous' ? [[p[0]/10,p[1]/10],[p.at(-2)/10,p.at(-1)/10]] : null);
+  for (let grew=true;grew && ends.length;) {
+    grew=false;
+    lines.forEach((l,i)=>{
+      if (!l || out.has(i)) return;
+      if (!l.some(([x,z])=>ends.some(([u,v])=>Math.hypot(u-x,v-z)<15))) return;
+      out.add(i); ends.push(...l); grew=true;
+    });
+  }
+  return out;
+}
+
 export function walkWidth(width, core, kind) {
   if (width > 0) return width;
   if (!core) return 1.65;
@@ -28,7 +53,8 @@ export function pavement(world, data, ground, densify, ribbon, rgb8, inCore) {
     const t=Math.max(0,Math.min(1,((x-a[0])*dx+(z-a[1])*dz)/len2));
     return Math.hypot(x-a[0]-t*dx,z-a[1]-t*dz)<half+r;
   });
-  for (const [,material,width,type,p] of data.rows) {
+  const passage=harbourPassageRows(world,data.rows);
+  for (const [row,[,material,width,type,p]] of data.rows.entries()) {
     const line=[];
     for (let i=0;i<p.length;i+=2) line.push([p[i]/10,p[i+1]/10]);
     const central=inCore(...line[0]);
@@ -56,7 +82,7 @@ export function pavement(world, data, ground, densify, ribbon, rgb8, inCore) {
     const spare=king?Math.max(0,Math.min(1.6,road.dist-road.road.w/2-w/2-0.3)):0;
     const widths=aligned && !width ? fitWalk(pts,side,w,walls,spare,king?24:0) : null;
     if (central) for(let i=1;i<line.length;i++) paths.add(line[i-1],line[i],w/2);
-    const [colour,tile]=surfaces[material] || surfaces.Miscellaneous;
+    const [colour,tile]=passage.has(row) ? HARBOUR_PASSAGE : surfaces[material] || surfaces.Miscellaneous;
     const b=world.builder(x,z,'sidewalk');
     const base=rgb8(colour);
     const dropped=type==='Dropped';

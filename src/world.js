@@ -999,6 +999,13 @@ export class World {
     for (const w of data.land || []) this.addArea('land', w);
     this.bridgeRoads = [];
     const roads = joinBridgeWays(data.roads || []);
+    // Harbour Passage joined up where OSM leaves a gap (map.config.json trailLinks)
+    const o = data.origin;
+    if (o) {
+      for (const t of mapConfig.trailLinks?.list || []) {
+        roads.push({ k: 'trail', w: t.width || 3.5, f: 8, p: t.line.flatMap(([lat, lon]) => [Math.round((lon - o.lon) * o.mLon * 10), Math.round((lat - o.lat) * o.mLat * 10)]) });
+      }
+    }
     this.addSmoothJunctions(data, roads, walks);
     for (const road of roads) this.addRoad(road);
     if (ground.ready) this.addBridgeBarriers();

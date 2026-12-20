@@ -531,7 +531,11 @@ export function smoothBox(box, lines, walks) {
   // back still show beyond it
   const dPave = distance(roadShape, g);
   const brick = g.mask();
-  for (let k = 0; k < g.n; k++) brick[k] = !roadShape[k] && dPave[k] <= BRICK ? 1 : 0;
+  // (not round parking lots: only where a street, not a service lane, is the nearer)
+  const streets = g.mask(); const lanes = g.mask();
+  for (const l of lines) for (let i = 1; i < l.pts.length; i++) capsule(l.k === 'service' ? lanes : streets, g, ...l.pts[i - 1], ...l.pts[i], l.hw);
+  const dStreet = distance(streets, g); const dLane = distance(lanes, g);
+  for (let k = 0; k < g.n; k++) brick[k] = !roadShape[k] && dPave[k] <= BRICK && dStreet[k] <= dLane[k] ? 1 : 0;
   // only inside the box (strips outside overlap from INSET)
   const clip = (f) => {
     for (let j = 0; j < g.nz; j++) {

@@ -166,5 +166,11 @@
         "paved": [[[45.2728343, -66.0623702], [45.2728703, -66.0625231], [45.2728703, -66.0626123], [45.2728613, -66.062727], [45.2728433, -66.0628799], [45.2728073, -66.06302], [45.2726724, -66.0629308], [45.2726904, -66.0628162], [45.2727174, -66.062625], [45.2727534, -66.0624848]]],
         "islands": [[[45.2728055, -66.0628926], [45.2728208, -66.0625231], [45.2727624, -66.0625231], [45.2727354, -66.0628926]]] }
     ]
+  },
+  "trailLinks": {
+    "comment": "Dec 20: Justin: Harbour Passage has the same red paths as the sidewalks at Water and King, and they all meet at Market Slip. OSM's Harbour Passage stops short of uptown; the City's sidewalk rows carry it along the Market Square waterfront to the slip (src/sidewalks.js harbourPassageRows); this line joins it across the head of Market Slip to the red brick sidewalk on St Patrick Street, which leads up to the foot of King.",
+    "list": [
+      { "name": "Harbour Passage at the head of Market Slip", "width": 3.5, "line": [[45.2726139, -66.0643453], [45.2726814, -66.0639758], [45.2728073, -66.063619], [45.2728703, -66.0634915]] }
+    ]
   }
 }
