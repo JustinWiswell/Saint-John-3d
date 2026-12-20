@@ -127,6 +127,8 @@ export function grainTexture() {
 
 // shared time for the water ripples (main.js sets it each frame)
 export const lookTime = { value: 0, glsl: 'float' };
+// Separate the signed, integrated tidal advection from time-driven wind and clouds.
+export const currentPhase = { value: 0, glsl: 'float' };
 
 /**
  * Add to a material's onBeforeCompile (after whatever it already does): a world-position
@@ -216,6 +218,7 @@ export function waterLook(material, tidal = false) {
     fundy, daylight, night,
     grainMap: { value: grain, glsl: 'sampler2D' },
     lookT: lookTime,
+    ...(tidal ? { currentPhase } : {}),
     sunDir: { value: SUN, glsl: 'vec3' },
   }, `
     {
@@ -225,10 +228,37 @@ export function waterLook(material, tidal = false) {
       vec2 wind = vec2(.8*p.x+.6*p.y, .8*p.y-.6*p.x);
       float r1 = texture2D(grainMap, wind / vec2(104.,17.) + vec2(.004,.052)*lookT).b;
       float r2 = texture2D(grainMap, p / vec2(51.,18.) + vec2(-.012,.036)*lookT).b;
-      float rip = r1 + r2 - 1.;
-      float swell = texture2D(grainMap, wind / vec2(960.,106.) + vec2(.001,.032)*lookT).b;
-      float chop = texture2D(grainMap, (wind + .32*p.yx) / vec2(330.,48.) + vec2(-.005,.038)*lookT).b;
-      float broad = texture2D(grainMap, wind / vec2(3100.,430.) + vec2(-.002,.014)*lookT).b;
+      float rip = (r1 + r2 - 1.) * ${tidal ? '0.55' : '1.0'};
+      ${tidal ? `
+      // World x = east, z = south; origin 45.27, -66.06. On flood the main
+      // channel runs north-northwest from the bay, then bends west and
+      // finally southwest toward the falls. Approximate visual vectors only.
+      float west = smoothstep(650., 1250., -p.x);
+      float south = smoothstep(1200., 1850., -p.x);
+      vec2 intoHarbour = normalize(mix(mix(vec2(-.30,-.954), vec2(-1.,-.15), west), vec2(-.38,.925), south));
+      // Fade to the existing wind animation outside the inner harbour / mouth.
+      float harbour = (1.-smoothstep(2200.,3200.,-p.x)) * (1.-smoothstep(500.,1500.,p.x))
+        * (1.-smoothstep(900.,1700.,-p.y)) * (1.-smoothstep(2100.,3400.,p.y));
+      // Two overlapping phases keep the advected texture bounded, with no
+      // reset jump when the tide reverses or the phase wraps. Subtracting
+      // the offset makes features move INTO the harbour for positive phase.
+      float a = currentPhase;
+      float b = fract(a + .5);
+      float blend = 1. - abs(2.*a - 1.);
+      vec2 qa = p - intoHarbour * ((a-.5)*160.*harbour);
+      vec2 qb = p - intoHarbour * ((b-.5)*160.*harbour);
+      vec2 wa = vec2(.8*qa.x+.6*qa.y, .8*qa.y-.6*qa.x);
+      vec2 wb = vec2(.8*qb.x+.6*qb.y, .8*qb.y-.6*qb.x);
+      float windT = lookT * (1.-harbour);
+      float swell = mix(texture2D(grainMap, wb / vec2(960.,106.) + vec2(.001,.032)*windT).b,
+                        texture2D(grainMap, wa / vec2(960.,106.) + vec2(.001,.032)*windT).b, blend);
+      float chop = mix(texture2D(grainMap, (wb + .32*qb.yx) / vec2(330.,48.) + vec2(-.005,.038)*windT).b,
+                       texture2D(grainMap, (wa + .32*qa.yx) / vec2(330.,48.) + vec2(-.005,.038)*windT).b, blend);
+      float broad = mix(texture2D(grainMap, wb / vec2(3100.,430.) + vec2(-.002,.014)*windT).b,
+                        texture2D(grainMap, wa / vec2(3100.,430.) + vec2(-.002,.014)*windT).b, blend);
+      ` : `
+${old}
+      `}
       // Keep broad highlights readable when the finer ripples mip away.
       float d = length(cameraPosition - vLookPos);
       float relief = mix(rip*.48 + chop-.5, swell-.5 + .32*(broad-.5), smoothstep(40.,480.,d));
