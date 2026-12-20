@@ -3,7 +3,7 @@
   "combined": {
     "jsonBytes": 4712468,
     "gzipBytes": 1361692,
-    "brotliBytes": 1274608
+    "brotliBytes": 1274592
   },
   "geometry": {
     "jsonBytes": 2257509,
