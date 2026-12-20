@@ -1,7 +1,7 @@
 import {marketArch,marketLane,marketBuildings,civicSite,civicBuilding,clubGrounds,clubGarden} from './civic-landmarks.js';
 import {villageBuildings,villageStack,villageDetails,villageHeight} from './container-village.js';
 import {church,germainSite} from './germain.js';
-import {plantingMesh,quayMaterial,quayV} from './market-materials.js';
+import {plantingMesh,warmPlanting,quayMaterial,quayV} from './market-materials.js';
 import {shore,rockGarden,coping} from './market-shore.js';
 import {nearbySite,backdrop} from './market-blocks.js';
 import {gatheringSpaceOverrides} from './market-plaza.js';
@@ -1801,6 +1801,11 @@ export class World {
    * (x, z): built when the camera comes near, thrown away when it leaves. show=false hides them
    * (zoomed out too far to see them).
    */
+  /** Behind the loading screen: draw the garden art and compile its shader (see warmPlanting). */
+  warmDetails(camera) {
+    try { warmPlanting(this.renderer, camera, this.scene); } catch (err) { console.warn('No garden warm-up', err); }
+  }
+
   updateDetails(x, z, show) {
     if (this.buildingsLoading) return; // a block's doors and porches once all its houses are in
     show = show && this.look !== 'basic' && !this.buildingsHidden;
@@ -1815,9 +1820,12 @@ export class World {
       } else if (!c.detailMesh && show && d < 900) want.push([d, c]);
       if (c.detailMesh) c.detailMesh.visible = show;
     }
-    // nearest blocks first, two at a time so a frame never stalls
+    // nearest blocks first, two at a time so a frame never stalls; a square's
+    // garden (Market Square, the club grounds) is a frame's work on its own
     want.sort((a, b) => a[0] - b[0]);
-    for (const [, c] of want.slice(0, 2)) {
+    const heavy = (c) => c.details.some((h) => h.plaza || h.club);
+    const take = want.length > 1 && (heavy(want[0][1]) || heavy(want[1][1])) ? 1 : 2;
+    for (const [, c] of want.slice(0, take)) {
       const b = new GeoBuilder(true, true);
       const near = (px, pz, m) => this.nearestRoad(px, pz, m, 25);
       let plants;

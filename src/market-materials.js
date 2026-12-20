@@ -62,7 +62,10 @@ function gardenMap(){
   return texture(c);
 }
 
-export function plantingMesh(builder){
+// The leaf and stone art is drawn once (~50 ms on a desktop) and its shader
+// compiled. warmPlanting does both behind the loading screen, so Market Square
+// coming into view does not stall a frame.
+function plantingMaterial(){
   if(!planting){
     planting=new THREE.MeshLambertMaterial({
       map:gardenMap(),alphaTest:.40,vertexColors:true,side:THREE.DoubleSide
@@ -74,6 +77,18 @@ export function plantingMesh(builder){
         if(vMapUv.x<.5 || vMapUv.y>.5) normal*=faceDirection;`);
     };
   }
+  return planting;
+}
+
+export function warmPlanting(renderer,camera,scene){
+  const material=plantingMaterial();
+  renderer.initTexture(material.map);
+  const probe=new THREE.Mesh(new THREE.PlaneGeometry(1,1),material);
+  try { renderer.compile(probe,camera,scene); } finally { probe.geometry.dispose(); }
+}
+
+export function plantingMesh(builder){
+  plantingMaterial();
   const g=builder.toGeometry();
   g.setAttribute('uv',g.getAttribute('kitUv'));
   g.deleteAttribute('kitUv'); g.deleteAttribute('kitTile');

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {walkWidth, pavement, fitMargins} from '../src/sidewalks.js';
+import {walkWidth, pavement, fitMargins, kingFoot, wallAlong} from '../src/sidewalks.js';
+import {streetIndex} from '../src/street-fit.js';
 
 const data=JSON.parse(readFileSync(new URL('../src/sidewalk-data.json',import.meta.url)));
 test('municipal centrelines retain surface, widths and local coordinates',()=>{
@@ -49,4 +50,22 @@ test('streetlights use the fitted curb on their own side only within the profile
   assert.equal(curbDistance(profile,1.7,0,1),11);
   assert.equal(curbDistance(profile,1.7,0,-1),12);
   assert.equal(curbDistance(profile,11,0,1),null);
+});
+test('the foot of King Street is its end at Prince William Street',()=>{
+  const name=new Map();
+  const road=(n,p)=>{const r={p};name.set(r,n);return r;};
+  const roads=[road('King Street',[0,0,100,-20,500,-60]),road('Prince William Street',[-50,500,0,0]),road('Germain Street',[500,-60,520,400])];
+  const world={data:{roads},roadName:r=>name.get(r)};
+  assert.deepEqual(kingFoot(world),{at:[0,-0],next:[10,2]});
+  name.set(roads[1],'Water Street');
+  assert.equal(kingFoot(world),null);
+});
+test('wallAlong finds the nearest wall a ray crosses within reach',()=>{
+  const walls=streetIndex();
+  walls.add([10,-5],[10,5],6);
+  walls.add([30,-5],[30,5],6);
+  assert.ok(Math.abs(wallAlong(walls,[0,0],1,0,3,20)-10)<1e-9);
+  assert.equal(wallAlong(walls,[0,0],1,0,3,8),Infinity);
+  assert.equal(wallAlong(walls,[0,0],-1,0,3,20),Infinity);
+  assert.ok(Math.abs(wallAlong(walls,[0,0],1,0,12,40)-30)<1e-9);
 });
