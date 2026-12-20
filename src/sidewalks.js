@@ -94,6 +94,8 @@ export function pavement(world, data, ground, densify, ribbon, rgb8, inCore) {
       if (i) { b.tri(k-2,k-1,k); b.tri(k,k-1,k+1); }
     }
   }
+  const foot=kingFoot(world);
+  if (foot) paveFoot(world, foot, walls, ground, densify, ribbon, rgb8);
   // Estimate curb returns only where the two roads have paired municipal
   // sidewalks. No synthetic crossing marks or changes to the route graph.
   const profiles=new Map();
@@ -124,6 +126,128 @@ export function pavement(world, data, ground, densify, ribbon, rgb8, inCore) {
       for(const [x,z] of fan) world.pavedVertex(b,x,z,0.15);
       for(let i=2;i<fan.length;i++) b.tri(start,start+i-1,start+i);
     }
+  }
+}
+
+// The foot of King Street, one block up from Water Street and Market Square:
+// where King meets Prince William Street and Chipman Hill.
+export function kingFoot(world) {
+  const ends=[];
+  for (const r of world.data.roads || []) {
+    if (world.roadName(r)!=='King Street' || r.p.length<4) continue;
+    ends.push({at:[r.p[0]/10,-r.p[1]/10],next:[r.p[2]/10,-r.p[3]/10]});
+    const n=r.p.length;
+    ends.push({at:[r.p[n-2]/10,-r.p[n-1]/10],next:[r.p[n-4]/10,-r.p[n-3]/10]});
+  }
+  for (const r of world.data.roads || []) {
+    if (world.roadName(r)!=='Prince William Street') continue;
+    for (let i=0;i<r.p.length;i+=2) {
+      const hit=ends.find(({at:[x,z]})=>Math.hypot(x-r.p[i]/10,z+r.p[i+1]/10)<1);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+// Nearest building wall crossed by the ray p + t*(nx,nz), lo <= t <= hi.
+export function wallAlong(walls,p,nx,nz,lo,hi) {
+  let best=Infinity;
+  const seen=new Set();
+  for (let t=lo;t<=hi+16;t+=16) {
+    for (const s of walls.near([p[0]+nx*Math.min(t,hi),p[1]+nz*Math.min(t,hi)])) {
+      if (seen.has(s)) continue;
+      seen.add(s);
+      const ex=s.b[0]-s.a[0], ez=s.b[1]-s.a[1];
+      const den=nx*ez-nz*ex;
+      if (Math.abs(den)<1e-9) continue;
+      const wx=s.a[0]-p[0], wz=s.a[1]-p[1];
+      const t0=(wx*ez-wz*ex)/den, u=(wx*nz-wz*nx)/den;
+      if (u>=0 && u<=1 && t0>=lo && t0<=hi) best=Math.min(best,t0);
+    }
+  }
+  return best;
+}
+
+// The cross streets at the foot of King Street get King's frontage too: on
+// the King side, concrete from the curb to the building wall, so no grass
+// corner shows. Only where a wall stands within FOOT_WALL of the curb.
+const FOOT_ALONG=60, FOOT_WALL=14;
+export function paveFoot(world, foot, walls, ground, densify, ribbon, rgb8) {
+  const [fx,fz]=foot.at;
+  const kl=Math.hypot(foot.next[0]-fx,foot.next[1]-fz)||1;
+  const kx=(foot.next[0]-fx)/kl, kz=(foot.next[1]-fz)/kl;
+  const kingHalf=(world.data.roads.find(r=>world.roadName(r)==='King Street')?.w||8)/2;
+  const base=rgb8(0xc4bfb3);
+  for (const r of world.data.roads || []) {
+    if (!['Prince William Street','Chipman Hill'].includes(world.roadName(r)) || r.f & 10) continue;
+    const line=[];
+    for (let i=0;i<r.p.length;i+=2) line.push([r.p[i]/10,-r.p[i+1]/10]);
+    const k=line.findIndex(([x,z])=>Math.hypot(x-fx,z-fz)<1);
+    if (k<0) continue;
+    // Outward from the junction.
+    const out=k===0?line:k===line.length-1?line.slice().reverse():null;
+    if (!out) continue;
+    const pts=densify(out,1.5).filter(([x,z])=>{
+      const d=Math.hypot(x-fx,z-fz);
+      return d>=kingHalf+0.5 && d<=FOOT_ALONG;
+    });
+    if (pts.length<2) continue;
+    const half=r.w/2;
+    // Left normal of the line (as ribbon() uses it), turned to face King.
+    const [ax,az]=pts[0], [bx,bz]=pts.at(-1);
+    const len=Math.hypot(bx-ax,bz-az)||1;
+    const sign=(-(bz-az)/len*kx+(bx-ax)/len*kz)>0?1:-1;
+    const reach=pts.map((p,i)=>{
+      const q=pts[Math.min(i+1,pts.length-1)], o=pts[Math.max(0,i-1)];
+      const l=Math.hypot(q[0]-o[0],q[1]-o[1])||1;
+      const nx=-(q[1]-o[1])/l*sign, nz=(q[0]-o[0])/l*sign;
+      return wallAlong(walls,p,nx,nz,half+0.3,half+FOOT_WALL);
+    });
+    // At the corner itself the wall can stand back from the cross street
+    // (the building fronts King): carry the first wall reach to the curb.
+    const first=reach.findIndex(Number.isFinite);
+    for (let i=0;i<first;i++) if (Math.hypot(pts[i][0]-fx,pts[i][1]-fz)<kingHalf+24) reach[i]=reach[first];
+    // Straight across a short break between buildings (a lane or a recess).
+    for (let i=first+1;i<pts.length;i++) {
+      if (Number.isFinite(reach[i])) continue;
+      const b=reach.findIndex((r,j)=>j>i && Number.isFinite(r));
+      if (b<0 || (b-i+1)*1.5>15) continue;
+      const a=i-1;
+      for (let j=i;j<b;j++) reach[j]=reach[a]+(reach[b]-reach[a])*(j-a)/(b-a);
+    }
+    // Runs of points with a wall in reach; a step without one ends the run.
+    let run=[];
+    const flush=()=>{
+      if (run.length>=2) {
+        const rp=run.map(i=>pts[i]);
+        const wide=run.map(i=>sign>0?[reach[i],-half]:[-half,reach[i]]);
+        const b=world.builder(...rp[0],'sidewalk');
+        const start=b.nv;
+        let distance=0, previous=-1;
+        ribbon(b,rp,0,(mesh,u,v,i)=>{
+          if (previous!==i && i>0) distance+=Math.hypot(rp[i][0]-rp[i-1][0],rp[i][1]-rp[i-1][1]);
+          previous=i;
+          const shade=ground.shadeAt(u,v)/1.25;
+          mesh.vert(u,grade(ground,u,v)+0.26,v,base.map(c=>Math.min(255,Math.round(c*shade))),
+            distance,(mesh.nv-start)%2*FOOT_WALL,1);
+        },wide);
+        // The curb face along the street.
+        const curbSide=sign>0?1:0;
+        for (let i=0;i<rp.length;i++) {
+          const j=(start+2*i+curbSide)*3;
+          const px=b.pos[j], py=b.pos[j+1], pz=b.pos[j+2];
+          const v=b.vert(px,py,pz,[135,129,117]);
+          b.vert(px,py-0.28,pz,[38,36,34]);
+          if (i) { b.tri(v-2,v-1,v); b.tri(v,v-1,v+1); }
+        }
+      }
+      run=[];
+    };
+    for (let i=0;i<pts.length;i++) {
+      if (Number.isFinite(reach[i])) run.push(i);
+      else flush();
+    }
+    flush();
   }
 }
 

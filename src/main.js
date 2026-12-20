@@ -276,6 +276,10 @@ async function load() {
   await breathe();
   trees.setAreas(data.green);
   trees.prebuild(controls.target.x, controls.target.z, camera.position);
+  // Market Square's garden art and the street details nearest the first view, so the square
+  // doesn't stall a frame as it first comes into view
+  world.warmDetails(camera);
+  for (let i = 0; i < 2; i++) world.updateDetails(controls.target.x, controls.target.z, true);
   progress(0.9, 'Casting shadows…');
   await breathe();
   shadows.prebuild(controls.target.x, controls.target.z, camera.position);
