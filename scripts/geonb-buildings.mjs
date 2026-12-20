@@ -56,8 +56,10 @@ async function fetchTile([w, s, e, n]) {
       if ((json.features?.length ?? 0) >= 2000) throw new Error('tile hit the 2000 limit; make TILE smaller');
       return json.features || [];
     } catch (err) {
-      if (attempt >= 4) throw err;
-      await new Promise((r) => setTimeout(r, 3000 * attempt));
+      // The GeoNB server now and then answers "Failed to execute query" (HTTP 400) for a tile
+      // it serves fine a minute later, so keep trying before giving up on the whole download.
+      if (attempt >= 8) throw err;
+      await new Promise((r) => setTimeout(r, 5000 * attempt));
     }
   }
 }

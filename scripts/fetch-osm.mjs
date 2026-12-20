@@ -96,14 +96,22 @@ if (!raw) {
 
 const map = processOverpass(raw, config);
 
-// Swap in GeoNB lidar buildings (measured heights). If GeoNB is down, keep the OSM ones.
-const geonbCache = join(root, '.osm-cache/geonb-buildings.json');
+// Swap in GeoNB lidar buildings (measured heights). The hand-built landmarks (Market Square,
+// the Germain Street churches, ...) are matched to GeoNB outlines, so a map without them is
+// missing whole blocks: stop the build rather than publish OSM buildings in their place
+// (the site keeps its last good data). --osm-buildings allows the fallback for local tests.
+// The download has its own cache (.geonb-cache) so a map.config.json edit doesn't force it.
+const geonbCache = join(root, '.geonb-cache/geonb-buildings.json');
+const bboxKey = JSON.stringify(config.bbox);
 try {
-  let features = await cachedRaw(geonbCache);
+  let cached = await cachedRaw(geonbCache);
+  if (cached && cached.bbox !== bboxKey) cached = null;
+  let features = cached?.features;
   if (!features) {
     console.log('Downloading GeoNB buildings…');
     features = await downloadGeonbBuildings(config.bbox);
-    await writeFile(geonbCache, JSON.stringify(features));
+    await mkdir(dirname(geonbCache), { recursive: true });
+    await writeFile(geonbCache, JSON.stringify({ bbox: bboxKey, features }));
   }
   const geonb = geonbToBuildings(features, config.bbox);
   const merged = mergeBuildings(geonb, map.buildings);
@@ -114,6 +122,9 @@ try {
   map.attribution = `${map.attribution}; ${GEONB_ATTRIBUTION}`;
   map.sources = ['osm', 'geonb'];
 } catch (err) {
+  if (!process.argv.includes('--osm-buildings')) {
+    throw new Error(`GeoNB buildings download failed (${err.message}); not publishing a map without them`);
+  }
   console.warn(`GeoNB buildings unavailable, using OpenStreetMap buildings: ${err.message}`);
   map.sources = ['osm'];
 }
