@@ -1,5 +1,6 @@
 // GeoNB footprint anchors in map metres. Detail proportions estimated from
 // the Canadian Register's City Market listing and BGC's Main Club photograph.
+import {feelGoodStore} from './feel-good-store.js';
 import {masonicTemple} from './masonic-temple.js';
 import {ShapeUtils,Vector2} from 'three';
 import {face,rgb,beam} from './landmark-mesh.js';
@@ -27,12 +28,13 @@ export function marketBuildings(buildings){
 }
 
 const sites=[
+  {id:'feelGood',count:5,anchors:[[-41,-275.2],[-43.9,-287.9],[-63.8,-283.3],[-63.5,-281.9],[-60.9,-270.7]],build:feelGoodStore},
   {id:'masonic',count:16,anchors:[[-24,-276.6],[-18.7,-252.1],[9.4,-258.2],[-27,-290.4],[3.6,-283.2],[-2.4,-295.7]],build:masonicTemple},
   {id:'cityMarket',count:33,anchors:[[65.7,-436.5],[59,-461.8],[-23.9,-410.1],[-58.4,-430]],build:cityMarket},
   {id:'bgc',count:18,anchors:[[547.2,-972.8],[565.1,-972.4],[545.9,-1011.1],[600.8,-986.2]],build:club}
 ];
 export function civicSite({outer,holes,minX,minZ}){
-  if(holes.length||minX< -59||minX>546||minZ> -290||minZ< -1012) return;
+  if(holes.length||minX< -64||minX>546||minZ> -287||minZ< -1012) return;
   return sites.find(s=>s.count===outer.length&&s.anchors.every(([x,z])=>
     outer.some(([a,b])=>Math.hypot(x-a,z-b)<.08)));
 }
@@ -79,7 +81,7 @@ export function civicBuilding(b,pre,site,hash){
   const box=(a,u,n,f,...args)=>block(rect(a,u,n,f),...args);
   // Letter strokes in the shared material, no texture, font or extra draw call.
   function sign(name,mid,v,y,k,col){
-    const font={A:'25755',U:'55557',B:'65656',C:'34443',E:'74647',G:'34553',I:'72227',K:'55655',
+    const font={D:'65556',F:'74644',H:'55755',A:'25755',U:'55557',B:'65656',C:'34443',E:'74647',G:'34553',I:'72227',K:'55655',
       M:'57755',N:'57775',O:'75557',S:'34216',P:'65644',L:'44447',R:'65655',T:'72222',Y:'55222'};
     let x=mid-(4*name.length-1)*k/2;
     for(const ch of name){
