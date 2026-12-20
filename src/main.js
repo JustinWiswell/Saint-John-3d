@@ -11,7 +11,7 @@ import { ParcelLayer, pointIn } from './parcels.js';
 import { VehicleSparkle } from './vehicle-sparkle.js';
 import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './maplink.js';
 import { TrafficLayer } from './traffic.js';
-import { Tides } from './tides.js';
+import { Tides, currentStrengthAt, advanceCurrentPhase } from './tides.js';
 import { createTimeRibbon } from './time-ribbon.js';
 import { localSeconds } from './traffic-sim.js';
 import { NeighbourhoodLabels } from './labels.js';
@@ -26,7 +26,7 @@ import { isVacant } from './vacant.js';
 import { BusStopsPanel } from './bus-card.js';
 import { ProjectsLayer } from './projects.js';
 import mapConfig from '../map.config.json';
-import { HAZE, SUN, createSky, lookTime } from './look.js';
+import { HAZE, SUN, createSky, lookTime, currentPhase } from './look.js';
 import { NightLayer, installNightToneMapping } from './night.js';
 import { Trees } from './trees.js';
 import { Shadows } from './shadows.js';
@@ -1358,7 +1358,9 @@ renderer.setAnimationLoop(() => {
   }
   gulls.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target));
   // the tide at the clock's time (to the centimetre): harbour water, quay walls and ships
-  const sea = Math.round(tides.levelAt(traffic.loaded ? traffic.now() : Date.now()) * 100) / 100;
+  const tideMs = traffic.loaded ? traffic.now() : Date.now();
+  currentPhase.value = advanceCurrentPhase(currentPhase.value, currentStrengthAt(tides.data, tideMs), dt);
+  const sea = Math.round(tides.levelAt(tideMs) * 100) / 100;
   if (sea !== traffic.seaY) { traffic.seaY = sea; world.setTide(sea); }
   traffic.update(); // always running (does nothing until loaded)
   updateWakes(traffic, mode === 'drive' ? camera.position : controls.target);
