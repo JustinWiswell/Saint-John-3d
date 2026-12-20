@@ -45,6 +45,26 @@ export function pickTides(live, bundled, nowMs = Date.now()) {
   return c.sort((a, b) => tideSpan(b).max - tideSpan(a).max)[0];
 }
 
+/** Visual flood (+) / ebb (-) strength, estimated from the predicted height trend.
+ * This is not a measured current or a navigational prediction (especially at the falls).
+ * The map clock drives the sign; missing predictions leave the tidal pattern stationary.
+ */
+export function currentStrengthAt(t, ms) {
+  if (!t || !Number.isFinite(ms) || heightAt(t, ms) == null) return 0;
+  const { min, max } = tideSpan(t);
+  const a = Math.max(min, ms - 300000);
+  const b = Math.min(max, ms + 300000);
+  if (b <= a) return 0;
+  const metresPerHour = (heightAt(t, b) - heightAt(t, a)) * 3600000 / (b - a);
+  return Math.max(-1, Math.min(1, metresPerHour / 2));
+}
+
+/** Continuous, bounded visual advection phase; independent of clock scrubbing and frame rate. */
+export function advanceCurrentPhase(phase, strength, dt) {
+  const next = phase + strength * 0.08 * dt;
+  return next - Math.floor(next);
+}
+
 export class Tides {
   constructor() {
     this.data = null;
