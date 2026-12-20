@@ -2,8 +2,8 @@
   "version": 1,
   "combined": {
     "jsonBytes": 4712468,
-    "gzipBytes": 1361691,
-    "brotliBytes": 1274608
+    "gzipBytes": 1361692,
+    "brotliBytes": 1274609
   },
   "geometry": {
     "jsonBytes": 2257509,
