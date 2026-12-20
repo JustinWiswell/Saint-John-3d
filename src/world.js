@@ -58,7 +58,11 @@ const LAYERS = {
   // one smooth road surface where several streets meet (src/junction-paving.js): under the
   // sidewalks, which draw over it
   pave: { order: -5.8, color: ASPHALT },
+  // Harbour Passage: the red asphalt trail along the waterfront
+  trail: { order: -5.7, color: 0x9b4a3d },
   sidewalk: { order: -5.5, color: 0xffffff },
+  // red brick sidewalks round a smoothed junction, over the City's sidewalk lines
+  curbwalk: { order: -5.4, color: 0xffffff },
   path: { order: -6, color: 0xb9b2a3 },
   // one asphalt for every street, main road, ramp and bridge deck, so they meet with no seam
   road: { order: -5, color: ASPHALT },
@@ -70,7 +74,7 @@ const LAYERS = {
   barrier: { order: -1, color: 0xffffff }, // bridge sides and safety barriers (vertex colours)
 };
 // how far each layer sits above the ground (metres)
-const LIFT = { water: 0.3, tide: 0.3, land: 0.3, park: 0.3, wood: 0.3, scrub: 0.3, pitch: 0.3, path: 0.12, road: 0.15, major: 0.15, pave: 0.15, marking: 0.2, bridge: 0 };
+const LIFT = { water: 0.3, tide: 0.3, land: 0.3, park: 0.3, wood: 0.3, scrub: 0.3, pitch: 0.3, path: 0.12, trail: 0.13, road: 0.15, major: 0.15, pave: 0.15, marking: 0.2, bridge: 0 };
 // longest edge of a draped piece (metres): short enough to follow the ground's shape, long
 // enough to stay cheap on a phone. Roads follow it closely; woods and parks (huge areas) more
 // loosely, sitting a little higher and pulled further towards the camera to make up for it.
@@ -96,7 +100,7 @@ const DETAIL_NEAR = 1800;
 const DETAIL_DROP = 3200; // past shadows.js DROP, so a block's shadows are always gone first
 const PAINTED = { wood: lin(0x6f9a5c), scrub: lin(0x93a970) };
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
-const RAISE = { sidewalk: 0.04, bridge: 0.08, road: 0.08, pave: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
+const RAISE = { sidewalk: 0.04, curbwalk: 0.04, trail: 0.06, bridge: 0.08, road: 0.08, pave: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
 
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link']);
 const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
@@ -840,7 +844,7 @@ export class World {
       if (layer === 'terrain') m.color.set(0xffffff).multiplyScalar(1.25);
       this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, tidal ? 0.0003 : layer === 'bridge' || layer === 'barrier' || layer === 'deckmark' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
       // the natural look (src/look.js): grain on grass and ground, treetops in the woods, moving water
-      if (layer === 'sidewalk') finishPaving(this.materials[layer]);
+      if (layer === 'sidewalk' || layer === 'curbwalk') finishPaving(this.materials[layer]);
       if (layer === 'terrain' || layer === 'land' || layer === 'park' || layer === 'scrub' || layer === 'pitch') groundGrain(this.materials[layer], layer === 'pitch' ? 0.5 : 1, layer === 'land' || layer === 'terrain');
       else if (layer === 'wood') canopyGrain(this.materials[layer]);
       else if (layer === 'water' || tidal) waterLook(this.materials[layer], tidal, layer === 'slip');
@@ -875,7 +879,7 @@ export class World {
     const source = this.chunk(x, z, global);
     const key = staticBatchKey(x, z, layer, global);
     const c = key === null ? source : staticBatchFor(this.staticBatches, key, source, layer);
-    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings' || layer === 'sidewalk', layer === 'buildings');
+    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings' || layer === 'sidewalk' || layer === 'curbwalk', layer === 'buildings');
     return c.builders[layer];
   }
 
@@ -1319,7 +1323,7 @@ export class World {
 
   /**
    * Where several streets meet in a smoothJunctions box (map.config.json), draw them as one
-   * smooth surface with curb returns, and pave the sidewalks' corners there (src/junction-paving.js).
+   * smooth surface with curb returns, with red brick sidewalks along the curbs (src/junction-paving.js).
    * addRoadPiece then draws only the parts of those streets outside the box.
    */
   addSmoothJunctions(data, roads, walks) {
@@ -1335,7 +1339,7 @@ export class World {
       for (let i = 0; i < p.length; i += 2) pts.push([p[i] / 10, p[i + 1] / 10]);
       return { pts, w: width || 2.5 };
     }) : [];
-    const concrete = rgb8(0xc4bfb3);
+    const brick = rgb8(0x9c5046);
     for (const box of boxes) {
       const res = smoothBox(box, lines, walkLines);
       this.smoothJunctions.push({ box, quiet: res.quiet });
@@ -1350,14 +1354,14 @@ export class World {
         return i;
       };
       for (const [ax, az, bx, bz, qx, qz] of triangles(res.road, 6)) b.tri(v(ax, az), v(bx, bz), v(qx, qz));
-      // the sidewalks' corners: plain concrete just under the City's sidewalks, a curb face to the road
-      const w = this.builder(cx, cz, 'sidewalk');
-      const top = (x, z) => grade(ground, x, z) + 0.25;
-      const tint = (x, z) => { const s = ground.shadeAt(x, z) / 1.25; return concrete.map((c) => Math.min(255, Math.round(c * s))); };
+      // the red brick sidewalks along every curb (pavers in metres, as the City's sidewalks), and
+      // the curb face down to the road
+      const w = this.builder(cx, cz, 'curbwalk');
+      const top = (x, z) => grade(ground, x, z) + 0.27;
+      const tint = (x, z) => { const s = ground.shadeAt(x, z) / 1.25; return brick.map((c) => Math.min(255, Math.round(c * s))); };
+      const bv = (x, z) => w.vert(x, top(x, z), z, tint(x, z), x, z, 2);
       for (const [ax, az, bx, bz, qx, qz] of triangles(res.walk, 4)) {
-        const i = w.vert(ax, top(ax, az), az, tint(ax, az));
-        w.vert(bx, top(bx, bz), bz, tint(bx, bz));
-        w.vert(qx, top(qx, qz), qz, tint(qx, qz));
+        const i = bv(ax, az); bv(bx, bz); bv(qx, qz);
         w.tri(i, i + 1, i + 2);
       }
       for (const { outer, holes } of res.walk) {
@@ -1636,7 +1640,7 @@ export class World {
     const drivable = !(f & 8);
     // a bridge deck runs straight between its ends (see ground.addDecks), drawn solid
     const bridge = ground.ready && f & 2;
-    const layer = bridge ? 'bridge' : !drivable ? 'path' : MAJOR.has(road.k) ? 'major' : 'road';
+    const layer = bridge ? 'bridge' : road.k === 'trail' ? 'trail' : !drivable ? 'path' : MAJOR.has(road.k) ? 'major' : 'road';
     const hw = road.w / 2;
     const mid = pts[Math.floor(pts.length / 2)];
     const b = this.builder(mid[0], mid[1], layer);

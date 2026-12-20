@@ -161,7 +161,10 @@
   "smoothJunctions": {
     "comment": "Dec 20: Justin: at Water and King the roads were jagged and the sidewalks didn't match up. Inside each box the streets are drawn as one smooth surface (src/junction-paving.js): curb returns at the corners, tapers where a wider street runs into a narrower one, the grass slivers up to 4.5 m between the curb and the City's sidewalk paved, no centre line across the junction, and concrete round the sidewalk corners. Put a box's edges mid-block, where the streets crossing it are plain.",
     "list": [
-      { "name": "Foot of King Street (Market Square, Water Street, St Patrick Street, Chipman Hill, Prince William Street)", "south": 45.272052, "west": -66.063887, "north": 45.273689, "east": -66.061784 }
+      { "name": "Foot of King Street (Market Square, Water Street, St Patrick Street, Chipman Hill, Prince William Street)", "south": 45.272052, "west": -66.063887, "north": 45.273689, "east": -66.061784,
+        "pavedComment": "Between the two Market Square carriageways the street is paved, apart from the island (Justin's satellite photo, Dec 20): about 7 m wide, from Water Street's curb to a blunt end about 12 m short of the King Street crossing. OSM draws the two carriageways meeting at a point there, which made a long pointed island.",
+        "paved": [[[45.2728343, -66.0623702], [45.2728703, -66.0625231], [45.2728703, -66.0626123], [45.2728613, -66.062727], [45.2728433, -66.0628799], [45.2728073, -66.06302], [45.2726724, -66.0629308], [45.2726904, -66.0628162], [45.2727174, -66.062625], [45.2727534, -66.0624848]]],
+        "islands": [[[45.2728055, -66.0628926], [45.2728208, -66.0625231], [45.2727624, -66.0625231], [45.2727354, -66.0628926]]] }
     ]
   }
 }

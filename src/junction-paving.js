@@ -10,13 +10,14 @@
 //   3. a taper where a wider street runs on into a narrower one,
 //   4. the narrow grass gaps between the curb and the City's sidewalk paved (<= 4 m),
 //   5. smoothed and traced as one outline, then laid on the ground.
-// The sidewalks' corners at those junctions are paved the same way (concrete round the corner
-// from one sidewalk to the next), with a curb face where they meet the road.
+// The sidewalks there are red brick from the curb back (Justin's satellite photo, Dec 20), so
+// they follow the curb round every corner, with a curb face along the road.
 import * as THREE from 'three';
 
 const CELL = 0.5; // metres per grid cell
 const PAD = 14; // streets are drawn this far past the box, so its edges come out straight
 export const INSET = 3; // strips outside the box overlap the shape by this much
+const BRICK = 4; // metres of red brick sidewalk from the curb
 
 /** Boxes in world metres ({minX, maxX, minZ, maxZ}) from map.config.json smoothJunctions. */
 export function junctionBoxes(list = [], origin) {
@@ -27,6 +28,9 @@ export function junctionBoxes(list = [], origin) {
     maxX: (b.east - origin.lon) * origin.mLon,
     minZ: -(b.north - origin.lat) * origin.mLat,
     maxZ: -(b.south - origin.lat) * origin.mLat,
+    // polygons ([lat, lon] corners) paved as street, and islands left out of it
+    paved: (b.paved || []).map((ring) => ring.map(([lat, lon]) => [(lon - origin.lon) * origin.mLon, -(lat - origin.lat) * origin.mLat])),
+    islands: (b.islands || []).map((ring) => ring.map(([lat, lon]) => [(lon - origin.lon) * origin.mLon, -(lat - origin.lat) * origin.mLat])),
   }));
 }
 
@@ -165,29 +169,6 @@ function closing(m, g, r) {
   const out = g.mask();
   for (let k = 0; k < g.n; k++) out[k] = e[k] > r ? 1 : 0;
   return out;
-}
-
-/** Clear each 4-connected piece of the mask that doesn't touch both kinds of cell, or is small. */
-function keepPieces(m, g, touchA, touchB, minArea) {
-  const seen = new Uint8Array(g.n);
-  const stack = [];
-  for (let s = 0; s < g.n; s++) {
-    if (!m[s] || seen[s]) continue;
-    const cells = [];
-    let a = false; let b = false;
-    stack.push(s); seen[s] = 1;
-    while (stack.length) {
-      const k = stack.pop();
-      cells.push(k);
-      if (!a && touchA(k)) a = true;
-      if (!b && touchB(k)) b = true;
-      const i = k % g.nx;
-      for (const n of [i > 0 ? k - 1 : -1, i < g.nx - 1 ? k + 1 : -1, k - g.nx, k + g.nx]) {
-        if (n >= 0 && n < g.n && m[n] && !seen[n]) { seen[n] = 1; stack.push(n); }
-      }
-    }
-    if (!(a && b) || cells.length * CELL * CELL < minArea) for (const k of cells) m[k] = 0;
-  }
 }
 
 /** Gaussian-blurred 0..1 field of a mask (separable). */
@@ -424,7 +405,16 @@ function cornerPieces(j) {
       pieces.push([[px, pz], [px + nw[0] * w.h, pz + nw[1] * w.h], [px + n.u[0] * L + nn[0] * n.h, pz + n.u[1] * L + nn[1] * n.h], [px + n.u[0] * L, pz + n.u[1] * L]]);
       continue;
     }
-    if (deg > 210 || deg < 8) continue;
+    if (deg > 210) continue;
+    if (deg < 60) {
+      // two carriageways leaving side by side (a divided street, Market Square): the junction
+      // itself is paved across, so the island between them ends in a blunt nose a few metres out
+      const rn = Math.max(...arms.map((m) => m.h)) + 3.5;
+      const poly = [[px, pz]];
+      for (let s = 0; s <= 12; s++) { const ang = a.ang + (th * s) / 12; poly.push([px + Math.cos(ang) * rn, pz + Math.sin(ang) * rn]); }
+      pieces.push(poly);
+      continue;
+    }
     // the two curb lines on this side, and where they cross
     const A = [px + na[0] * a.h, pz + na[1] * a.h];
     const B = [px + nb[0] * b.h, pz + nb[1] * b.h];
@@ -487,7 +477,6 @@ export function smoothBox(box, lines, walks) {
   // the road): from the street's centre line out to the sidewalk's, wherever the grass between
   // is at most GAP wide; less near the box's edges, so it tapers into the plain strips outside
   const GAP = 9;
-  const walkAll = g.mask();
   const paved = shut.slice();
   const segs = [];
   for (const l of lines) for (let i = 1; i < l.pts.length; i++) segs.push([...l.pts[i - 1], ...l.pts[i], l.hw, !!l.wide]);
@@ -509,7 +498,6 @@ export function smoothBox(box, lines, walks) {
   for (const w of walks) {
     for (let i = 1; i < w.pts.length; i++) {
       const [ax, az] = w.pts[i - 1]; const [bx, bz] = w.pts[i];
-      capsule(walkAll, g, ax, az, bx, bz, Math.max(0.5, w.w / 2 - 0.4));
       const L = Math.hypot(bx - ax, bz - az);
       if (L < 0.2) continue;
       const ux = (bx - ax) / L; const uz = (bz - az) / L;
@@ -531,20 +519,19 @@ export function smoothBox(box, lines, walks) {
       }
     }
   }
+  for (const ring of box.paved || []) polygon(paved, g, ring);
   const roadShape = closing(paved, g, 0.7);
-  // 5. sidewalk corners: concrete wrapping round from one sidewalk to the next
-  const both = g.mask();
-  for (let k = 0; k < g.n; k++) both[k] = roadShape[k] || walkAll[k];
-  const wrapped = closing(both, g, 2.6);
-  const corner = g.mask();
+  if (box.islands?.length) {
+    const island = g.mask();
+    for (const ring of box.islands) polygon(island, g, ring);
+    for (let k = 0; k < g.n; k++) if (island[k]) roadShape[k] = 0;
+  }
+  // 5. the sidewalks: red brick from every curb, BRICK metres wide, so each sidewalk follows
+  // its curb round the corners (as on the real streets); the City's sidewalk lines further
+  // back still show beyond it
   const dPave = distance(roadShape, g);
-  const dWalkAll = distance(walkAll, g);
-  // only round the junctions' corners (a wider strip of grass along a street is a real boulevard)
-  const hub = g.mask();
-  for (const q of quiet) if (q.streets >= 3) capsule(hub, g, q.x, q.z, q.x, q.z, q.r + 9);
-  for (let k = 0; k < g.n; k++) corner[k] = wrapped[k] && hub[k] && !roadShape[k] && !walkAll[k] && dPave[k] < 6 && dWalkAll[k] < 3 ? 1 : 0;
-  // keep a piece only if it runs from a sidewalk to the curb (else it is a stray patch of concrete)
-  keepPieces(corner, g, (k) => dPave[k] <= CELL * 1.5, (k) => dWalkAll[k] <= CELL * 1.5, 3);
+  const brick = g.mask();
+  for (let k = 0; k < g.n; k++) brick[k] = !roadShape[k] && dPave[k] <= BRICK ? 1 : 0;
   // only inside the box (strips outside overlap from INSET)
   const clip = (f) => {
     for (let j = 0; j < g.nz; j++) {
@@ -556,15 +543,11 @@ export function smoothBox(box, lines, walks) {
   };
   // (crumbs under 2 m2 left out)
   const shape = (m, sigma, tol) => shapesOf(outlines(clip(blur(m, g, sigma)), g).map((r) => simplify(r, tol)).filter((r) => r.length >= 3)).filter((sh) => Math.abs(signedArea(sh.outer)) >= 2);
-  // the corner pieces are drawn a little under the sidewalks, over the road: grow them under both
-  const cornerGrown = g.mask();
-  const dCorner = distance(corner, g);
-  for (let k = 0; k < g.n; k++) cornerGrown[k] = dCorner[k] <= 0.5 && !roadShape[k] ? 1 : 0;
   return {
     road: shape(roadShape, 0.7, 0.06),
-    walk: shape(cornerGrown, 0.5, 0.06),
+    walk: shape(brick, 0.5, 0.06),
     quiet,
-    // is (x, z) on the smooth road (for the curb faces of the corner pieces)
+    // is (x, z) on the smooth road (for the curb face along the brick)
     onRoad: (x, z) => {
       const i = Math.floor((x - g.x0) / CELL); const j = Math.floor((z - g.z0) / CELL);
       return i >= 0 && j >= 0 && i < g.nx && j < g.nz && roadShape[j * g.nx + i] === 1;

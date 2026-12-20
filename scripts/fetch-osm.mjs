@@ -135,6 +135,8 @@ const limits = cityLimits(await readBoundary(join(root, config.boundary)), makeP
 {
   const c = clipMapToCity(map, limits);
   console.log(`Inside the city limits: roads ${c.roads}, buildings ${c.buildings}, green areas ${c.green}`);
+  const trail = map.roads.filter((r) => r.k === 'trail');
+  console.log(`Harbour Passage: ${trail.length} pieces, ${Math.round(trail.reduce((s, r) => { let l = 0; for (let i = 2; i < r.p.length; i += 2) l += Math.hypot(r.p[i] - r.p[i - 2], r.p[i + 1] - r.p[i - 1]); return s + l / 10; }, 0))} m`);
   map.boundary = limits.ring.flatMap(([x, y]) => [Math.round(x * 10), Math.round(y * 10)]);
   // parks and woods to within 2 m (the city's woods were 3.7 MB of map.json; this is about 40 %)
   const thin = (p) => {
