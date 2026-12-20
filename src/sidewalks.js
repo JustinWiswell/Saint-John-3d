@@ -1,6 +1,9 @@
 import {footprintIndex,streetIndex,fitWalk,grade} from './street-fit.js';
+import {inBox} from './junction-paving.js';
 // Source lines in local decimetres. Width and curb height are estimates where
 // absent. Keep the municipal data separate from the routing/collision network.
+// Streets paved out to their sidewalks (curb profiles below).
+export const CURB_PROFILED = new Set(['King Street','Germain Street']);
 const surfaces = {
   Concrete: [0xc4bfb3,1], Asphalt: [0x66686b,0], Brick: [0xa7624b,2],
   Cobblestone: [0x918981,3], Miscellaneous: [0xaaa69c,0],
@@ -75,7 +78,8 @@ export function pavement(world, data, ground, densify, ribbon, rgb8, inCore) {
     // Fill only narrow gaps along the commercial street frontage.
     const margin=road.dist-w/2-road.road.w/2;
     const toward=side===0?1:-1;
-    if (margin>0 && margin<3.5 && road.road.k!=='service' && !(Math.abs(z+350)<100 && edges.has(world.roadName(road.road)))) {
+    // (not in a smooth junction box: its road shape fills those gaps itself)
+    if (margin>0 && margin<3.5 && road.road.k!=='service' && !world.junctionBoxes?.some(j=>inBox(j,x,z)) && !(Math.abs(z+350)<100 && edges.has(world.roadName(road.road)))) {
       const apron=world.builder(x,z,'road');
       const length=Math.hypot(dx,dz);
       for (let i=0;i<pts.length;i++) {
@@ -102,7 +106,7 @@ export function pavement(world, data, ground, densify, ribbon, rgb8, inCore) {
   world.curbProfiles=new Map();
   for (const r of world.data.roads || []) {
     const name=world.roadName(r);
-    if (!['King Street','Germain Street'].includes(name) || r.f & 10) continue;
+    if (!CURB_PROFILED.has(name) || r.f & 10) continue;
     const line=[];
     for (let i=0;i<r.p.length;i+=2) line.push([r.p[i]/10,-r.p[i+1]/10]);
     if (line.length<2) continue;

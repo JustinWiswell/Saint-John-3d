@@ -157,5 +157,11 @@
     "basin": [45.258393, -66.084313],
     "laps": [33, 68],
     "lapAngle": 0
+  },
+  "smoothJunctions": {
+    "comment": "Dec 20: Justin: at Water and King the roads were jagged and the sidewalks didn't match up. Inside each box the streets are drawn as one smooth surface (src/junction-paving.js): curb returns at the corners, tapers where a wider street runs into a narrower one, the grass slivers up to 4.5 m between the curb and the City's sidewalk paved, no centre line across the junction, and concrete round the sidewalk corners. Put a box's edges mid-block, where the streets crossing it are plain.",
+    "list": [
+      { "name": "Foot of King Street (Market Square, Water Street, St Patrick Street, Chipman Hill, Prince William Street)", "south": 45.272052, "west": -66.063887, "north": 45.273689, "east": -66.061784 }
+    ]
   }
 }
