@@ -191,7 +191,18 @@
       "GREAT EASTERN": { "length": 182, "beam": 27 },
       "MARI GALAXY": { "length": 147, "beam": 24 },
       "MITERA": { "length": 182, "beam": 32 },
-      "POLSTEAM OKRA": { "length": 200, "beam": 24 }
+      "POLSTEAM OKRA": { "length": 200, "beam": 24 },
+      "CMA CGM BALBOA": { "length": 186, "beam": 28 },
+      "CMA CGM KAILAS": { "length": 197, "beam": 27 },
+      "GENCO SCORPION": { "length": 200, "beam": 32 },
+      "GSL CHRISTEL ELISABETH": { "length": 277, "beam": 40 },
+      "HANSA SEALEADER": { "length": 183, "beam": 32 },
+      "MARIT SELMER": { "length": 187, "beam": 29 },
+      "MOUNT KIBO": { "length": 184, "beam": 27 },
+      "NARIE": { "length": 200, "beam": 24 },
+      "PL GERMANY": { "length": 280, "beam": 40 },
+      "SEOUL EXPRESS": { "length": 294, "beam": 32 },
+      "SUAPE EXPRESS": { "length": 293, "beam": 40 }
     },
     "pilotBerths": {
       "comment": "Berth text on the Atlantic Pilotage Authority board (regex, case-insensitive) -> our berth id. skip = outside the map. Unrecognised berth numbers are placed by ship type; add them here as we learn them.",
