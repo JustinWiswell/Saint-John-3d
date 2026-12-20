@@ -3,7 +3,9 @@ import { fetchOnce } from './prefetch.js';
 import { ground, onGround } from './ground.js';
 import { gpuOnly } from './gpu-only.js';
 
-export const ZONE_COLORS = {Residential:'#e9bb43',Commercial:'#da594c',Industrial:'#9a6bc5',Community:'#3983b9',Other:'#687987'};
+// PeopleCity Design Standard colours. Red (#D63F28) stays free for the one property or finding a story points to.
+// Key order sets the legend order.
+export const ZONE_COLORS = {Residential:'#E9A23B',Community:'#2E6F95',Commercial:'#F0604A',Industrial:'#363737',Other:'#9A9A9A'};
 export function zoneCategory(group) { const g=String(group||'').toLowerCase(); return g.includes('residential')?'Residential':g.includes('commercial')?'Commercial':g.includes('industrial')?'Industrial':/community|institutional/.test(g)?'Community':'Other'; }
 export function zoningWarning(meta, now=Date.now()) { const t=Date.parse(meta?.retrieved);return !Number.isFinite(t)?'Source retrieval date unavailable.':now-t>45*86400000?'Zoning data has not been refreshed in over 45 days.':''; }
 function ringOf(r){const out=[];for(let i=0;i<r.length;i+=2)out.push(new THREE.Vector2(r[i]/10,-r[i+1]/10));return out;}
@@ -28,8 +30,8 @@ export function buildZoningGeometry(data, height=(x,z)=>ground.heightAt(x,z), dr
   return {fill:geometry(pos,colors),outline:geometry(lines,lineColors)};
 }
 export class ZoningLayer {
-  constructor(scene,refresh=()=>{}) {this.scene=scene;this.refresh=refresh;this.id='zoning';this.label='Zoning';this.swatch='#e9bb43';this.swatchStyle='background:linear-gradient(135deg,#e9bb43 0 33%,#da594c 33% 66%,#9a6bc5 66%);border:2px solid #687987';this.visible=false;this.legend=ZONE_COLORS;}
-  note(){if(this.loading)return 'Loading official City zoning…';if(this.failed)return 'Zoning unavailable — try again or consult the City';if(!this.data)return 'Colour-coded municipal zoning boundaries';return zoningWarning(this.data)||`City zoning · retrieved ${this.data.retrieved.slice(0,10)}`;}
+  constructor(scene,refresh=()=>{}) {this.scene=scene;this.refresh=refresh;this.id='zoning';this.label='Zoning';this.swatch='#E9A23B';this.swatchStyle='background:linear-gradient(135deg,#E9A23B 0 33%,#2E6F95 33% 66%,#F0604A 66%);border:2px solid #9A9A9A';this.visible=false;this.legend=ZONE_COLORS;}
+  note(){if(this.loading)return 'Loading official City zoning…';if(this.failed)return 'Zoning unavailable. Try again, or check with the City.';if(!this.data)return 'Colour-coded municipal zoning boundaries';return zoningWarning(this.data)||`City zoning${this.data.updated?` · City update ${this.data.updated.slice(0,10)}`:''} · retrieved ${this.data.retrieved.slice(0,10)}`;}
   async setVisible(on){this.visible=on;if(this.group){this.group.visible=on;return;}if(!on||this.loading)return;this.loading=true;this.failed=false;this.refresh();try{
     const res=await fetchOnce(`${import.meta.env.BASE_URL}data/zoning.json`);if(!res.ok)throw new Error('No zoning data');this.data=await res.json();if(!this.data.zones?.length)throw new Error('Empty zoning data');if(!this.visible)return;
     const {fill,outline}=buildZoningGeometry(this.data);this.group=new THREE.Group();
