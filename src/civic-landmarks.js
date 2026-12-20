@@ -1,5 +1,6 @@
 // GeoNB footprint anchors in map metres. Detail proportions estimated from
 // the Canadian Register's City Market listing and BGC's Main Club photograph.
+import {masonicTemple} from './masonic-temple.js';
 import {ShapeUtils,Vector2} from 'three';
 import {face,rgb,beam} from './landmark-mesh.js';
 import {T,LAMP_TILE,windowTile} from './building-kit.js';
@@ -26,11 +27,12 @@ export function marketBuildings(buildings){
 }
 
 const sites=[
+  {id:'masonic',count:16,anchors:[[-24,-276.6],[-18.7,-252.1],[9.4,-258.2],[-27,-290.4],[3.6,-283.2],[-2.4,-295.7]],build:masonicTemple},
   {id:'cityMarket',count:33,anchors:[[65.7,-436.5],[59,-461.8],[-23.9,-410.1],[-58.4,-430]],build:cityMarket},
   {id:'bgc',count:18,anchors:[[547.2,-972.8],[565.1,-972.4],[545.9,-1011.1],[600.8,-986.2]],build:club}
 ];
 export function civicSite({outer,holes,minX,minZ}){
-  if(holes.length||minX< -59||minX>546||minZ> -427||minZ< -1012) return;
+  if(holes.length||minX< -59||minX>546||minZ> -290||minZ< -1012) return;
   return sites.find(s=>s.count===outer.length&&s.anchors.every(([x,z])=>
     outer.some(([a,b])=>Math.hypot(x-a,z-b)<.08)));
 }
@@ -77,8 +79,8 @@ export function civicBuilding(b,pre,site,hash){
   const box=(a,u,n,f,...args)=>block(rect(a,u,n,f),...args);
   // Letter strokes in the shared material, no texture, font or extra draw call.
   function sign(name,mid,v,y,k,col){
-    const font={A:'25755',B:'65656',C:'34443',E:'74647',G:'34553',I:'72227',K:'55655',
-      M:'57755',R:'65655',T:'72222',Y:'55222'};
+    const font={A:'25755',U:'55557',B:'65656',C:'34443',E:'74647',G:'34553',I:'72227',K:'55655',
+      M:'57755',N:'57775',O:'75557',S:'34216',P:'65644',L:'44447',R:'65655',T:'72222',Y:'55222'};
     let x=mid-(4*name.length-1)*k/2;
     for(const ch of name){
       if(ch!==' ') for(let i=0;i<5;i++){
@@ -92,7 +94,7 @@ export function civicBuilding(b,pre,site,hash){
       x+=4*k;
     }
   }
-  const eave=site.build({b,pt,plan,peak:top-base+(market?4.1:0),shadow,block,box,panel,quad,wall,front,lid,sign,
+  const eave=site.build({b,pt,plan,hash,peak:top-base+(market?4.1:0),shadow,block,box,panel,quad,wall,front,lid,sign,
     shop:windowTile(T.frontage,hash>>>0),masonry:windowTile(T.masonry,hash>>>0)});
   return {eave:base+eave-(market?4.1:0),shadows};
 }
