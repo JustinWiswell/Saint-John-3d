@@ -3,6 +3,7 @@ import {villageBuildings,villageStack,villageDetails,villageHeight} from './cont
 import {church,germainSite} from './germain.js';
 import {plantingMesh,warmPlanting,quayMaterial,quayV} from './market-materials.js';
 import {shore,rockGarden,coping} from './market-shore.js';
+import {attachFinishes} from './king-finishes.js';
 import {nearbySite,backdrop} from './market-blocks.js';
 import {gatheringSpaceOverrides} from './market-plaza.js';
 import {stage,plazaDetails,gardenDetails,planting} from './waterfront.js';
@@ -1104,6 +1105,7 @@ export class World {
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrixWorld(true);
       if (bld) {
+        if(b.finishes)attachFinishes(mesh,b.finishes);
         mesh.userData.look = 'detailed';
         mesh.userData.chunk = c;
         c.detailed = true;
@@ -1897,7 +1899,7 @@ export class World {
     for (const m of c.meshes) {
       if (m.userData.look !== 'detailed') { keep.push(m); continue; }
       this.scene.remove(m);
-      m.geometry.dispose();
+      m.traverse(o=>o.geometry?.dispose());
       const i = this.buildingMeshes.indexOf(m);
       if (i >= 0) this.buildingMeshes.splice(i, 1);
     }
