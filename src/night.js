@@ -1,4 +1,6 @@
 import { curbDistance } from './sidewalks.js';
+import { VehicleLights, YardMasts, HarbourReflections } from './night-extras.js';
+import { plazaLampHeads } from './waterfront.js';
 import { Carriageways } from './carriageways.js';
 // Night: the sun sets on the app's clock (real time, or wherever the telegraph lever has taken it).
 //
@@ -141,6 +143,7 @@ const BRIDGE = [0.95, 0.88, 0.75];
 const RED = [1.0, 0.08, 0.05]; const GREEN = [0.1, 1.0, 0.35]; const WHITE = [1.0, 0.95, 0.85];
 const DECK = [0.9, 0.78, 0.55];
 const FLOOD = [1.0, 0.93, 0.8];
+const MAST_FLOOD_R = [1.0, 0.9, 0.72];
 
 // roads that get street lights, and how far apart the lights stand (m)
 const NUDGE = [0, 3, -3, 6, -6, 9, -9]; // m along the road to find a spot clear of other roads
@@ -305,6 +308,10 @@ export class NightLayer {
     this.ships = null;
     this.cranes = null;
     this.streets = null;
+    this.vehicles = null; // headlights and tail lights (night-extras.js)
+    this.yard = null; // the container yard's high masts
+    this.reflections = null; // lights on the harbour
+    this.clock = new THREE.Clock();
   }
 
   /** Everything for the time ms. Cheap when nothing changed (the usual case). */
@@ -325,6 +332,19 @@ export class NightLayer {
       this.updateShips(focus);
       this.updateCranes();
     }
+    if (ready && !this.yard && this.traffic?.terminal?.yardAreas) {
+      try { this.yard = new YardMasts(this.scene, Glows, poolMaterial, this.traffic.terminal, this.ground, this.world); } catch (err) { console.warn('No yard masts', err); this.yard = false; }
+      if (this.yard && this.reflections) this.reflections.addStatic(this.yard.heads.map(([x, y, z]) => [x, y, z, ...MAST_FLOOD_R, 2.6]), this.ground, this.traffic.seaY || 0);
+    }
+    if (this.yard) this.yard.update(lights);
+    if (ready && this.streets) {
+      this.vehicles ||= new VehicleLights(this.scene, Glows, poolMaterial);
+      this.vehicles.update(this.traffic, this.camera.position, lights);
+    }
+    if (this.reflections) {
+      const ok = lights > 0.001 && !this.world.buildingsHidden;
+      this.reflections.update(this.camera.position, this.traffic?.seaY || 0, ok ? lights : 0, this.clock.getElapsedTime(), this.ground, [this.ships, this.cranes], Math.max(litHome.value, litWork.value) / Math.max(0.05, lights));
+    }
     for (const g of [this.streets, this.ships, this.cranes]) if (g) { g.mat.uniforms.on.value = lights; g.points.visible = lights > 0.001; }
     this.pools?.update(this.camera.position, lights);
     if (this.craneFloods) { this.craneFloods.material.uniforms.on.value = lights; this.craneFloods.visible = lights > 0.001; }
@@ -334,7 +354,7 @@ export class NightLayer {
   setScale() {
     const h = this.renderer.domElement.height;
     const s = h / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
-    for (const g of [this.streets, this.ships, this.cranes]) if (g) g.mat.uniforms.scale.value = s;
+    for (const g of [this.streets, this.ships, this.cranes, this.vehicles?.glows, this.yard?.glows]) if (g) g.mat.uniforms.scale.value = s;
   }
 
   apply(n, lights, hour, elev) {
@@ -502,7 +522,23 @@ export class NightLayer {
         carry = ((carry - len) % gap + gap) % gap;
       }
     }
+    // Market Square's own lamp posts by Market Slip (waterfront.js): lit like the street lights
+    try {
+      for (const [x, y, z] of plazaLampHeads(ground)) {
+        g.add(x, y - 0.1, z, LAMP, 1.0);
+        pools.push(x, z, 9, NaN);
+        lamps++;
+      }
+    } catch (err) { console.warn('No plaza lamps', err); }
+    // the lamps near open water also shine in the harbour (night-extras.js)
+    const fixed = [];
+    for (let i = 0; i < g.size.length; i++) fixed.push([g.pos[i * 3], g.pos[i * 3 + 1], g.pos[i * 3 + 2], g.col[i * 3], g.col[i * 3 + 1], g.col[i * 3 + 2], g.size[i]]);
     g.finish();
+    try {
+      this.reflections = new HarbourReflections(this.scene);
+      this.reflections.addStatic(fixed, ground, this.traffic?.seaY || 0);
+      this.reflections.addWindows(world.blds, ground, this.traffic?.seaY || 0);
+    } catch (err) { console.warn('No harbour reflections', err); this.reflections = null; }
     this.medianCount = [...medians.values()].reduce((n, l) => n + l.length, 0);
     this.streets = g;
     this.poles = new LampPoles(this.scene, poles);

@@ -123,6 +123,7 @@ export class Terminal {
     const onRoad = obstacleTest((t.roads || []).map((r) => flatToXZ(r.p)), [], { trackClear: Math.max(3, ...(t.roads || []).map((r) => (r.w || 5) / 2 + 0.5)) });
     const blocked = (x, z, ang) => onTrack(x, z, ang) || onRoad(x, z, ang);
     let main = null;
+    this.yardAreas = []; // each stacking area's frame, for the yard's high-mast floodlights (night.js)
     areas.forEach((A, ai) => {
       const ang = (A.headingDeg * Math.PI) / 180; // along the bays, from east, anticlockwise
       const cx = A.x / 10;
@@ -135,6 +136,7 @@ export class Terminal {
       const W = blocks * blockW - 13;
       const L = bays * 13;
       if (!main) main = { ang, cx, cz, W, L };
+      this.yardAreas.push({ ang, cx, cz, W, L, blocks, blockW });
       const ca = Math.cos(ang);
       const sa = Math.sin(ang);
       // the main area's blocks (world x/z corners), for the tractors' handover bays
