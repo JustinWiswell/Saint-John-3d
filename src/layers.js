@@ -176,7 +176,7 @@ export class LayersMenu {
   }
 
   render() {
-    this.list.replaceChildren(...this.layers.map((l) => {
+    this.list.replaceChildren(...this.layers.flatMap((l) => {
       const li = document.createElement('li');
       const on = this.isOn(l);
       li.className = on ? 'on' : '';
@@ -186,7 +186,23 @@ export class LayersMenu {
       li.querySelector('b').textContent = l.label;
       li.querySelector('small').textContent = l.note();
       li.addEventListener('click', () => this.toggle(l));
-      return li;
+      if (!on || !l.choices) return li;
+      const row = document.createElement('li');
+      row.className = 'layer-choices';
+      row.setAttribute('role', 'group');
+      row.setAttribute('aria-label', l.label);
+      for (const label of Object.keys(l.choices)) {
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.textContent = label;
+        option.setAttribute('aria-pressed', String(l.selected() === label));
+        option.addEventListener('click', () => {
+          l.choose(label);
+          for (const b of row.children) b.setAttribute('aria-pressed', String(b === option));
+        });
+        row.append(option);
+      }
+      return [li, row];
     }));
     const count = this.layers.filter((l) => !l.setting && this.on.has(l.id)).length;
     this.button.dataset.count = count ? String(count) : '';

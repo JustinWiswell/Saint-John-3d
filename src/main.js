@@ -1,3 +1,5 @@
+import {reflectSlip,mirrorLayer} from './slip-reflection.js';
+import {waveLayer,updateSlip} from './slip-water.js';
 import { daylight, fundy, fundyLayer, updateWakes } from './fundy.js';
 import * as THREE from 'three';
 import { fetchOnce, fromPhone, prefetch, tidyStore } from './prefetch.js';
@@ -55,6 +57,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.Fog(SKY, 3000, 9000);
 const sky = createSky(); scene.add(sky); // blue overhead fading to haze at the horizon, a glow round the sun
+sky.layers.enable(mirrorLayer);
 const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 15000);
 
 // cool skylight from above, warm light bounced off the ground, and a warm afternoon sun
@@ -62,6 +65,7 @@ scene.add(new THREE.HemisphereLight(0xdde8f6, 0x9a8f78, 1.85));
 const sun = new THREE.DirectionalLight(0xfff1dc, 2.1);
 sun.position.copy(SUN);
 scene.add(sun);
+for(const light of scene.children)if(light.isLight)light.layers.enable(mirrorLayer);
 
 const controls = new MapControls(camera, canvas);
 controls.enableDamping = true;
@@ -899,6 +903,7 @@ $('btn-search').addEventListener('click', () => { layers.close(); if (search.ope
 
 // ---------- 🗂 Layers: extra things drawn on the map, switched on and off ----------
 const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), list: $('layers-list') });
+layers.add(waveLayer);
 layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
 // Fundy light and night are always on (the time ribbon drives them): not in Layers (Justin, Dec 18)
 const coastalLight = fundyLayer(scene, sun, sky);
@@ -1357,6 +1362,7 @@ renderer.setAnimationLoop(() => {
   const sea = Math.round(tides.levelAt(traffic.loaded ? traffic.now() : Date.now()) * 100) / 100;
   if (sea !== traffic.seaY) { traffic.seaY = sea; world.setTide(sea); }
   traffic.update(); // always running (does nothing until loaded)
+  updateSlip(world,camera.position,fundy.value);
   updateWakes(traffic, mode === 'drive' ? camera.position : controls.target);
   nightLayer.update(traffic.loaded ? traffic.now() : Date.now(), mode === 'drive' ? camera.position : controls.target);
   ugwug.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target), traffic.loaded ? traffic.now() : Date.now(), traffic.seaY || 0, tides);
@@ -1366,12 +1372,21 @@ renderer.setAnimationLoop(() => {
   }
   if (following && mode === 'map') followVehicle();
   if (following && frame % 10 === 0) updateCard();
-  renderer.render(scene, camera);
+  // Count both passes in the existing frame diagnostics.
+  const autoReset = renderer.info.autoReset;
+  if (autoReset) renderer.info.reset();
+  renderer.info.autoReset = false;
+  try {
+    reflectSlip(renderer, scene, camera);
+    renderer.render(scene, camera);
+  } finally {
+    renderer.info.autoReset = autoReset;
+  }
   if (perfStartup.firstFrameMs === null) perfStartup.firstFrameMs = Math.round(performance.now());
   if (diagnostics?.collecting) diagnostics.frame(performance.now(), idle);
 });
 // Handy for debugging from the browser console.
-window.__app = { nightLayer, trees, shadows, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
+window.__app = { reflectSlip, nightLayer, trees, shadows, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
 function openDiagnostics() {
   show('info', false);
   diagnostics ||= new PerformanceDiagnostics(window.__app, perfStartup, loadTimes);
