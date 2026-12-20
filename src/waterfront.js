@@ -198,6 +198,17 @@ export function stage(b,{base,top},ground) {
 const trees=[[1,19],[11,29],[5,46],[18,49],[48,47],[61,41],[75,19],[91,37],[77,31],
     [1,55],[10,55],[23,55],[34,55],[47,55],[56,55],[68,55],[79,55],[91,55]];
 
+// The plaza's lamp posts (plaza u, v). night.js lights them: plazaLampHeads.
+const PLAZA_LAMPS=[[-7,11],[3,14],[19,13],[32,14],[48,14],[62,14],[8,35],[23,44],[46,42],[73,43],[88,44],[68,26],[84,25]];
+/** World [x, y, z] of each plaza lamp head (where its glow and pool go at night). */
+export function plazaLampHeads(ground){
+  return PLAZA_LAMPS.map(([u,v])=>{
+    const [x,z]=plazaXZ(u+.67,v);
+    const [bx,bz]=plazaXZ(u,v);
+    return [x,ground.heightAt(bx,bz)+.28+5.0,z];
+  });
+}
+
 // Street furniture shares the existing near-only, double-sided block batch.
 export function plazaDetails(b,ground) {
   const {at,post,tape}=tools(b,ground);
@@ -231,7 +242,7 @@ export function plazaDetails(b,ground) {
     post([u-1.2,10.5,.72],[u+1.2,10.5,.72],.38,0x547334);
     for(let k=-2;k<=2;k++) disc(u+k*.45,10.5,.83,.22,.09,.23,k%2?0xf5a333:0xce3852,5);
   }
-  for(const [u,v] of [[-7,11],[3,14],[19,13],[32,14],[48,14],[62,14],[8,35],[23,44],[46,42],[73,43],[88,44],[68,26],[84,25]]){
+  for(const [u,v] of PLAZA_LAMPS){
     post([u,v,0],[u,v,5],.11,steel);
     post([u,v,4.9],[u+.94,v,5.15],.13,steel);
     post([u+.4,v,4.93],[u+.94,v,5.07],.105,light,LAMP_TILE);

@@ -1,4 +1,6 @@
 import { curbDistance } from './sidewalks.js';
+import { VehicleLights, YardMasts } from './night-extras.js';
+import { plazaLampHeads } from './waterfront.js';
 import { Carriageways } from './carriageways.js';
 // Night: the sun sets on the app's clock (real time, or wherever the telegraph lever has taken it).
 //
@@ -305,6 +307,8 @@ export class NightLayer {
     this.ships = null;
     this.cranes = null;
     this.streets = null;
+    this.vehicles = null; // headlights and tail lights (night-extras.js)
+    this.yard = null; // the container yard's high masts
   }
 
   /** Everything for the time ms. Cheap when nothing changed (the usual case). */
@@ -325,6 +329,14 @@ export class NightLayer {
       this.updateShips(focus);
       this.updateCranes();
     }
+    if (ready && !this.yard && this.traffic?.terminal?.yardAreas) {
+      try { this.yard = new YardMasts(this.scene, Glows, poolMaterial, this.traffic.terminal, this.ground, this.world); } catch (err) { console.warn('No yard masts', err); this.yard = false; }
+    }
+    if (this.yard) this.yard.update(lights);
+    if (ready && this.streets) {
+      this.vehicles ||= new VehicleLights(this.scene, Glows, poolMaterial);
+      this.vehicles.update(this.traffic, this.camera.position, lights);
+    }
     for (const g of [this.streets, this.ships, this.cranes]) if (g) { g.mat.uniforms.on.value = lights; g.points.visible = lights > 0.001; }
     this.pools?.update(this.camera.position, lights);
     if (this.craneFloods) { this.craneFloods.material.uniforms.on.value = lights; this.craneFloods.visible = lights > 0.001; }
@@ -334,7 +346,7 @@ export class NightLayer {
   setScale() {
     const h = this.renderer.domElement.height;
     const s = h / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
-    for (const g of [this.streets, this.ships, this.cranes]) if (g) g.mat.uniforms.scale.value = s;
+    for (const g of [this.streets, this.ships, this.cranes, this.vehicles?.glows, this.yard?.glows]) if (g) g.mat.uniforms.scale.value = s;
   }
 
   apply(n, lights, hour, elev) {
@@ -502,6 +514,14 @@ export class NightLayer {
         carry = ((carry - len) % gap + gap) % gap;
       }
     }
+    // Market Square's own lamp posts by Market Slip (waterfront.js): lit like the street lights
+    try {
+      for (const [x, y, z] of plazaLampHeads(ground)) {
+        g.add(x, y - 0.1, z, LAMP, 1.0);
+        pools.push(x, z, 9, NaN);
+        lamps++;
+      }
+    } catch (err) { console.warn('No plaza lamps', err); }
     g.finish();
     this.medianCount = [...medians.values()].reduce((n, l) => n + l.length, 0);
     this.streets = g;

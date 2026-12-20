@@ -1,5 +1,3 @@
-import {wetStone} from './slip-water.js';
-import {lookTime} from './look.js';
 // Local materials for Market Slip. Seeded art, generated once per session.
 import * as THREE from 'three';
 import {onGround} from './ground.js';
@@ -78,7 +76,6 @@ function plantingMaterial(){
         `#include <normal_fragment_begin>
         if(vMapUv.x<.5 || vMapUv.y>.5) normal*=faceDirection;`);
     };
-    wetStone(planting,lookTime);
   }
   return planting;
 }
@@ -149,5 +146,5 @@ export function quayMaterial(){
   const map=texture(c);
   map.wrapS=THREE.RepeatWrapping;
   quay=onGround(new THREE.MeshBasicMaterial({map,side:THREE.DoubleSide}),.001);
-  return wetStone(quay,lookTime);
+  return quay;
 }
