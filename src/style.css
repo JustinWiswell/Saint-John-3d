@@ -162,6 +162,9 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #layers-list .tg::after { content: ''; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .15s; }
 #layers-list li.on .tg { background: #2ea043; }
 #layers-list li.on .tg::after { transform: translateX(18px); }
+#layers-list li.layer-choices { border: 0; padding-top: 0; gap: 6px; }
+.layer-choices button { flex: 1; min-height: 44px; background: #eef3f6; color: #243947; border: none; border-radius: 10px; font: inherit; cursor: pointer; }
+.layer-choices button[aria-pressed=true] { background: #166771; color: white; }
 #prop-body .tag-vacant { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 999px; background: #ff8a1f; color: #fff; font-size: 12px; font-weight: 700; vertical-align: 1px; }
 
 /* the gull with the necktie (gulls.js): a comic speech bubble over its head */

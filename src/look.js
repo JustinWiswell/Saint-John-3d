@@ -1,3 +1,5 @@
+import {mirrorUniforms} from './slip-reflection.js';
+import {slipStrength,waterline,waveFunctions,slipVertex,slipFoam,slipNormal} from './slip-water.js';
 import { daylight, fundy, sterns, wakes, maxWakes, count } from './fundy.js';
 import { night, lightsOn, litHome, glowGain, glowSat, glowGLSL } from './night-state.js';
 // The natural look: a soft architectural model in real daylight.
@@ -10,8 +12,8 @@ import { night, lightsOn, litHome, glowGain, glowSat, glowGLSL } from './night-s
 // - water with moving ripples, a little sun glint and a paler sheen at low angles
 // - buildings in softer matte colours, darkened near their feet like light does in a corner
 //
-// Everything is done in the existing materials' shaders or with one small drawn texture: no
-// downloads, no extra passes, so it costs a phone almost nothing.
+// Most effects use the existing materials and a small grain texture.
+// Close views of Market Slip also use a cached reflection pass.
 import * as THREE from 'three';
 
 // Afternoon sun from the south-west, about 42 degrees up (light travels from here to the city).
@@ -210,9 +212,9 @@ const wakeFragment = /* glsl */ `
   }`;
 
 /** Water: moving ripples, a pale sheen where you look across it, a glint toward the sun. */
-export function waterLook(material, tidal = false) {
+export function waterLook(material, tidal = false, slip = false) {
   const grain = grainTexture();
-  patch(material, tidal ? 'fundy' : 'water', {
+  patch(material, slip ? 'slip' : tidal ? 'fundy' : 'water', {
     fundy, daylight, night,
     grainMap: { value: grain, glsl: 'sampler2D' },
     lookT: lookTime,
@@ -231,6 +233,7 @@ export function waterLook(material, tidal = false) {
         float swell = texture2D(grainMap, p / vec2(460.,155.) + vec2(0.,lookT * 0.006)).b;
         float chop = texture2D(grainMap, p / vec2(88.,17.) - vec2(0.,lookT * 0.023)).g;
         vec3 n = normalize(vec3((r1-r2)*0.23, 1., (chop-0.5)*0.36 + (swell-0.5)*0.19));
+        ${slip ? slipNormal : ''}
         vec3 ray = reflect(-view, n);
         float sky = 1. - smoothstep(-0.08, 0.85, ray.y);
         vec3 water = mix(vec3(0.012,0.073,0.108),vec3(0.043,0.26,0.265),clamp(swell + rip*0.32,0.,1.));
@@ -244,6 +247,7 @@ export function waterLook(material, tidal = false) {
         reflection = mix(reflection, vec3(0.035, 0.06, 0.11), night); // the night sky in the water
         diffuseColor.rgb = mix(water,reflection,0.085 + mix(0.53,0.32,daylight) * sky * sky);
         diffuseColor.rgb += vec3(1.,0.76,0.43) * (0.29*pow(glint,12.) + 1.5*pow(glint,180.));
+        ${slip ? slipFoam : ''}
         ${tidal ? wakeFragment : ''}
       } else {
       vec3 sheen = vec3(0.78, 0.86, 0.92);
@@ -259,6 +263,16 @@ export function waterLook(material, tidal = false) {
     const original = material.onBeforeCompile;
     material.onBeforeCompile = (shader, renderer) => {
       original.call(material, shader, renderer);
+      if (slip) {
+        const vary='varying vec4 vSlip; varying vec2 vGradient;\n';
+        shader.vertexShader=vary+'uniform float lookT;\n'+waveFunctions+shader.vertexShader
+          .replace('#include <project_vertex>',slipVertex+'\n#include <project_vertex>');
+        Object.assign(shader.uniforms,mirrorUniforms,{slipStrength,waterline});
+        shader.fragmentShader=vary+`uniform float slipStrength,waterline,slipMirror;
+          uniform mat4 slipProject;
+          uniform sampler2D slipMap;
+          `+shader.fragmentShader;
+      }
       Object.assign(shader.uniforms, { wakeCount: count, sterns: { value: sterns }, wakes: { value: wakes } });
       shader.fragmentShader = `uniform int wakeCount;
         uniform vec4 sterns[${maxWakes}], wakes[${maxWakes}];
