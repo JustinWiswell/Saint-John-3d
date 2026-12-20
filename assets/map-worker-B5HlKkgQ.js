@@ -39,20 +39,29 @@ vLookPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`),t.fragmentShader=t.frag
     }`)}function Ki(e,t=!1){let n=Bi();if(Hi(e,t?`fundy`:`water`,{fundy:Ei,daylight:Di,night:ji,grainMap:{value:n,glsl:`sampler2D`},lookT:Vi,sunDir:{value:Ri,glsl:`vec3`}},`
     {
       vec2 p = vLookPos.xz;
-      float r1 = texture2D(grainMap, p / 70.0 + vec2(lookT * 0.006, lookT * 0.004)).b;
-      float r2 = texture2D(grainMap, p / 31.0 - vec2(lookT * 0.009, -lookT * 0.005)).b;
-      float rip = r1 + r2 - 1.0; // about -0.5 .. 0.5
+      // Cross two trains of wind ripples over broader moving swells.
+      // Fixed world coordinates keep the surface anchored during a zoom.
+      vec2 wind = vec2(.8*p.x+.6*p.y, .8*p.y-.6*p.x);
+      float r1 = texture2D(grainMap, wind / vec2(104.,17.) + vec2(.004,.052)*lookT).b;
+      float r2 = texture2D(grainMap, p / vec2(51.,18.) + vec2(-.012,.036)*lookT).b;
+      float rip = r1 + r2 - 1.;
+      float swell = texture2D(grainMap, wind / vec2(960.,106.) + vec2(.001,.032)*lookT).b;
+      float chop = texture2D(grainMap, (wind + .32*p.yx) / vec2(330.,48.) + vec2(-.005,.038)*lookT).b;
+      float broad = texture2D(grainMap, wind / vec2(3100.,430.) + vec2(-.002,.014)*lookT).b;
+      // Keep broad highlights readable when the finer ripples mip away.
+      float d = length(cameraPosition - vLookPos);
+      float relief = mix(rip*.48 + chop-.5, swell-.5 + .32*(broad-.5), smoothstep(40.,480.,d));
+      relief = mix(relief, broad-.5, smoothstep(750.,3400.,d));
+      relief *= ${t?`1.0`:`0.64`};
       vec3 view = normalize(cameraPosition - vLookPos);
       float graze = 1.0 - clamp(view.y, 0.0, 1.0); // 0 looking straight down, 1 across the water
       if (fundy > 0.5) {
         vec2 uv = (p - vec2(7.,-2.) * lookT) / vec2(4600.,2500.);
         float bank = texture2D(grainMap, uv).r;
-        float swell = texture2D(grainMap, p / vec2(460.,155.) + vec2(0.,lookT * 0.006)).b;
-        float chop = texture2D(grainMap, p / vec2(88.,17.) - vec2(0.,lookT * 0.023)).g;
-        vec3 n = normalize(vec3((r1-r2)*0.23, 1., (chop-0.5)*0.36 + (swell-0.5)*0.19));
+        vec3 n = normalize(vec3((r1-r2)*.24-.36*relief, 1., (chop-.5)*.23+.52*relief));
         vec3 ray = reflect(-view, n);
         float sky = 1. - smoothstep(-0.08, 0.85, ray.y);
-        vec3 water = mix(vec3(0.012,0.073,0.108),vec3(0.043,0.26,0.265),clamp(swell + rip*0.32,0.,1.));
+        vec3 water = mix(vec3(0.012,0.073,0.108),vec3(0.043,0.26,0.265),clamp(.5 + (swell-.5)*.48 + rip*.22,0.,1.));
         water *= 1.16 - 0.43 * smoothstep(0.36,0.65,bank);
         vec3 reflection = mix(vec3(0.19,0.43,0.66),vec3(1.,0.81,0.63),sky);
         if (daylight > 0.5) {
@@ -63,6 +72,10 @@ vLookPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`),t.fragmentShader=t.frag
         reflection = mix(reflection, vec3(0.035, 0.06, 0.11), night); // the night sky in the water
         diffuseColor.rgb = mix(water,reflection,0.085 + mix(0.53,0.32,daylight) * sky * sky);
         diffuseColor.rgb += vec3(1.,0.76,0.43) * (0.29*pow(glint,12.) + 1.5*pow(glint,180.));
+        // Muted harbour colour with narrow glints along the wind-driven crests.
+        float grey = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(grey), .23) * (.87 + .52*relief);
+        diffuseColor.rgb += vec3(.033,.054,.066)*smoothstep(.17,.46,relief)*(1.-night);
         ${t?`
   for (int i = 0; i < 4; i++) {
     if (i >= wakeCount) break;
@@ -82,7 +95,7 @@ vLookPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`),t.fragmentShader=t.frag
       } else {
       vec3 sheen = vec3(0.78, 0.86, 0.92);
       diffuseColor.rgb = mix(diffuseColor.rgb, sheen, 0.45 * pow(graze, 3.0));
-      diffuseColor.rgb *= 1.0 + 0.16 * rip;
+      diffuseColor.rgb *= 1.0 + 0.68 * relief;
       // glint: the sun's reflection, broken up by the ripples
       vec3 n = normalize(vec3(rip * 0.35, 1.0, rip * 0.25));
       float spec = pow(max(dot(reflect(-sunDir, n), view), 0.0), 60.0) * (1.0 - night);
