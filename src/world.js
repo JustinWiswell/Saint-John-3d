@@ -1,12 +1,10 @@
-import {mirrorLayer} from './slip-reflection.js';
-import {splitSlip,waterline} from './slip-water.js';
 import {marketArch,marketLane,marketBuildings,civicSite,civicBuilding,clubGrounds,clubGarden} from './civic-landmarks.js';
 import {villageBuildings,villageStack,villageDetails,villageHeight} from './container-village.js';
 import {church,germainSite} from './germain.js';
 import {plantingMesh,warmPlanting,quayMaterial,quayV} from './market-materials.js';
 import {shore,rockGarden,coping} from './market-shore.js';
 import {nearbySite,backdrop} from './market-blocks.js';
-import {plazaUV,gatheringSpaceOverrides} from './market-plaza.js';
+import {gatheringSpaceOverrides} from './market-plaza.js';
 import {stage,plazaDetails,gardenDetails,planting} from './waterfront.js';
 import {landmarkFor,bandstand,market} from './landmarks.js';
 import {grade} from './street-fit.js';
@@ -46,8 +44,6 @@ const LAYERS = {
   terrain: { order: -11, color: 0x9fb48a },
   ground: { order: -12, color: 0x9fb48a },
   water: { order: -9, color: 0x4f86b5 },
-  slip: { order: -9, color: 0x4f86b5 },
-  slipFlat: { order: -9, color: 0x4f86b5 },
   tide: { order: -9, color: 0x4f86b5 }, // the harbour and everything below the falls: rises and falls with the tide
   land: { order: -8, color: 0x93b277 },
   park: { order: -7, color: 0x86ad6d },
@@ -254,7 +250,7 @@ function areaXZ(pts) {
   return a / 2;
 }
 
-function addFlatPolygon(b, outer, holes, y = 0, slip = null) {
+function addFlatPolygon(b, outer, holes, y = 0) {
   const shade = [204, 204, 204];
   if (outer.length < 3) return;
   const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
@@ -266,7 +262,6 @@ function addFlatPolygon(b, outer, holes, y = 0, slip = null) {
     return;
   }
   const all = contour.concat(...holeV);
-  if (slip) return splitSlip(all,tris,b,slip.near,slip.far,ground,y);
   const base = b.nv;
   for (const p of all) b.vert(p.x, y, p.y, shade);
   for (const [i, j, k] of tris) b.tri(base + i, base + j, base + k);
@@ -644,7 +639,7 @@ export class World {
     const idx = [], quay = [], quayFeet = [], edges = [];
     const TOP = [0xff, 0xff, 0xff]; // the concrete texture's own colour
     const WALL = [0xb4, 0xb6, 0xb8]; // the quay wall, in shade
-    const wallFoot = []; // track the moving tide at the foot of the wall
+    const wallFoot = []; // the wall's bottom corners: kept just above the water as the tide moves (setTide)
     const heightAt = (x, z) => ground.heightAt(x, z);
     for (const { name, pts, y } of levels) {
       const ring = areaXZ(pts) < 0 ? pts.slice().reverse() : pts;
@@ -691,12 +686,6 @@ export class World {
       geo.addGroup(0, idx.length, 0);
       geo.addGroup(idx.length, quay.length, 1);
     }
-    // Extend the local quay below troughs. Other decks retain their
-    // original offsets. The wall texture stays pinned to world heights.
-    this.slipFeet = new Set(wallFoot.filter(i=>{
-      const [u,v]=plazaUV(pos[i*3],pos[i*3+2]);
-      return u> -145 && u<0 && v> -15 && v<75;
-    }));
     this.quayFeet = quayFeet;
     geo.computeBoundingSphere();
     const mat = onGround(new THREE.MeshBasicMaterial({ vertexColors: true, map: concreteTexture(), side: THREE.DoubleSide }), 0.001);
@@ -706,7 +695,6 @@ export class World {
     mesh.updateMatrixWorld(true);
     this.scene.add(mesh);
     this.levelDecks = mesh;
-    mesh.layers.enable(mirrorLayer);
     this.wallFoot = wallFoot;
     // Market Slip's coping and timber piles (market-shore.js)
     const b = new GeoBuilder(true, true);
@@ -718,7 +706,6 @@ export class World {
       fend.updateMatrixWorld(true);
       this.scene.add(fend);
       this.quayFenders = fend;
-      fend.layers.enable(mirrorLayer);
     }
     this.addBoardwalks(levels);
   }
@@ -796,7 +783,6 @@ export class World {
   setTide(y) {
     if (this.tideY === y) return;
     this.tideY = y;
-    waterline.value = y;
     for (const m of this.tideMeshes || []) {
       m.matrix.makeTranslation(0, y, 0);
       m.matrixWorldNeedsUpdate = true;
@@ -804,14 +790,13 @@ export class World {
     const d = this.levelDecks;
     if (d && this.wallFoot?.length) {
       const pos = d.geometry.attributes.position;
-      const footHeight = v => y + (this.slipFeet?.has(v) ? -0.45 : 0.2);
       if (this.quayFeet?.length) {
         // the quay texture is pinned to world heights: the foot's v follows it down and up
         const uv = d.geometry.attributes.uv;
-        for (const v of this.quayFeet) uv.setY(v, quayV(footHeight(v)));
+        for (const v of this.quayFeet) uv.setY(v, quayV(y + 0.2));
         uv.needsUpdate = true;
       }
-      for (const v of this.wallFoot) pos.setY(v, footHeight(v));
+      for (const v of this.wallFoot) pos.setY(v, y + 0.2);
       pos.needsUpdate = true;
     }
   }
@@ -826,20 +811,19 @@ export class World {
   material(layer) {
     if (!this.materials[layer]) {
       // vertex colours carry the hill shading (1 = flat ground in full light)
-      const tidal = layer === 'tide' || layer === 'slip' || layer === 'slipFlat';
-      const solid = layer === 'slip' || layer === 'slipFlat' || layer === 'terrain' || layer === 'ground' || layer === 'bridge' || layer === 'barrier';
+      const solid = layer === 'terrain' || layer === 'ground' || layer === 'bridge' || layer === 'barrier';
       const m = new THREE.MeshBasicMaterial({ color: LAYERS[layer].color, vertexColors: layer !== 'ground', side: THREE.DoubleSide, depthWrite: solid });
       // vertex colours hold shade / 1.25 (room for sunlit slopes), so the colour is 1.25x
       if (layer !== 'ground') m.color.multiplyScalar(1.25);
-      // Keep tidal depth bias small so exposed mud flats show at low tide.
+      // the tidal water barely: it is flat, and the mud flats just above it at low tide must show
       // the ground's own colours (grass, rock, shore) are in its vertex colours (addTerrain)
       if (layer === 'terrain') m.color.set(0xffffff).multiplyScalar(1.25);
-      this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, tidal ? 0.0003 : layer === 'bridge' || layer === 'barrier' || layer === 'deckmark' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
+      this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'tide' ? 0.0003 : layer === 'bridge' || layer === 'barrier' || layer === 'deckmark' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
       // the natural look (src/look.js): grain on grass and ground, treetops in the woods, moving water
       if (layer === 'sidewalk') finishPaving(this.materials[layer]);
       if (layer === 'terrain' || layer === 'land' || layer === 'park' || layer === 'scrub' || layer === 'pitch') groundGrain(this.materials[layer], layer === 'pitch' ? 0.5 : 1, layer === 'land' || layer === 'terrain');
       else if (layer === 'wood') canopyGrain(this.materials[layer]);
-      else if (layer === 'water' || tidal) waterLook(this.materials[layer], tidal, layer === 'slip');
+      else if (layer === 'water' || layer === 'tide') waterLook(this.materials[layer], layer === 'tide');
     }
     return this.materials[layer];
   }
@@ -1124,16 +1108,8 @@ export class World {
         mesh.userData.chunk = c;
         c.detailed = true;
         this.buildingMeshes.push(mesh);
-        mesh.layers.enable(mirrorLayer);
       }
-      if (layer === 'slip') {
-        this.slipMesh=mesh;
-        mesh.name='Market Slip waves';
-        mesh.visible=false;
-        mesh.geometry.boundingSphere.radius+=.4;
-      }
-      if (layer === 'slipFlat') this.slipFlat=mesh;
-      if (layer === 'tide' || layer === 'slip' || layer === 'slipFlat') (this.tideMeshes ||= []).push(mesh);
+      if (layer === 'tide') (this.tideMeshes ||= []).push(mesh);
       this.scene.add(mesh);
       c.meshes.push(mesh);
       if (this.buildingsLoading || this.uploading) (this.toUpload ||= []).push(mesh);
@@ -1269,12 +1245,7 @@ export class World {
     // big areas (sea, river) are never hidden by distance
     const big = maxX - minX > CHUNK || maxZ - minZ > CHUNK;
     const b = this.builder(cx, cz, layer, big);
-    // Only split flat tidal polygons overlapping the Market Slip pilot.
-    if (layer==='tide' && ground.ready && !item.d && minX< -345 && maxX> -465 && minZ< -215 && maxZ> -300) {
-      return addFlatPolygon(b,outer,holes,item.y||0,{
-        near:this.builder(0,0,'slip',true),far:this.builder(0,0,'slipFlat',true)
-      });
-    }
+    // water lies flat at its own level (lakes above the sea); streams and everything else lie on the ground
     if (!ground.ready || ((layer === 'water' || layer === 'tide') && !item.d)) addFlatPolygon(b, outer, holes, item.y || 0);
     else this.addDraped(b, outer, holes, LIFT[layer] ?? 0.05);
   }
@@ -1880,7 +1851,6 @@ export class World {
       mesh.updateMatrixWorld(true);
       this.scene.add(mesh);
       c.detailMesh = mesh;
-      mesh.traverse(o=>o.layers.enable(mirrorLayer));
     }
   }
 
@@ -1991,7 +1961,6 @@ export class World {
         c.meshes.push(mesh);
         this.basicMeshes.push(mesh);
         this.buildingMeshes.push(mesh);
-        mesh.layers.enable(mirrorLayer);
         // sent to the graphics chip a few blocks at a time: one hand-over per block cost more
         // than the sending itself
         mesh.visible = false; // until sent
