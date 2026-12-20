@@ -1,3 +1,4 @@
+import {marketArch,marketLane,marketBuildings,civicSite,civicBuilding,clubGrounds,clubGarden} from './civic-landmarks.js';
 import {villageBuildings,villageStack,villageDetails,villageHeight} from './container-village.js';
 import {church,germainSite} from './germain.js';
 import {plantingMesh,quayMaterial,quayV} from './market-materials.js';
@@ -900,7 +901,7 @@ export class World {
     }
     this.bridgeRoads = [];
 
-    const blds = villageBuildings(data.buildings || []);
+    const blds = marketBuildings(villageBuildings(data.buildings || []));
     this.blds = blds;
     this.plazaSites=gatheringSpaceOverrides(blds);
     this.look = 'detailed';
@@ -1643,16 +1644,26 @@ export class World {
         roof: item.r, lift, divided: !!pre.houses, core: 'brick' }) : null;
     const facade = plan && { plan, clearance: this.walkClearance, nearest: (x, z) => this.nearestRoad(x, z, 27, 25),
       terrain: (x, z) => ground.heightAt(x, z) };
+    const civic=civicSite(pre);
     const sanctuary=germainSite(pre);
-    const landmark=sanctuary?.id || landmarkFor(pre);
+    const landmark=civic?.id || sanctuary?.id || landmarkFor(pre);
     const neighbour=nearbySite(pre);
     const kit = item.village ? villageStack(b,item.village)
+      : civic ? civicBuilding(b,pre,civic,hash)
       : sanctuary ? church(b,pre,sanctuary)
       : neighbour ? backdrop(b,pre,neighbour,hash)
       : landmark==='bandstand' ? bandstand(b,pre,ground)
       : landmark==='market' ? market(b,pre)
       : landmark==='stage' ? stage(b,pre,ground)
       : addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift, roofBase: pre.roofBase });
+    if(civic?.id==='cityMarket'){
+      marketLane(b,ground);
+      marketArch(b,ground);
+    }
+    if(civic?.id==='bgc'){
+      clubGrounds(b,ground);
+      (this.chunk(cx,cz).details ||= []).push({club:true});
+    }
     if(item.village?.n===0) (this.chunk(cx,cz).details ||= []).push({village:true});
     if(landmark==='stage') {
       shore(b,ground);
@@ -1812,10 +1823,14 @@ export class World {
       let plants;
       for (const h of c.details) {
         if(h.village) villageDetails(b,ground);
+        else if(h.club) {
+          plants ||= new GeoBuilder(true,true,false);
+          clubGarden(b,plants,ground);
+        }
         else if(h.plaza) {
           plazaDetails(b,ground);
           gardenDetails(b,ground);
-          plants=new GeoBuilder(true,true,false);
+          plants ||= new GeoBuilder(true,true,false);
           rockGarden(plants,ground);
           planting(plants,ground);
         }

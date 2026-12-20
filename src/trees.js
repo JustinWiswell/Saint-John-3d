@@ -257,6 +257,8 @@ export class Trees {
           const pz = gz + (rnd() - 0.5) * step * 0.9;
           const pick = rnd(); const size = rnd(); const shade = rnd(); const rank = rnd();
           if ((this.world.plazaSites?.size && onPlaza(px,pz)) || !pointInFlat(px, pz, a.ring)) continue;
+          // Keep the BGC court and its hoop clear of procedural park trees.
+          if (px > 588 && px < 603 && pz > -971 && pz < -953) continue;
           if (this.world.hitsBuilding(px, pz, 4) || this.offStreet(px, pz)) continue;
           if (ground.levelAt(px, pz) != null) continue; // not on the wharves' concrete decks
           const y = ground.heightAt(px, pz);
