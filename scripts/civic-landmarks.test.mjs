@@ -25,6 +25,8 @@ test('market is north of the King Street parcels with a raised crossing only at 
   assert.deepEqual(marketBuildings([king]),[king]);
 });
 const records=[
+  ['feelGood',17.4,[-638,2833,-635,2819,-609,2707,-410,2752,-439,2879]],
+  ['masonic',21.8,[-270,2904,-267,2890,-240,2766,-187,2521,94,2582,47,2799,94,2809,86,2843,36,2832,32,2849,1,2842,-9,2891,38,2901,34,2918,-13,2908,-24,2957]],
   ['cityMarket',market.z,market.p],
   ['bgc',10.7,[5459,10111,5452,9788,5473,9787,5472,9728,5651,9724,5650,9696,5776,9693,5777,9722,5911,9719,5912,9763,6006,9761,6008,9862,5965,9863,5967,9950,5916,9951,5919,10077,5688,10082,5689,10106]]
 ];
@@ -49,7 +51,8 @@ for(const [id,height,ring] of records){
     assert.ok(indices.every(i=>Number.isInteger(i)&&i>=0&&i<b.nv));
     assert.ok(vertices.every(v=>v.flat().every(Number.isFinite)&&v[6]<=255));
     assert.ok(Math.abs(Math.max(...vertices.map(p=>p[1]))-pre.top)<.001);
-    assert.ok(shadows.length>=2);
+    if(id==='feelGood') assert.equal(shadows.length,1);
+    else assert.ok(shadows.length>=2);
     function inside([x,,z]){
       let hit=false;
       for(let i=0;i<outer.length;i++){
