@@ -103,6 +103,33 @@ export function inferCall(v, now) {
 }
 
 /**
+ * Booked ships heard out at sea on their way in: the arrival comes from where AIS heard the ship
+ * and how fast it was going (inferCall: the rest of the run plus about an hour of pilotage), not
+ * from a plan made days before. The stay keeps its booked length. Pilot-board times are firmer
+ * still and are kept, and so are ships already in. Only a recent sighting (12 h) heading in, with
+ * an arrival still ahead and within 3 days of the booking (else it's another voyage), counts.
+ * The ship's own AIS ETA isn't used: crews type it by hand and it's often days or months old
+ * (Dec 18: IRVING HAZELNUT "04-06", MARI GALAXY "12-16" while still at anchor on the 18th).
+ */
+export function aisArrivals(calls, vessels, now) {
+  for (const c of calls) {
+    if (c.pilot || c.open || !(c.arrive > now)) continue;
+    const v = Object.values(vessels).find((x) => x.name && sameShip(x.name, c.name));
+    // (its AIS destination often names the port after this one: LIVORNO EXPRESS said Montreal and
+    // CMA CGM HOMERE New York on their way here, Dec 2026; the booking already says it's coming)
+    const ais = v && inferCall({ ...v, dest: 'SAINT JOHN' }, now);
+    if (!ais || ais.heardIn || !ais.heardAt || !(ais.heard > now - 12 * HOUR) || !(ais.arrive > now)) continue;
+    if (Math.abs(ais.arrive - c.arrive) > 3 * 24 * HOUR) continue;
+    const shift = ais.arrive - c.arrive;
+    Object.assign(c, {
+      arrive: ais.arrive, depart: c.depart + shift, booked: c.booked ?? c.arrive,
+      etaFrom: 'ais', heardAt: ais.heardAt, heard: ais.heard,
+    });
+  }
+  return calls;
+}
+
+/**
  * One visit, one berth: a ship's calls that follow on from each other (less than 3 hours
  * between, and not a pilot-booked shift to another berth) are joined into one stay. Two sources
  * can split a visit (DP World's times, the pilot board's sailing), and each piece could land at a
@@ -125,7 +152,7 @@ export function joinVisits(calls, same = sameShip) {
  * wasAt(call) = the berth this visit had last time (the job runs every 15 minutes): a ship
  * keeps it for the whole stay instead of being re-placed each run.
  */
-export function assignBerths(calls, berths, heard = () => false, wasAt = () => null) {
+export function assignBerths(calls, berths, heard = () => false, wasAt = () => null, aisAt = () => null) {
   // a container ship only ever goes to the container terminal (it can't work cargo elsewhere)
   const order = { tanker: ['tanker'], cargo: ['cargo', 'bulk', 'container'], container: ['container'], bulk: ['bulk', 'cargo'] };
   const taken = new Map();
@@ -134,7 +161,9 @@ export function assignBerths(calls, berths, heard = () => false, wasAt = () => n
   // (pilot jobs), then the rest, each by arrival time
   // (ships already given a berth on an earlier run keep it, so they go first of all)
   const was = new Map(calls.map((c) => [c, wasAt(c)]));
-  const sorted = [...calls].sort((a, b) => (!was.get(a) - !was.get(b)) || (heard(b.name) - heard(a.name)) || (!a.berth - !b.berth) || a.arrive - b.arrive);
+  // (ships AIS heard lying at a berth go before all of those: that's where they really are)
+  const moored = new Map(calls.map((c) => [c, aisAt(c)]));
+  const sorted = [...calls].sort((a, b) => (!moored.get(a) - !moored.get(b)) || (!was.get(a) - !was.get(b)) || (heard(b.name) - heard(a.name)) || (!a.berth - !b.berth) || a.arrive - b.arrive);
   for (const c of sorted) {
     if (c.berth === 'skip') continue; // outside the map (Canaport, anchorage)
     const ok = new Set(berths.filter((b) => b.ships && b.ships !== 'cruise').map((b) => b.id));
@@ -144,7 +173,11 @@ export function assignBerths(calls, berths, heard = () => false, wasAt = () => n
     // (the board says only "Berth 8" for both container berths)
     const prevId = was.get(c);
     const keep = prevId && ok.has(prevId) && (!c.berth || kindOfBerth(prevId) === kindOfBerth(c.berth)) ? [prevId] : [];
-    const ids = [...keep, ...(c.berth ? [c.berth] : []), ...(order[c.kind] || order.cargo).flatMap((k) => berths.filter((b) => b.ships === k).map((b) => b.id))];
+    // where AIS heard the ship lying still (Dec 13: CMA CGM HOMERE lay at the north container berth
+    // while "Berth 8" and the last run's pick had it at the south one): that berth comes first
+    const seen = moored.get(c);
+    const here = seen && ok.has(seen) && (!c.berth || kindOfBerth(seen) === kindOfBerth(c.berth)) ? [seen] : [];
+    const ids = [...here, ...keep, ...(c.berth ? [c.berth] : []), ...(order[c.kind] || order.cargo).flatMap((k) => berths.filter((b) => b.ships === k).map((b) => b.id))];
     const gap = 2 * HOUR;
     const id = ids.find((b) => !(taken.get(b) || []).some((o) => c.arrive < o.depart + gap && o.arrive < c.depart + gap));
     if (!id) continue;
@@ -153,6 +186,26 @@ export function assignBerths(calls, berths, heard = () => false, wasAt = () => n
     out.push({ ...c, berth: id });
   }
   return out;
+}
+
+/**
+ * The berth a vessel lay at between from and to (ms): the one nearest the middle of its still
+ * reports (sog under 0.6 kn), if within within metres; else null. With only one or two still
+ * reports it must be closer (150 m), so a ship slowing past a berth isn't put there.
+ */
+export function mooredAt(v, berths, from, to, within = 250) {
+  const still = (v.fixes || []).filter(([t, , , sog]) => t >= from && t <= to && sog != null && sog < 0.6);
+  if (!still.length) return null;
+  if (still.length < 3) within = Math.min(within, 150);
+  const med = (k) => { const o = still.map((f) => f[k]).sort((a, b) => a - b); return o[o.length >> 1]; };
+  const lat = med(1); const lon = med(2);
+  let best = null;
+  for (const b of berths) {
+    if (!b.ships || b.lat == null) continue;
+    const d = Math.hypot((b.lat - lat) * 111132, (b.lon - lon) * 111320 * Math.cos((lat * Math.PI) / 180));
+    if (d < within && (!best || d < best.d)) best = { id: b.id, d };
+  }
+  return best?.id || null;
 }
 
 /**
@@ -196,7 +249,7 @@ export function merge(vessels, features, now) {
  * pilot: { jobs: parsed page rows, or null if the page couldn't be read; mapping: berth text -> id }.
  * Pilot jobs win: a ship on the pilot board isn't also placed from the AIS guess.
  */
-export function buildState(prev, features, berths, now, ok = true, pilot = {}, dp = null, report = null) {
+export function buildState(prev, features, berths, now, ok = true, pilot = {}, dp = null, report = null, tracks = null) {
   const vessels = merge({ ...(prev.vessels || {}) }, ok ? features : [], now);
   const pilotOk = Array.isArray(pilot.jobs);
   const jobs = rememberJobs(prev.pilotJobs || [], pilotOk ? pilot.jobs : [], now);
@@ -224,6 +277,7 @@ export function buildState(prev, features, berths, now, ok = true, pilot = {}, d
     const left = v && leftAt(v, c.arrive);
     if (left) Object.assign(c, { depart: Math.max(c.arrive + HOUR, left), open: false, left: true });
   }
+  aisArrivals([...dpCalls, ...pilotCalls], vessels, now);
   const known = [...dpCalls, ...pilotCalls].map((c) => c.name);
   const aisCalls = Object.values(vessels).map((v) => inferCall(v, now))
     .filter((c) => c && !known.some((n) => sameShip(n, c.name)));
@@ -247,11 +301,22 @@ export function buildState(prev, features, berths, now, ok = true, pilot = {}, d
   // due Dec 11, still listed on Dec 13 and pushed to "in an hour" each run): heard leaving since = gone
   const gone = (c) => c.report && !c.open && Number.isFinite(c.eta) && c.eta < now
     && Object.values(vessels).some((v) => v.name && sameShip(v.name, c.name) && leftAt(v, c.eta - 12 * HOUR));
-  const calls = assignBerths(joinVisits([...dpCalls, ...pilotCalls, ...aisCalls]).filter((c) => c.depart > now - 6 * HOUR && !service(c) && !gone(c)), berths, heard, wasAt).map((c) => ({
+  // (with the receiver's full tracks where we have them: this job only keeps one report a run, and
+  // GitHub runs it every few hours at times, so MSC ZONDA III, lying at the north berth since 09:06Z
+  // Dec 14, had one still report by the 10:02Z run and stayed at the south berth all day)
+  const aisAt = (c) => {
+    const v = Object.values(vessels).find((x) => x.name && sameShip(x.name, c.name));
+    if (!v) return null;
+    const more = tracks?.get(Number(v.mmsi)) || [];
+    const fixes = more.length ? [...v.fixes, ...more].sort((a, b) => a[0] - b[0]) : v.fixes;
+    return mooredAt({ fixes }, berths, c.arrive - 6 * HOUR, Math.min(now, c.depart + 6 * HOUR));
+  };
+  const calls = assignBerths(joinVisits([...dpCalls, ...pilotCalls, ...aisCalls]).filter((c) => c.depart > now - 6 * HOUR && !service(c) && !gone(c)), berths, heard, wasAt, aisAt).map((c) => ({
     ...c,
     arrive: new Date(c.arrive).toISOString(),
     depart: new Date(c.depart).toISOString(),
     heard: c.heard ? new Date(c.heard).toISOString() : undefined,
+    booked: c.booked ? new Date(c.booked).toISOString() : undefined,
     // gross tonnage from the pilot board, so the app can size ships it has no dimensions for
     grt: c.grt || jobs.find((j) => j.grt && sameShip(j.name, c.name))?.grt || undefined,
   }));
@@ -293,7 +358,28 @@ export function sizesToLookUp(prevList = [], calls, known = {}, now = Date.now()
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function main([prevFile, outFile, dpFile, reportFile]) {
+/**
+ * The harbour receiver's tracks from scripts/ais-snapshot.mjs's ais.json, as
+ * Map(mmsi -> [[t, lat, lon, sog, cog], ...]) like the remembered vessels' fixes.
+ */
+export function trackFixes(ais) {
+  const out = new Map();
+  for (const [mmsi, tr] of ais?.tracks || []) {
+    const f = tr?.type === 'FeatureCollection' ? tr.features?.[0] : tr;
+    const p = f?.properties || {};
+    const g = f?.geometry;
+    const c = g?.type === 'Point' ? [g.coordinates] : g?.coordinates || [];
+    const fixes = [];
+    c.forEach(([lon, lat], i) => {
+      const t = Date.parse(p.times?.[i]);
+      if (Number.isFinite(t) && Number.isFinite(lat) && Number.isFinite(lon)) fixes.push([t, lat, lon, p.sog?.[i] ?? null, p.cog?.[i] ?? null]);
+    });
+    if (fixes.length) out.set(Number(mmsi), fixes);
+  }
+  return out;
+}
+
+async function main([prevFile, outFile, dpFile, reportFile, aisFile]) {
   const prev = prevFile && existsSync(prevFile) ? JSON.parse(readFileSync(prevFile, 'utf8') || '{}') : {};
   const cfg = JSON.parse(readFileSync(new URL('../traffic.config.json', import.meta.url), 'utf8'));
   const berths = cfg.harbour.berths;
@@ -327,7 +413,12 @@ async function main([prevFile, outFile, dpFile, reportFile]) {
   if (reportFile && existsSync(reportFile)) {
     try { report = JSON.parse(readFileSync(reportFile, 'utf8')); } catch { report = null; }
   }
-  const state = buildState(prev, features, berths, Date.now(), ok, { jobs, mapping: cfg.harbour.pilotBerths || {} }, dp, report);
+  // the harbour receiver's last day of tracks (ais-snapshot.mjs, run just before): where ships lie
+  let tracks = null;
+  if (aisFile && existsSync(aisFile)) {
+    try { tracks = trackFixes(JSON.parse(readFileSync(aisFile, 'utf8'))); } catch { tracks = null; }
+  }
+  const state = buildState(prev, features, berths, Date.now(), ok, { jobs, mapping: cfg.harbour.pilotBerths || {} }, dp, report, tracks);
   state.needsSize = sizesToLookUp(prev.needsSize, state.calls, cfg.harbour.shipSizes || {});
   if (state.needsSize.length) console.log(`Ships to look up (no real size in harbour.shipSizes yet): ${state.needsSize.map((n) => n.name).join(', ')}`);
   mkdirSync(dirname(outFile), { recursive: true });

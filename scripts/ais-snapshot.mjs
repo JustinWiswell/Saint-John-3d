@@ -22,7 +22,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const GAP_MS = 700;
 let nextAt = 0;
 
-async function get(path, tries = 4) {
+export async function get(path, tries = 4) {
   for (let k = 0; ; k++) {
     const wait = nextAt - Date.now();
     nextAt = Math.max(Date.now(), nextAt) + GAP_MS;

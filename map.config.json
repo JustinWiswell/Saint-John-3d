@@ -51,6 +51,50 @@
       "comment": "Dec 7: Justin wants the terminal to be one level concrete deck from the quay edge back past the warehouses, front and back. The lidar (2015-2018) predates the rebuilt terminal, so it still has the old slips, a gravel pile and harbour water where the quay is. The first and last points are the ends of the crane quay edge (the line the container ships lie along); Dec 11: past the south berth the edge bends about 12 degrees west at the kink by the light-blue cranes and runs straight to the north tip corner, as in the September 2025 Service New Brunswick aerial photo and where the ship LIVORNO EXPRESS lay on AIS (Justin: the real ship overlapped the concrete when the edge ran straight on from the south berth's line; same line as the north berth's quayLine in traffic.config.json); then it follows the shore round the pier, past the far sides of the north warehouses (Justin, Dec 7); the west side of the yard follows the container yard's edge (clearAreas), keeping off AIM's property and its big warehouse. Height: the usual height of the dry yard inside (about 5 m), unless a level (metres) is given.",
       "surface": "concrete",
       "polygon": [[45.265151, -66.066359], [45.265995, -66.067247], [45.268021, -66.07051], [45.267926, -66.071252], [45.268089, -66.071764], [45.268227, -66.072732], [45.268226, -66.074118], [45.267931, -66.074713], [45.267301, -66.074909], [45.266857, -66.074718], [45.266389, -66.074296], [45.264601, -66.07417], [45.264241, -66.070959], [45.263746, -66.069583], [45.260714, -66.067939], [45.260066, -66.067697], [45.259364, -66.065811], [45.260354, -66.062459], [45.26071, -66.061684]]
+    },
+    {
+      "name": "Long Wharf wharf",
+      "comment": "Dec 13: Justin wants Long Wharf and the uptown waterfront capped with a proper concrete wharf and boardwalk, not the natural shore slope. Each wharf's water edge is traced from the 2 m NRCan lidar (where the ground crosses 1 m between the deck and the harbour floor), so the quay wall stands where the real one does; level = the lidar's height of the wharf top (metres above mean water). Long Wharf's top is low (about 4.8 m; the highest tides reach about 4.2 m), as on the real wharf. It wraps round the head of Market Slip.",
+      "surface": "concrete",
+      "level": 4.8,
+      "polygon": [[45.272969, -66.071621], [45.272538, -66.071583], [45.27251, -66.071621], [45.272402, -66.071597], [45.271691, -66.071553], [45.271585, -66.071526], [45.271484, -66.071423], [45.27122, -66.071036], [45.27119, -66.070975], [45.271175, -66.070856], [45.271119, -66.070769], [45.271091, -66.070747], [45.271082, -66.07071], [45.271005, -66.070596], [45.271017, -66.070577], [45.271001, -66.070555], [45.271544, -66.069808], [45.271632, -66.069665], [45.271652, -66.069585], [45.271698, -66.069583], [45.271764, -66.069516], [45.272458, -66.068548], [45.272542, -66.068451], [45.272775, -66.06813], [45.27282, -66.068088], [45.272872, -66.068056], [45.272926, -66.06805], [45.273283, -66.068127], [45.273324, -66.068048], [45.273373, -66.068089], [45.273402, -66.068152], [45.273563, -66.068164], [45.273589, -66.068183], [45.273776, -66.068228], [45.274365, -66.068337], [45.274392, -66.06834], [45.274422, -66.068305], [45.274449, -66.068297], [45.274475, -66.068318], [45.274507, -66.068314], [45.274542, -66.067997], [45.274552, -66.067976], [45.274638, -66.067967], [45.274648, -66.067946], [45.274736, -66.067646], [45.274745, -66.067545], [45.274661, -66.067408], [45.274481, -66.067227], [45.274392, -66.067208], [45.274248, -66.067209], [45.274247, -66.067225], [45.274247, -66.066881], [45.274904, -66.066817], [45.275039, -66.067646], [45.274724, -66.06892], [45.274472, -66.069685], [45.273644, -66.071469]]
+    },
+    {
+      "name": "Market Slip east",
+      "comment": "The lower stretch on the east side of Market Slip, beside the slip head (about 6.1 m on the lidar).",
+      "surface": "concrete",
+      "level": 6.1,
+      "polygon": [[45.27425, -66.067209], [45.274089, -66.067177], [45.273884, -66.067052], [45.273869, -66.067085], [45.273869, -66.066473], [45.274247, -66.066473]]
+    },
+    {
+      "name": "Market Square",
+      "comment": "Market Square's Harbour Passage boardwalk along Market Slip and the harbour (about 8.6 m on the lidar): a timber boardwalk (boardwalk: its width in metres) with a railing along the water edge.",
+      "surface": "concrete",
+      "level": 8.6,
+      "boardwalk": 6,
+      "polygon": [[45.273872, -66.067047], [45.273783, -66.067029], [45.27362, -66.06703], [45.27305, -66.06692], [45.27297, -66.066815], [45.272789, -66.066453], [45.272733, -66.06652], [45.272759, -66.066423], [45.272646, -66.066386], [45.272538, -66.066337], [45.272513, -66.066312], [45.272406, -66.066045], [45.272378, -66.066007], [45.272361, -66.065906], [45.272384, -66.065887], [45.27267, -66.065837], [45.272728, -66.066026], [45.273137, -66.066422], [45.273239, -66.066557], [45.273638, -66.066643], [45.273898, -66.066679]]
+    },
+    {
+      "name": "Market Square east",
+      "comment": "The boardwalk east of Market Square, stepping down to about 7.6 m on the lidar, to the little cove by Pugsley.",
+      "surface": "concrete",
+      "level": 7.6,
+      "boardwalk": 6,
+      "polygon": [[45.272354, -66.065878], [45.272443, -66.065346], [45.272475, -66.065332], [45.272489, -66.065258], [45.272462, -66.065221], [45.272476, -66.0652], [45.272519, -66.064993], [45.272542, -66.064791], [45.272568, -66.064773], [45.272573, -66.06474], [45.272855, -66.064826], [45.272799, -66.065193], [45.272727, -66.065575], [45.27267, -66.065837]]
+    },
+    {
+      "name": "Pugsley wharf",
+      "comment": "Pugsley A/B wharf, the pier south of Market Square (about 7.3 m).",
+      "surface": "concrete",
+      "level": 7.3,
+      "polygon": [[45.272331, -66.06464], [45.272241, -66.064655], [45.272233, -66.064678], [45.272093, -66.065455], [45.272044, -66.065498], [45.270988, -66.064188], [45.270953, -66.064139], [45.270943, -66.064058], [45.27106, -66.063337], [45.271044, -66.063176], [45.27109, -66.063164], [45.271109, -66.063013], [45.271125, -66.063007], [45.27135, -66.063186], [45.2718, -66.063339], [45.272294, -66.063415], [45.272357, -66.064562]]
+    },
+    {
+      "name": "Water Street wharf",
+      "comment": "The wharf along Water Street: Pugsley C, the Marco Polo and Diamond Jubilee cruise terminals, to Reed's Point (about 5 m), with the small jetty off Pugsley's south side.",
+      "surface": "concrete",
+      "level": 5.0,
+      "polygon": [[45.271125, -66.063007], [45.2709, -66.062829], [45.270738, -66.063695], [45.270684, -66.06367], [45.270702, -66.063402], [45.270532, -66.063361], [45.270355, -66.063252], [45.270141, -66.063221], [45.270109, -66.063167], [45.269893, -66.063141], [45.269834, -66.063225], [45.26979, -66.063048], [45.269675, -66.063029], [45.269612, -66.063146], [45.269591, -66.062979], [45.269486, -66.062942], [45.269429, -66.063037], [45.269431, -66.062939], [45.269401, -66.062903], [45.268212, -66.06248], [45.268099, -66.062475], [45.267778, -66.062323], [45.267351, -66.062185], [45.266367, -66.061439], [45.266257, -66.061424], [45.266196, -66.061318], [45.266027, -66.061222], [45.26596, -66.061131], [45.265428, -66.060731], [45.264209, -66.058993], [45.264162, -66.058915], [45.264196, -66.058853], [45.264497, -66.058572], [45.264768, -66.05916], [45.265204, -66.059751], [45.265456, -66.060048], [45.265833, -66.060465], [45.266427, -66.060946], [45.266697, -66.061073], [45.267227, -66.061512], [45.267819, -66.06181], [45.268126, -66.061934], [45.268387, -66.062057], [45.268925, -66.062248], [45.269384, -66.062443], [45.269794, -66.06262], [45.270313, -66.06268], [45.27053, -66.062763], [45.270701, -66.062883], [45.27072, -66.062549], [45.271062, -66.062701]]
     }
   ],
   "clearAreas": [

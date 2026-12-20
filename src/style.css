@@ -13,7 +13,15 @@ button.round { width: 44px; height: 44px; padding: 0; border-radius: 50%; font-w
 .card p { line-height: 1.4; }
 .card .small { font-size: 13px; color: #556; }
 .bar { height: 8px; background: #e3e8ef; border-radius: 4px; overflow: hidden; }
-#loading-bar { height: 100%; width: 0; background: #1f6feb; transition: width .2s; }
+/* the loading screen: a ring that fills as the map is made, with what's happening under it */
+.card.loader { text-align: center; max-width: 320px; }
+.loader .ring { position: relative; width: 150px; height: 150px; margin: 14px auto 6px; }
+.loader svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.loader circle { fill: none; stroke-width: 9; }
+.loader .track { stroke: #e3e8ef; }
+.loader .fill { stroke: #1f6feb; stroke-linecap: round; stroke-dasharray: 326.73; stroke-dashoffset: 326.73; transition: stroke-dashoffset .35s ease-out; }
+#loading-pct { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; color: #1f2a37; }
+#loading-label { min-height: 2.8em; margin: 6px 0 0; color: #445; }
 
 .topbar { position: fixed; top: calc(env(safe-area-inset-top) + 10px); left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; pointer-events: none; }
 .topbar > * { pointer-events: auto; }
@@ -73,27 +81,27 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #time-bar { width: max-content; max-width: calc(100vw - 24px); background: none !important; box-shadow: none !important; padding: 0 !important; }
 /* everything floats on the map: dark glass pills with white text */
 #time-bar button { background: rgba(16,22,32,.55) !important; color: #fff !important; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.25) !important; border-radius: 999px !important; }
-/* Ship's telegraph */
-#telegraph { width: 150px; line-height: 0; filter: drop-shadow(0 1px 3px rgba(0,0,0,.3)); }
-#telegraph .telegraph { width: 100%; height: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; overflow: visible; }
-#telegraph .telegraph.held { cursor: grabbing; }
-#telegraph .telegraph.held .lever { filter: drop-shadow(0 0 4px rgba(255,196,0,.9)); }
+/* The time ribbon */
+#time-bar { width: min(calc(100vw - 24px), 520px); bottom: calc(env(safe-area-inset-bottom) + 38px); } /* clear of the credits line */
+#time-ribbon { width: 100%; display: flex; flex-direction: column; gap: 6px; }
+#time-ribbon .tr-row { display: flex; align-items: stretch; gap: 6px; }
+#time-bar #time-ribbon button { height: 44px; padding: 0 13px; font-size: 14px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+#time-bar #time-ribbon .tr-play { width: 44px; padding: 0; }
+#time-bar #time-ribbon .tr-speed { min-width: 56px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#time-bar #time-ribbon .tr-live { font-weight: 800; letter-spacing: .02em; }
+#time-bar #time-ribbon .tr-live.on { background: #2ee59d !important; color: #06281a !important; opacity: 1; }
+#time-ribbon .tr-read { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.15; border-radius: 14px; background: rgba(16,22,32,.55); color: #fff; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); box-shadow: 0 1px 4px rgba(0,0,0,.25); padding: 3px 8px; }
+#time-ribbon .tr-time { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#time-ribbon .tr-sub { font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#time-ribbon .tr-sub.live { color: #2ee59d; }
+#time-ribbon .tr-sub.ahead { color: #ffc48a; }
+#time-ribbon .tr-sub.past { color: #cfe3f5; }
+#time-ribbon .tr-sub.wall { color: #ffb36b; }
+#time-ribbon .tr-strip { display: block; width: 100%; height: 64px; border-radius: 12px; box-shadow: 0 1px 6px rgba(0,0,0,.3); touch-action: none; cursor: grab; outline: none; }
+#time-ribbon .tr-strip:focus-visible { box-shadow: 0 0 0 3px #ffd166; }
 /* the clock sits under the title, small; gold and tappable (back to now) when away from now */
 .title #traffic-time { padding: 0; margin: 1px 0 0; background: none; box-shadow: none; border-radius: 0; font-size: 12.5px; font-weight: 600; color: #556; font-variant-numeric: tabular-nums; text-align: left; white-space: nowrap; }
 .title #traffic-time:not(.live) { color: #b07a00; }
-#hop-row { display: flex; gap: 4px; max-width: calc(100vw - 40px); }
-#time-bar #hop-row button { padding: 5px 8px; font-size: 12.5px; }
-#time-bar #hop-next { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center; font-weight: 600; }
-#time-bar #hop-row button:disabled { opacity: .4; }
-#veh-card { position: fixed; top: calc(env(safe-area-inset-top) + 128px); left: 50%; transform: translateX(-50%); width: min(92vw, 420px); display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 14px; padding: 8px 8px 8px 14px; box-shadow: 0 2px 10px rgba(0,0,0,.2); border-left: 5px solid #ff1fcf; z-index: 12; }
-#veh-card .veh-text { flex: 1; min-width: 0; }
-#veh-card #veh-name { font-size: 15px; }
-#veh-card #veh-status { font-size: 13px; color: #445; line-height: 1.3; }
-#veh-card { align-items: flex-start; }
-#veh-card #veh-facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; margin: 6px 0 2px; font-size: 12.5px; line-height: 1.3; }
-#veh-card #veh-facts dt { color: #889; font-weight: 600; }
-#veh-card #veh-facts dd { margin: 0; color: #223; }
-#veh-card #veh-close { width: 34px; height: 34px; font-size: 14px; box-shadow: none; background: #eef1f5; flex: none; }
 #time-bar button { padding: 7px 9px; }
 
 /* About / how-to sheet: dark glass, scrolls on its own (body has touch-action: none) */
@@ -189,13 +197,8 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #veh-stops .bus-stop.here i { box-shadow: 0 0 0 3px #ff1fcf; }
 #veh-stops .bus-here { position: absolute; left: 11px; transform: translate(-50%, -50%); z-index: 2; width: 8px; height: 8px; box-sizing: content-box; background: var(--done); border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--done), 0 1px 3px rgba(0,0,0,.35); transition: top .5s linear; }
 #veh-stops .bus-note { margin-top: 4px; font-size: 11.5px; color: #889; }
-#veh-card #veh-facts dd { white-space: pre-line; }
 
 /* Basic / Detailed buildings: a two-way switch in the top row */
-/* a followed bus or a tapped stop: the card slides up from the bottom like the property card, and
-   the bus sits in the open map above it (frameFollowed in main.js) */
-#veh-card.sheet { top: auto; left: 0; right: 0; bottom: 0; width: auto; transform: none; border-radius: 18px 18px 0 0; border-left: 0; border-top: 5px solid #ff1fcf; padding: 12px 10px calc(env(safe-area-inset-bottom) + 12px) 16px; box-shadow: 0 -4px 24px rgba(0,0,0,.22); z-index: 15; max-height: 55vh; overflow-y: auto; animation: veh-sheet-up .28s cubic-bezier(.2,.8,.2,1); }
-@media (min-width: 700px) { #veh-card.sheet { left: auto; width: 380px; right: 12px; } }
 @keyframes veh-sheet-up { from { transform: translateY(110%); } to { transform: none; } }
 /* the property card: the same bottom sheet as the bus card, running to the bottom of the screen */
 #prop-card { left: 0; right: 0; bottom: 0; border-radius: 18px 18px 0 0; border-top: 5px solid #ff1fcf; padding: 14px 16px calc(env(safe-area-inset-bottom) + 14px) 18px; box-shadow: 0 -4px 24px rgba(0,0,0,.22); }
@@ -211,3 +214,79 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 #prop-body .project .where { margin-top: 8px; font-size: 13px; color: #667; }
 #prop-body .project a { color: #1a5fd0; }
 #prop-body .project.on-lot { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid #e3e8ef; }
+
+/* Property sheet: three explicit sizes, touch handle and original property content. */
+#prop-card { --sheet-navy:#102741; --sheet-cyan:#087fa8; border-top:0; padding:0 16px calc(env(safe-area-inset-bottom) + 12px); max-height:min(44dvh,440px); color:var(--sheet-navy); overscroll-behavior:contain; }
+#prop-card[data-state="expanded"] {max-height: min(67dvh,720px);}
+#prop-card .property-sheet-tools {position:sticky;top:0;z-index:2;background:#fff;display:flex;align-items:center;justify-content:flex-end;gap:4px;padding:4px 0;}
+#prop-card #prop-handle {position:absolute;top:0;left:50%;transform:translateX(-50%);height:44px;width:76px;padding:0;box-shadow:none;background:transparent;touch-action:none;}
+#prop-handle span {display:block;margin:auto;width:36px;height:4px;background:#a6b5c1;border-radius:4px;}
+#prop-card #prop-close {position:static;flex:none;width:44px;height:44px;background:#eef4f7;color:var(--sheet-navy);}
+#prop-body .property-kicker {font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#087196;font-weight:700;margin:2px 0 5px;}
+#prop-body h3 {margin:0 0 3px;font-size:20px;line-height:1.2;overflow-wrap:anywhere;}
+#prop-body .desc {margin-bottom:8px;}
+.property-metrics {display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:8px 0 12px;}
+.property-metrics>div {min-width:0;}
+.property-metrics span,.property-last-sale>span {display:block;color:#506779;font-size:12px;}
+.property-metrics strong {display:block;font-size:clamp(17px,5vw,25px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;line-height:1.25;}
+.property-tax-breakdown {border-top:1px solid #e3e8ef;padding:10px 0;}
+.property-tax-track {display:flex;height:9px;border-radius:8px;overflow:hidden;background:#e3e8ef;}
+.property-tax-track span:first-child {background:#f2b52c;}
+.property-tax-track span:last-child {background:#d8281c;}
+.property-tax-labels {display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:7px;font-size:12px;}
+.property-tax-labels b {display:block;font-size:14px;margin-top:2px;font-variant-numeric:tabular-nums;}
+.property-last-sale {border-top:1px solid #e3e8ef;padding:10px 0;display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px 8px;}
+.property-last-sale small {grid-column:2;text-align:right;color:#506779;}
+.property-section {border-top:1px solid #e3e8ef;}
+.property-section summary {min-height:44px;padding:12px 0;font-weight:650;font-size:14px;cursor:pointer;touch-action:manipulation;}
+.property-section-content {padding:0 0 10px;}
+#prop-body .property-section .bulk,#prop-body .property-section .units,#prop-body .property-section .project.on-lot {margin-top:0;border-top:0;padding-top:0;}
+#prop-body .property-section .maps-row {margin-top:12px;}
+#prop-body .property-section a.maps {min-height:44px;display:inline-flex;align-items:center;background:#102741;}
+#prop-body .src {color:#506779;}
+@media (min-width:700px){#prop-card {width:380px;max-height:55vh;}#prop-card[data-state="expanded"]{max-height:80vh;}}
+@media (prefers-reduced-motion:reduce){#prop-card:not(.hidden){animation:none;}}
+
+.property-tax-note {display:block;color:#506779;font-size:12px;line-height:1.4;margin-top:7px;}
+
+/* Focus mode: one card, two heights. Summary leaves room for the selected building. */
+#prop-card.property-focus[data-state="standard"] {max-height:min(35dvh,260px);}
+#prop-card.property-focus[data-state="standard"] .property-overview,
+#prop-card.property-focus[data-state="standard"] .property-extra {display:none;}
+#prop-card .property-expand {display:none;}
+#prop-card.property-focus[data-state="standard"] .property-expand {display:block;width:100%;min-height:44px;background:#102741;color:white;border-radius:12px;margin:0 0 4px;box-shadow:none;}
+#prop-card.property-focus[data-state="standard"] .property-sheet-tools {padding:0;}
+#prop-card.property-focus[data-state="standard"] .property-metrics {padding:4px 0 8px;}
+@media (max-width:699px) and (max-height:520px){#prop-card.property-focus[data-state="standard"]{max-height:43dvh;}}
+@media (min-width:700px){#prop-card.property-focus[data-state="standard"]{max-height:55vh;}}
+
+/* Everything you can follow (ships, trains, buses, stops, cranes, trucks, Gary...) gets the same
+   bottom sheet as the property card: navy text, kicker, big title, a handle to swipe between a short
+   and a tall size (swipe down from short closes), ✕ top right, "View details" opens the rest. */
+#veh-card { --sheet-navy:#102741; position:fixed; left:0; right:0; bottom:0; max-height:min(44dvh,440px); overflow-y:auto; background:#fff; color:var(--sheet-navy); border-radius:18px 18px 0 0; padding:0 16px calc(env(safe-area-inset-bottom) + 12px) 18px; box-shadow:0 -4px 24px rgba(0,0,0,.22); z-index:15; touch-action:pan-y; overscroll-behavior:contain; user-select:text; -webkit-user-select:text; }
+#veh-card:not(.hidden) { animation: veh-sheet-up .28s cubic-bezier(.2,.8,.2,1); }
+#veh-card[data-state="expanded"] { max-height:min(67dvh,720px); }
+#veh-card .property-sheet-tools { position:sticky; top:0; z-index:3; background:#fff; display:flex; align-items:center; justify-content:flex-end; gap:4px; padding:4px 0; }
+#veh-card #veh-handle { position:absolute; top:0; left:50%; transform:translateX(-50%); height:44px; width:76px; padding:0; box-shadow:none; background:transparent; touch-action:none; }
+#veh-handle span { display:block; margin:auto; width:36px; height:4px; background:#a6b5c1; border-radius:4px; }
+#veh-card #veh-close { position:static; flex:none; width:44px; height:44px; font-size:15px; box-shadow:none; background:#eef4f7; color:var(--sheet-navy); }
+#veh-card[data-state="standard"] .property-sheet-tools { padding:0; }
+
+#veh-body .property-kicker { font-size:11px; letter-spacing:.05em; text-transform:uppercase; color:#087196; font-weight:700; margin:2px 0 5px; }
+#veh-body h3 { margin:0 0 6px; font-size:20px; line-height:1.2; overflow-wrap:anywhere; }
+#veh-body .veh-now { padding:4px 0 10px; }
+#veh-body .veh-now span { display:block; color:#506779; font-size:12px; }
+#veh-body .veh-now strong { display:block; font-size:16px; line-height:1.3; font-weight:650; }
+#veh-body dl { display:grid; grid-template-columns:auto 1fr; gap:6px 14px; margin:0; font-size:14.5px; line-height:1.35; }
+#veh-body dt { color:#506779; }
+#veh-body dd { margin:0; font-weight:600; white-space:pre-line; overflow-wrap:anywhere; }
+#veh-body dd a { color:#087196; }
+#veh-card .property-expand { display:none; }
+#veh-card[data-state="standard"].has-details .property-expand { display:block; width:100%; min-height:44px; background:#102741; color:#fff; border-radius:12px; margin:8px 0 4px; box-shadow:none; font-weight:600; }
+#veh-card[data-state="standard"]:not(.few-details) .property-extra, #veh-card:not(.has-details):not(.few-details) .property-extra { display:none; }
+#veh-card.few-details .property-section { border-top:0; }
+#veh-card.few-details .property-section summary { display:none; }
+#veh-card #veh-stops a { color:#087196; }
+#veh-card #veh-stops { margin:6px 0; }
+@media (min-width:700px) { #veh-card { left:auto; width:380px; right:12px; max-height:55vh; } #veh-card[data-state="expanded"] { max-height:80vh; } }
+@media (prefers-reduced-motion:reduce) { #veh-card:not(.hidden) { animation:none; } }

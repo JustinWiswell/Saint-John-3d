@@ -131,13 +131,13 @@ export class BulkLayer {
     const fg = new THREE.BufferGeometry();
     fg.setAttribute('position', new THREE.Float32BufferAttribute(fill, 3));
     fg.setAttribute('color', new THREE.Float32BufferAttribute(fillC, 3));
-    group.add(new THREE.Mesh(fg, onGround(new THREE.MeshBasicMaterial({
+    group.add(new THREE.Mesh(fg, onGround(new THREE.MeshBasicMaterial({ toneMapped: false,
       vertexColors: true, transparent: true, opacity: fillOpacity, side: THREE.DoubleSide, depthWrite: false,
     }))));
     const lg = new THREE.BufferGeometry();
     lg.setAttribute('position', new THREE.Float32BufferAttribute(line, 3));
     lg.setAttribute('color', new THREE.Float32BufferAttribute(lineC, 3));
-    group.add(new THREE.LineSegments(lg, onGround(new THREE.LineBasicMaterial({ vertexColors: true }))));
+    group.add(new THREE.LineSegments(lg, onGround(new THREE.LineBasicMaterial({ toneMapped: false, vertexColors: true }))));
     return group;
   }
 
@@ -191,7 +191,7 @@ export class BulkLayer {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
+    return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ toneMapped: false, vertexColors: true, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
   }
 
   setVisible(on) {

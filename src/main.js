@@ -1,8 +1,10 @@
+import { daylight, fundy, fundyLayer, updateWakes } from './fundy.js';
 import * as THREE from 'three';
-import { prefetch } from './prefetch.js';
-import { unpack } from './packed.js';
+import { fetchOnce, fromPhone, prefetch, tidyStore } from './prefetch.js';
+import { prefetchParcels } from './parcel-loader.js';
+import { compactShapes, unpack } from './packed.js';
 import { MapControls } from 'three/addons/controls/MapControls.js';
-import { World } from './world.js';
+import { World, warmMapWorker } from './world.js';
 import { ground, onGround } from './ground.js';
 import { Car } from './car.js';
 import { ParcelLayer, pointIn } from './parcels.js';
@@ -10,7 +12,7 @@ import { VehicleSparkle } from './vehicle-sparkle.js';
 import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './maplink.js';
 import { TrafficLayer } from './traffic.js';
 import { Tides } from './tides.js';
-import { createTelegraph } from './telegraph.js';
+import { createTimeRibbon } from './time-ribbon.js';
 import { localSeconds } from './traffic-sim.js';
 import { NeighbourhoodLabels } from './labels.js';
 import { Gulls } from './gulls.js';
@@ -25,23 +27,34 @@ import { BusStopsPanel } from './bus-card.js';
 import { ProjectsLayer } from './projects.js';
 import mapConfig from '../map.config.json';
 import { HAZE, SUN, createSky, lookTime } from './look.js';
+import { NightLayer, installNightToneMapping } from './night.js';
 import { Trees } from './trees.js';
 import { Shadows } from './shadows.js';
+import { PerformanceDiagnostics } from './perf-diagnostics.js';
+import { recordPhase } from './perf-metrics.js';
+import {bindPropertySheet} from './property-sheet.js';
+import { kindLabel } from './ship-info.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = HAZE; // the sky's horizon haze (src/look.js)
 
 // ---------- renderer, scene, camera ----------
 const canvas = $('view');
+// The ground, parks, roads and property lines live only on the graphics chip (gpu-only.js). If the
+// phone takes the chip away (memory pressure while in the background) and gives it back, they
+// can't be re-sent, so start again.
+canvas.addEventListener('webglcontextlost', (e) => e.preventDefault());
+canvas.addEventListener('webglcontextrestored', () => location.reload());
 const dpr = window.devicePixelRatio || 1;
 // Logarithmic depth: even depth precision near and far. iPhones (Metal) show the ground poking
 // through roads with the ordinary depth buffer; this keeps roads cleanly on top of the hills.
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 2, powerPreference: 'high-performance', logarithmicDepthBuffer: true, stencil: true }); // stencil: shadows.js
 renderer.setPixelRatio(Math.min(dpr, 2));
+installNightToneMapping(renderer); // night.js: one dimmer for the whole scene after sunset
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);
 scene.fog = new THREE.Fog(SKY, 3000, 9000);
-scene.add(createSky()); // blue overhead fading to haze at the horizon, a glow round the sun
+const sky = createSky(); scene.add(sky); // blue overhead fading to haze at the horizon, a glow round the sun
 const camera = new THREE.PerspectiveCamera(50, 1, 0.5, 15000);
 
 // cool skylight from above, warm light bounced off the ground, and a warm afternoon sun
@@ -157,13 +170,41 @@ function setMode(m) {
 }
 
 // ---------- loading ----------
+// One ring that fills as the map is made, with what's happening under it. Everything you'd see
+// from the start view is made behind it (buildings, trees, shadows, property lines, gulls), so
+// nothing pops in once the map shows. Each step's share of the ring is about its share of the
+// time on a phone.
+const RING = 2 * Math.PI * 52;
+let ringShown = 0;
+function progress(f, label) {
+  f = Math.max(ringShown, Math.min(1, f)); // never runs backwards
+  ringShown = f;
+  $('loading-ring').style.strokeDashoffset = `${RING * (1 - f)}`;
+  $('loading-pct').textContent = `${Math.floor(f * 100)}%`;
+  if (label && label !== $('loading-label').textContent) {
+    $('loading-label').textContent = label;
+    recordPhase(loadTimes, Math.round(performance.now()), label); // window.__loadTimes: where startup time goes
+  }
+}
+const loadTimes = (window.__loadTimes = []);
+const perfStartup = { mapSource: 'unknown', firstFrameMs: null, propertyReadyMs: null };
+let diagnostics = null;
+/** Let the page draw the ring before the next stretch of work. */
+const breathe = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+// world.build's own step names, in the loading screen's words
+const BUILD_WORDS = { 'Water and parks': 'Filling the harbour…', Roads: 'Paving the roads…', 'Uploading to graphics': 'Handing it to the graphics chip…' };
+
 async function load() {
+  warmMapWorker(); // its code downloads alongside the map
+  tidyStore(); // drop data kept for other preview builds
   const url = `${import.meta.env.BASE_URL}data/map.json`;
-  const res = await fetch(url);
+  const res = await fetchOnce(url);
   // the ground heights are needed as soon as the map is read: fetch them alongside
   prefetch(`${import.meta.env.BASE_URL}data/terrain.json`);
   if (!res.ok) throw new Error(`Map data not found (${res.status})`);
   const total = Number(res.headers.get('content-length')) || 0;
+  const kept = fromPhone(res);
+  perfStartup.mapSource = kept ? 'phone cache' : 'network path (browser cache possible)';
   const reader = res.body.getReader();
   const chunks = [];
   let got = 0;
@@ -172,28 +213,27 @@ async function load() {
     if (done) break;
     chunks.push(value);
     got += value.length;
-    $('loading-label').textContent = `Loading map… ${(got / 1e6).toFixed(1)} MB`;
-    if (total) $('loading-bar').style.width = `${Math.min(30, (got / total) * 30)}%`;
+    progress(total ? (got / total) * 0.22 : 0, kept ? 'Unfolding the map you already have…' : `Downloading Saint John… ${(got / 1e6).toFixed(1)} MB`);
   }
   // The map is in. While the phone spends the next several seconds building it, fetch what comes
   // next (property lines, traffic, buses, layer data) instead of waiting until the map is done.
-  for (const f of ['parcels.json', 'bulk.json', 'tax.json']) prefetch(`${import.meta.env.BASE_URL}data/${f}`);
+  prefetchParcels(`${import.meta.env.BASE_URL}data/parcels.json`).catch(()=>{});
+  for (const f of ['bulk.json', 'tax.json']) prefetch(`${import.meta.env.BASE_URL}data/${f}`);
   for (const f of ['traffic.json', 'transit.json']) prefetch(`${import.meta.env.BASE_URL}data/${f}`, { cache: 'no-cache' });
   const text = new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
-  $('loading-label').textContent = 'Reading map…';
-  await new Promise((r) => setTimeout(r, 0));
-  const data = unpack(JSON.parse(text));
+  progress(0.22, 'Unfolding the map…');
+  await breathe();
+  const data = compactShapes(unpack(JSON.parse(text)), ['buildings', 'green', 'water', 'land']);
+  chunks.length = 0; // the downloaded bytes aren't needed once read
   if (data.terrain) {
-    // real ground heights (a small binary file); without them the ground is simply flat
-    $('loading-label').textContent = 'Shaping the hills…';
+    // real ground heights; without them the ground is simply flat
+    progress(0.26, 'Shaping the hills…');
+    await breathe();
     try { await ground.load(`${import.meta.env.BASE_URL}data/${data.terrain.file}`, data.terrain); } catch (err) { console.warn('No terrain, flat ground', err); }
   }
-  await world.build(data, (f, label) => {
-    $('loading-bar').style.width = `${30 + f * 70}%`;
-    $('loading-label').textContent = label;
-  });
+  // (the ground, water and roads are made in a background worker from here on: see world.build)
+  await world.build(data, (f, label) => progress(0.3 + f * 0.02, BUILD_WORDS[label] || (label === 'Ready' ? null : `${label}…`)));
   if (data.origin) labels = new NeighbourhoodLabels(canvas, data.origin);
-  try { ugwug.build(mapConfig.ugwug, data.origin); } catch (err) { console.warn('No Ugwug', err); }
   // the steel arch under the Reversing Falls road bridge (the rail truss comes with the railway decks)
   mapOrigin = data.origin;
   try { scene.add(buildLandmarkBridges(mapConfig.landmarkBridges?.list, data.origin, 'road')); } catch (err) { console.warn('No bridge steelwork', err); }
@@ -206,20 +246,58 @@ async function load() {
   start.y = ground.heightAt(start.x, start.z);
   controls.target.copy(start);
   camera.position.set(start.x + 350, start.y + 520, start.z + 650);
+  const view = new URLSearchParams(location.search).get('view');
+  if (view === 'king' || view === 'square') {
+    // Map metres from the King Street centreline. Height relative to terrain on the hill.
+    const street = view === 'king';
+    const x = street ? -38 : 85, z = street ? -352 : -383;
+    const y = ground.heightAt(x, z);
+    controls.target.set(x, y + (street ? 9 : 4), z);
+    camera.position.set(x + (street ? -63 : 115), y + (street ? 19 : 115), z + (street ? 16 : 64));
+  } else if (view === 'harbour') {
+    controls.target.set(-345, 12, -280);
+    camera.position.set(-780, 120, 245);
+  }
   controls.update();
+  camera.updateMatrixWorld();
+
+  // every building, nearest the start view first, in long stretches (nothing is drawn meanwhile)
+  // (while the worker paves the roads on another core)
+  progress(0.32, 'Raising buildings…');
+  await world.streamBuildings(() => controls.target, () => {}, { burst: () => 150, onProgress: (f) => progress(0.32 + f * 0.44) });
+  progress(0.76, 'Paving the roads…');
+  await breathe();
+  await world.finishBase();
+  progress(0.84, 'Planting trees…');
+  await breathe();
+  trees.setAreas(data.green);
+  trees.prebuild(controls.target.x, controls.target.z, camera.position);
+  // Market Square's garden art and the street details nearest the first view, so the square
+  // doesn't stall a frame as it first comes into view
+  world.warmDetails(camera);
+  for (let i = 0; i < 2; i++) world.updateDetails(controls.target.x, controls.target.z, true);
+  progress(0.9, 'Casting shadows…');
+  await breathe();
+  shadows.prebuild(controls.target.x, controls.target.z, camera.position);
+  progress(0.94, 'Spawning seagulls…');
+  await breathe();
+  try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
+  progress(0.97, 'Waking the Ugwug…');
+  await breathe();
+  try { ugwug.build(mapConfig.ugwug, data.origin); } catch (err) { console.warn('No Ugwug', err); }
+  progress(1, 'Here we go!');
+  await breathe();
+
   show('loading', false);
   setMode('map');
-  // The property finder is the main view: switch it on straight away.
-  startProperty();
   startTraffic();
-  // the buildings fill in from where you're looking, outward (the gulls sit on their roofs)
-  world.streamBuildings(() => controls.target, () => {
-    try { gulls.build(mapConfig.gulls, world, data.origin); } catch (err) { console.warn('No gulls', err); }
-    trees.setAreas(data.green); // trees in the woods and parks near the view (src/trees.js)
-    // switched on while the buildings were still coming in
-    if (tax.on) tax.setVisible(true);
-    if (projects.visible) projects.setVisible(true);
-  });
+  // Property lines and the layers' data come just after the map is on screen (Dec 13: building
+  // them behind the loader too was more memory at once than an iPhone allows, and it closed the
+  // page at "Drawing property lines"). The first frames hand the map to the graphics chip, which
+  // lets the page drop its own copy (gpu-only.js) before the lot outlines are read.
+  await breathe();
+  await breathe();
+  await startProperty();
 }
 
 load().catch((err) => {
@@ -227,7 +305,7 @@ load().catch((err) => {
   // Usually a strict work or school network turning the page's data away (nothing is saved to the
   // phone, but some filters still refuse it), or no signal.
   $('loading-label').textContent = 'The map couldn\u2019t load on this connection. Try again on another network (for example mobile data instead of work Wi\u2011Fi).';
-  $('loading-bar').style.width = '0%';
+  progress(0);
 });
 
 // ---------- map mode buttons ----------
@@ -254,23 +332,27 @@ function startTraffic() {
     trafficLoading = Promise.all([traffic.load(`${import.meta.env.BASE_URL}data/traffic.json`), tidesLoading])
       .then(() => {
         try { scene.add(buildLandmarkBridges(mapConfig.landmarkBridges?.list, mapOrigin, 'rail')); } catch (err) { console.warn('No rail bridge steelwork', err); }
-        traffic.startAis(mapOrigin)?.then(() => updateTrafficClock()); traffic.ais?.onChange(() => { buildShipEvents(); updateHops(); }); traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); updateHops(); show('btn-cruise', (traffic.realCalls || []).some((c) => traffic.range && c.arrive >= localSeconds(traffic.range.min) && c.arrive <= localSeconds(traffic.range.max))); return true; })
+        traffic.startAis(mapOrigin)?.then(() => updateTrafficClock()); traffic.ais?.onChange(() => buildShipEvents()); traffic.setVisible(true); show('time-bar', mode === 'map'); show('traffic-time', true); buildShipEvents(); updateTrafficClock(); ribbon.draw(); show('btn-cruise', (traffic.realCalls || []).some((c) => traffic.range && c.arrive >= localSeconds(traffic.range.min) && c.arrive <= localSeconds(traffic.range.max))); return true; })
       .catch((err) => { console.warn('No traffic data', err); trafficLoading = null; return false; });
   }
   return trafficLoading;
 }
-// Time: a ship's engine-order telegraph (see telegraph.js). Push the lever towards AHEAD and time
-// runs forward, towards ASTERN and it runs back; let go and it springs back to STOP (real time) from
-// wherever time got to. Tap the clock to come back to now.
-let scrub = false; // the lever is held
-createTelegraph($('telegraph'), {
-  onSpeed: (x) => { traffic.setSpeed(x); lastClock = ''; updateTrafficClock(); },
-  onHold: (on) => { scrub = on; lastClock = ''; updateTrafficClock(); },
-});
-const scrubLabel = (x) => (x >= 3600 ? `${(x / 3600).toFixed(x >= 36000 ? 0 : 1)} h/s` : x >= 60 ? `${Math.round(x / 60)} min/s` : `${Math.round(x)}×`);
-// Ship hops, like chapter skips on a video: jump to the next (or previous) real ship arrival or
-// departure, from the port's schedules and live AIS, and follow that ship.
+// Time: the ribbon (see time-ribbon.js). Drag the strip under the needle to move through time,
+// flick it to coast, pinch for hours or days; play/pause, a speed chip and LIVE above it. Ship
+// arrivals and sailings are pins on it: tap one to hop there and follow the ship.
+let scrub = false; // the ribbon is being dragged, coasting, or playing fast
 let shipEvents = [];
+const ribbon = createTimeRibbon($('time-ribbon'), {
+  now: () => traffic.now(),
+  setTime: (ms) => traffic.setTime(ms),
+  setSpeed: (x) => { if (x !== traffic.speed) traffic.setSpeed(x); },
+  range: () => traffic.range,
+  tideAt: (ms) => (tides.info(ms) ? tides.levelAt(ms) : null),
+  events: () => shipEvents.map((e) => ({ ms: traffic.localToMs(e.t), name: shortShip(e.c.ship), arrive: e.verb === 'docks', tap: () => hopTo(e) })),
+  onActive: (on) => { scrub = on; lastClock = ''; },
+});
+// Ship hops, like chapter skips on a video: jump to a real ship arrival or departure, from the
+// port's schedules and live AIS, and follow that ship.
 const HOP_LEAD = { docks: 20 * 60, sails: 5 * 60 }; // land a little before, to watch it happen
 const hopAt = (e) => e.t - HOP_LEAD[e.verb];
 function buildShipEvents() {
@@ -285,43 +367,27 @@ function buildShipEvents() {
   const rg = traffic.range;
   shipEvents = rg ? shipEvents.filter((e) => hopAt(e) >= localSeconds(rg.min) && e.t <= localSeconds(rg.max)) : [];
   shipEvents.sort((p, q) => hopAt(p) - hopAt(q));
-  show('hop-row', shipEvents.length > 0);
 }
-const nextHop = (t) => shipEvents.find((e) => hopAt(e) > t + 30);
-const prevHop = (t) => { for (let k = shipEvents.length - 1; k >= 0; k--) if (hopAt(shipEvents[k]) < t - 30) return shipEvents[k]; return null; };
 // "CMA CGM SURABAYA" -> "CMA CGM Surabaya": short words stay as initials, the rest title case
 const shipName = (n) => (n === n.toUpperCase() ? n.split(' ').map((w) => (w.length <= 3 ? w : w[0] + w.slice(1).toLowerCase())).join(' ') : n);
-function inWords(sec) {
-  const s = Math.abs(sec);
-  const w = s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : s < 48 * 3600 ? `${Math.round(s / 3600)} h` : `${Math.round(s / 86400)} days`;
-  return sec >= 0 ? `in ${w}` : `${w} ago`;
-}
-let hopText = '';
-function updateHops() {
-  if (!shipEvents.length) return;
-  const t = localSeconds(traffic.now());
-  const e = nextHop(t);
-  const txt = e ? `${shipName(e.c.ship)} ${e.verb} ${inWords(e.t - t)} ›` : 'No more ships on the schedule';
-  if (txt !== hopText) { $('hop-next').textContent = txt; hopText = txt; }
-  $('hop-next').disabled = !e;
-  $('hop-prev').disabled = !prevHop(t);
-}
+// for the ribbon's pins: "MSC Zonda III" -> "Zonda III", "Livorno Express" -> "Livorno Expr…"
+const shortShip = (n) => {
+  const s = shipName(n).replace(/^(MSC|CMA CGM|MV|MT|MS|M\/V)\s+/i, '');
+  return s.length > 13 ? `${s.slice(0, 12).trim()}…` : s;
+};
 function hopTo(e) {
   if (!e) return;
   traffic.setSpeed(1);
   traffic.jumpTo(hopAt(e));
   traffic.update();
+  ribbon.playOn();
   const ship = traffic.vehicles.find((v) => v.state?.c === e.c);
   if (ship) follow(ship, true);
   lastClock = '';
   updateTrafficClock();
-  updateHops();
 }
-$('hop-next').addEventListener('click', () => hopTo(nextHop(localSeconds(traffic.now()))));
-$('hop-prev').addEventListener('click', () => hopTo(prevHop(localSeconds(traffic.now()))));
 $('traffic-time').addEventListener('click', () => {
-  traffic.setSpeed(1);
-  traffic.resetToNow();
+  ribbon.goLive();
   lastClock = '';
   updateTrafficClock();
 });
@@ -331,15 +397,16 @@ $('traffic-time').addEventListener('click', () => {
 let followed = null;
 let vehicleSparkle = null; // magenta sparkles around the followed ship or crane
 function setFollowing(on, vehicle = null) {
+  const wasOn = following && !!followed;
+  if (!on) followReturn = null;
   if (followed && followed !== vehicle) followed.setHighlight(false);
   following = on;
   followed = on ? vehicle : null;
   if (followed) followed.setHighlight(true);
   vehicleSparkle?.set(followed);
   controls.zoomToCursor = !on; // zoom towards the middle while following, not towards a finger
-  // buses and stops: the card is a sheet that slides up from the bottom (it plays its slide each
-  // time it opens); everything else keeps the small card up top
-  $('veh-card').classList.toggle('sheet', !!(followed && (followed.isBus || followed.isStop)));
+  // the card is the same bottom sheet as the property card; it opens short each time
+  if (on && !wasOn) vehicleSheet.set('standard', false);
   show('veh-card', on);
   if (on) updateCard(true);
   else frameFollowed();
@@ -350,6 +417,8 @@ function follow(v, quiet = false) {
     showHint(true, false, `${v.name} isn't in Saint John right now`);
     return;
   }
+  // remember the view from before, so closing the card glides back there (like the property card)
+  if (!followed) followReturn = propertyReturn || { target: controls.target.clone(), position: camera.position.clone() };
   fly = null; // following a vehicle takes over from any camera glide to a lot
   const p = v.position();
   const c = clampToMap(p);
@@ -367,7 +436,34 @@ function centred() {
   const p = clampToMap(followed.position());
   return Math.hypot(controls.target.x - p.x, controls.target.z - p.z) < 20;
 }
-$('veh-close').addEventListener('click', () => setFollowing(false));
+let followReturn = null; // the view from before following began
+/** ✕ or a swipe down: stop following and glide back to where the view was before (like a property). */
+function closeVehicle() {
+  const back = followReturn;
+  setFollowing(false);
+  if (back) startFly(back.target, back.position);
+}
+$('veh-close').addEventListener('click', closeVehicle);
+const vehicleSheet = bindPropertySheet($('veh-card'), $('veh-handle'), [], () => frameFollowed(), closeVehicle, { label: 'Sheet', initial: 'standard' });
+$('veh-expand').addEventListener('click', () => vehicleSheet.set('expanded'));
+/** The small line above a card's title: what kind of thing it is. */
+function kindOf(v, rows = []) {
+  // the card's own Type / Machine row, when it has one, so the two always agree
+  const own = rows.find(([k, x]) => (k === 'Type' || k === 'Machine') && typeof x === 'string');
+  if (own) return own[1].split(/ · | \(|,/)[0];
+  if (v.isShip) return v.k?.label || kindLabel(v.kind);
+  if (v.isBus) return 'Saint John Transit bus';
+  if (v.isStop) return 'Bus stop';
+  if (v.isCrane) return 'Ship-to-shore crane';
+  if (v.isGull) return 'Seagull';
+  if (v.isUgwug) return 'Local legend';
+  if (v === traffic.terminal) return 'Container terminal';
+  if (/train/i.test(v.name)) return 'Train';
+  if (/reach stacker/i.test(v.name)) return 'Reach stacker';
+  if (/tractor/i.test(v.name)) return 'Terminal tractor';
+  if (v.isTruck) return 'Port truck';
+  return 'Following';
+}
 let cardText = '';
 const busPanel = new BusStopsPanel($('veh-stops'));
 function updateCard(force = false) {
@@ -377,8 +473,10 @@ function updateCard(force = false) {
   const rows = traffic.detailsOf(followed).filter(([, v]) => v != null && v !== 'Not available' && !(Array.isArray(v) && !v.length));
   const key = txt + JSON.stringify(rows);
   if (force || key !== cardText) {
+    $('veh-kind').textContent = kindOf(followed, rows);
     $('veh-name').textContent = followed.name;
     $('veh-status').textContent = txt;
+    $('veh-status').parentElement.classList.toggle('hidden', !txt);
     const box = $('veh-facts');
     box.replaceChildren(...rows.flatMap(([k, v]) => {
       const dt = document.createElement('dt'); dt.textContent = k;
@@ -394,7 +492,9 @@ function updateCard(force = false) {
       } else dd.textContent = v;
       return [dt, dd];
     }));
-    box.classList.toggle('hidden', !rows.length);
+    // one or two rows show straight away; more sit behind "View details" like the property card
+    $('veh-card').classList.toggle('has-details', rows.length > 2);
+    $('veh-card').classList.toggle('few-details', rows.length > 0 && rows.length <= 2);
     cardText = key;
   }
   busPanel.show(followed.stopLine ? followed.stopLine() : null);
@@ -408,16 +508,12 @@ function frameFollowed() {
   const w = window.innerWidth; const h = window.innerHeight;
   let dy = 0; // how far down the screen's middle the followed thing should sit (px; up if < 0)
   if (followed && mode === 'map') {
-    const card = $('veh-card').getBoundingClientRect();
-    if ($('veh-card').classList.contains('sheet')) {
-      // a sheet at the bottom: in the open map between the top buttons and the sheet
+    const card = $('veh-card');
+    if (card.offsetWidth > w * 0.6) {
+      // the sheet along the bottom (phone): in the open map between the top buttons and the sheet
       const top = $('btn-search').getBoundingClientRect().bottom;
-      const sheetTop = $('veh-card').offsetTop; // where it ends up, not where its slide-in is now
+      const sheetTop = card.offsetTop; // where it ends up, not where its slide-in is now
       dy = Math.round(Math.min(0, (top + sheetTop) / 2 - h / 2));
-    } else {
-      const tb = $('time-bar').getBoundingClientRect();
-      const bottom = tb.height ? tb.top : h - 180;
-      dy = Math.round(Math.max(0, (card.bottom + bottom) / 2 - h / 2));
     }
   }
   const v = camera.view;
@@ -481,27 +577,22 @@ $('btn-cruise').addEventListener('click', () => {
   if (!c) return;
   traffic.jumpTo(c.arrive - 20 * 60);
   traffic.update();
+  ribbon.playOn();
   const ship = traffic.vehicles.find((v) => v.state?.c === c);
   if (ship) follow(ship, true);
   const day = new Date(c.arrive * 1000).toLocaleDateString('en-CA', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-  toast(`${day}: ${c.ship} (${c.line}) on the port's cruise schedule. Tap 🛳 for the next one, or the clock to come back to now.`, 5000);
+  toast(`${day}: ${c.ship} (${c.line}) on the port's cruise schedule. Tap 🛳 for the next one, or LIVE to come back to now.`, 5000);
 });
 let lastClock = '';
 function updateTrafficClock() {
   const d = new Date(traffic.now());
   let txt = d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit' });
   if (offToday()) txt = `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${txt}`;
-  const live = !scrub && Math.abs(traffic.now() - Date.now()) < 90000;
-  const edge = scrub ? traffic.atLimit() : 0;
-  const rg = traffic.range;
-  const what = (edge > 0 ? rg?.tideEnd : rg?.tideStart) ? 'tide predictions' : 'ship data';
-  if (scrub && !traffic.range) txt = 'No ship data to move through';
-  else if (edge) txt = `${edge > 0 ? 'End' : 'Start'} of ${what} · ${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
-  else if (scrub) txt = `${scrubLabel(Math.abs(traffic.speed))} · ${offToday() ? `${d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' })} ` : ''}${d.toLocaleTimeString('en-CA', { hour: 'numeric', minute: '2-digit', hour12: false })}`;
-  else if (!live) txt = `${txt} ↺`; // not now: tap to come back
+  const live = !scrub && traffic.speed === 1 && Math.abs(traffic.now() - Date.now()) < 90000;
+  if (!live) txt = `${txt} ↺`; // not now: tap to come back
   // the tide height (above chart datum, like the tide tables), rising or falling
   const tide = tides.info(traffic.now());
-  if (tide && !(scrub && !traffic.range)) txt = `${txt} · tide ${tide.m.toFixed(1)} m${tide.rising == null ? '' : tide.rising ? ' ↑' : ' ↓'}`;
+  if (tide) txt = `${txt} · tide ${tide.m.toFixed(1)} m${tide.rising == null ? '' : tide.rising ? ' ↑' : ' ↓'}`;
   $('traffic-time').classList.toggle('live', live);
   if (txt !== lastClock) { $('traffic-time').textContent = txt; lastClock = txt; }
 }
@@ -529,6 +620,7 @@ async function startProperty() {
   showHint(mode === 'map', true); // stays up while loading
   try {
     await parcels.load(`${import.meta.env.BASE_URL}data/parcels.json`);
+    perfStartup.parcelDownload=parcels.downloadReport;
   } catch (err) {
     console.warn('No property data', err);
     showHint(false);
@@ -539,11 +631,35 @@ async function startProperty() {
   propertyOn = true;
   parcels.setVisible(true);
   layers.start();
+  perfStartup.propertyReadyMs = Math.round(performance.now());
   hint.textContent = 'Tap a building or lot for its tax info, or a ship, train or bus to follow it';
   showHint(mode === 'map');
 }
-$('prop-close').addEventListener('click', closeCard);
-function closeCard() {
+let propertyFrame=null;
+let propertyFocusDistance=85;
+let propertyReturn=null;
+function refocusProperty(){
+ if(propertyFrame&&!$('prop-card').classList.contains('hidden')&&propertySheet.state==='standard') frameSelection(propertyFrame,{dist:propertyFocusDistance,tilt:Math.PI*48/180,fit:true});
+}
+const propertySheet=bindPropertySheet($('prop-card'),$('prop-handle'),[...$('prop-card').querySelectorAll('[data-sheet-state]')],()=>{
+ refocusProperty();
+},()=>closeCard(true));
+$('prop-close').addEventListener('click',()=>closeCard(true));
+$('prop-body').addEventListener('toggle',e=>{
+ // Expanding content must not zoom the map away from the property.
+},true);
+function propertySection(title,body,open=false){
+ return body?`<details class="property-section"${open?' open':''}><summary>${title}</summary><div class="property-section-content">${body}</div></details>`:'';
+}
+function propertyMetrics(p){
+ // Published levy only. Inferred municipal/provincial allocations are withheld pending authoritative account-level data.
+ return `<div class="property-metrics"><div><span>Assessed value${p.y?' · '+esc(p.y):''}</span><strong>${money(p.v)}</strong></div><div><span>Annual property tax</span><strong>${money2(p.x)}</strong></div></div>`;
+}
+function closeCard(restore=false) {
+  const previous=propertyReturn; propertyReturn=null;
+  if(restore && previous) startFly(previous.target,previous.position);
+  propertyFrame=null;
+  $('prop-card').classList.remove('property-focus');
   show('prop-card', false);
   parcels.clearHighlight();
   bulk.showDeal(null);
@@ -557,39 +673,42 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
     toast('No property record here (streets and water have none).');
     return;
   }
+  if(!propertyReturn) propertyReturn={target:controls.target.clone(),position:camera.position.clone()};
   const p = hit.parcel;
   // with the tax layer on, the lot stands raised (and buildings are hidden): sparkle its top instead
   const bar = tax.barOf(p.n);
   if (bar) building = bar;
-  const rows = [
-    [`Assessed value${p.y ? ` (${p.y})` : ''}`, money(p.v)],
-    ['Property tax', p.x != null ? `${money2(p.x)} / year` : '—'],
-    ...taxSplitRows(p),
-    ['Last sale', p.s ? `${money(p.s)}${p.t ? ` on ${niceDate(p.t)}` : ''}` : '—'],
-    ['Account (PAN)', esc(p.n)],
-  ];
+  const rows = [...taxSplitRows(p).filter(([k])=>k==='Tax per m² of land'),['Account (PAN)',esc(p.n)]];
   // development projects on this lot (the one tapped or searched for first)
   const onLot = projects.onLot(p.p);
   if (project && !onLot.includes(project)) onLot.unshift(project);
   if (project) onLot.sort((a, b) => (b === project) - (a === project));
-  let html = onLot.map((pr) => projectHtml(pr, true)).join('');
-  html += `<h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
+  let html = `<div class="property-kicker">Property assessment</div><h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
   if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}${isVacant(p.d) ? ' <span class="tag-vacant">Vacant land</span>' : ''}</div>`;
-  html += mapButtons(p, x, z);
-  html += `<dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
-  html += bulkDealsHtml(p, hit.units);
+  html += propertyMetrics(p);
+  html += '<button type="button" class="property-expand">View property details ↑</button>';
+  html += `<div class="property-overview property-last-sale"><span>Last recorded sale</span><strong>${p.s?money(p.s):'—'}</strong>${p.s&&p.t?`<small>${niceDate(p.t)}</small>`:''}</div>`;
+  html += '<div class="property-extra">';
+  html += propertySection('Property details',`<dl>${rows.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`+mapButtons(p,x,z),true);
+  html += propertySection('Bulk transactions',bulkDealsHtml(p,hit.units),false);
+  html += propertySection('Development projects',onLot.map(pr=>projectHtml(pr,true)).join(''),!!project);
+
   if (hit.units.length) {
     const u = hit.units.slice().sort((a, b) => String(a.a).localeCompare(String(b.a), 'en', { numeric: true }));
     const totV = u.reduce((t, x) => t + (x.v || 0), 0);
     const totX = u.reduce((t, x) => t + (x.x || 0), 0);
-    html += `<div class="units"><b>${u.length} condo unit${u.length > 1 ? 's' : ''}</b> · assessed ${money(totV)} · tax ${money2(totX)} / year<table>`;
-    html += u.slice(0, 60).map((x) => `<tr><td>${esc(titleCase(x.a))}</td><td class="n">${money(x.v)}</td><td class="n">${money2(x.x)}</td></tr>`).join('');
-    if (u.length > 60) html += `<tr><td colspan="3">…and ${u.length - 60} more</td></tr>`;
-    html += '</table></div>';
+    let unitHtml = `<div class="units"><b>${u.length} condo unit${u.length > 1 ? 's' : ''}</b> · assessed ${money(totV)} · tax ${money2(totX)} / year<table>`;
+    unitHtml += u.slice(0, 60).map((x) => `<tr><td>${esc(titleCase(x.a))}</td><td class="n">${money(x.v)}</td><td class="n">${money2(x.x)}</td></tr>`).join('');
+    if (u.length > 60) unitHtml += `<tr><td colspan="3">…and ${u.length - 60} more</td></tr>`;
+    unitHtml += '</table></div>';
+    html += propertySection(`Condo units (${u.length})`,unitHtml,false);
   }
   const date = parcels.data.generated ? ` Data downloaded ${parcels.data.generated.slice(0, 10)}.` : '';
   html += `<div class="src">Source: Service New Brunswick property assessment, Open Government Licence – New Brunswick.${date}</div>`;
-  $('prop-body').innerHTML = html;
+  $('prop-body').innerHTML = html+'</div>';
+  $('prop-card').classList.add('property-focus');
+  propertySheet.set('standard',false);
+  $('prop-body').querySelector('.property-expand').addEventListener('click',()=>propertySheet.set('expanded'));
   for (const a of $('prop-body').querySelectorAll('a.bulk-go')) a.addEventListener('click', (e) => { e.preventDefault(); goToPan(a.dataset.pan); });
   // outline the rest of this lot's newest bulk deal
   bulk.showDeal(bulkDealsOf(p, hit.units)[0]?.i ?? null);
@@ -604,15 +723,21 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
   // For those, frame just the tapped spot (and building), keeping the zoom; the outline still
   // shows the whole lot.
   const lotBox = new THREE.Box3().setFromPoints(pts);
+  // Preserve the close residential view; allow more site context for exceptionally large lots.
+  const lotSpan=Math.max(lotBox.max.x-lotBox.min.x,lotBox.max.z-lotBox.min.z);
+  propertyFocusDistance=Number.isFinite(lotSpan)?85+Math.min(155,Math.max(0,lotSpan-200)*0.25):85;
   if (Math.max(lotBox.max.x - lotBox.min.x, lotBox.max.z - lotBox.min.z) > LARGE_LOT) pts = [new THREE.Vector3(x, ground.heightAt(x, z), z)];
   // the building's (or raised tax lot's) top too, unless it's very tall: then just its footprint
-  if (building) {
-    const gy = ground.heightAt(building.ring[0][0], building.ring[0][1]);
-    const top = building.top - gy > 120 ? gy : building.top;
-    for (const [bx, bz] of building.ring) pts.push(new THREE.Vector3(bx, top, bz));
+  if (building?.ring?.length && !bar) {
+    pts=[];
+    for (const [bx,bz] of building.ring) {
+      pts.push(new THREE.Vector3(bx,ground.heightAt(bx,bz),bz));
+      if(Number.isFinite(building.top)) pts.push(new THREE.Vector3(bx,building.top,bz));
+    }
   }
   if (following) setFollowing(false);
-  frameSelection(pts, closer);
+  propertyFrame=pts;
+  refocusProperty();
 }
 
 // ---------- development projects (🗂 Layers > Development projects, and 🔍 Search) ----------
@@ -651,11 +776,13 @@ function showProject(pr, fromSearch = false) {
   }
   closeCard();
   $('prop-body').innerHTML = projectHtml(pr);
+  propertySheet.set('expanded',false);
   show('prop-card', true);
   $('prop-card').scrollTop = 0;
   if (pl) {
     if (following) setFollowing(false);
-    frameSelection([new THREE.Vector3(pl.x, ground.heightAt(pl.x, pl.z), pl.z)], fromSearch ? { dist: 260, tilt: ADDRESS_VIEW.tilt } : Infinity);
+    propertyFrame=[new THREE.Vector3(pl.x, ground.heightAt(pl.x, pl.z), pl.z)];
+    frameSelection(propertyFrame, fromSearch ? { dist: 260, tilt: ADDRESS_VIEW.tilt } : Infinity);
   }
 }
 
@@ -777,6 +904,10 @@ $('btn-search').addEventListener('click', () => { layers.close(); if (search.ope
 // ---------- 🗂 Layers: extra things drawn on the map, switched on and off ----------
 const layers = new LayersMenu({ button: $('btn-layers'), panel: $('layers'), list: $('layers-list') });
 layers.add(new DetailedBuildingsLayer(() => world.look, setLook));
+// Fundy light and night are always on (the time ribbon drives them): not in Layers (Justin, Dec 18)
+const coastalLight = fundyLayer(scene, sun, sky);
+const nightLayer = new NightLayer({ scene, renderer, sun, sky, world, traffic, ground, camera });
+if (coastalLight.comparison) layers.add(coastalLight.comparison);
 layers.add(projects);
 layers.add(new VacantLayer(scene, parcels));
 layers.add(bulk);
@@ -794,13 +925,13 @@ canvas.addEventListener('pointerdown', (e) => {
 /** The building standing on a point, for outlining it with the lot (or null). */
 function buildingOnLot(x, z) {
   raycaster.set(new THREE.Vector3(x, 2000, z), new THREE.Vector3(0, -1, 0));
-  const hits = raycaster.intersectObjects(world.buildingMeshes, false);
+  const hits = raycaster.intersectObjects(world.buildingMeshes.filter((m) => m.visible), false);
   return hits.length ? world.buildingAt(hits[0].point.x, hits[0].point.y, hits[0].point.z) : null;
 }
 
 // A street found by search: a magenta band along it, and the view framed on the whole street.
 let streetMark = null;
-const streetMat = onGround(new THREE.MeshBasicMaterial({ color: 0xff1fcf, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide }), 0.004);
+const streetMat = onGround(new THREE.MeshBasicMaterial({ toneMapped: false, color: 0xff1fcf, transparent: true, opacity: 0.75, depthWrite: false, side: THREE.DoubleSide }), 0.004);
 function clearStreet() {
   if (!streetMark) return;
   scene.remove(streetMark);
@@ -863,13 +994,13 @@ function openArea() {
   const W = window.innerWidth;
   const H = window.innerHeight;
   const a = { left: 0, top: 0, right: W, bottom: H };
-  for (const el of [document.querySelector('#map-ui .topbar'), document.querySelector('#map-ui .toprow'), $('prop-hint'), $('veh-card')]) {
+  for (const el of [document.querySelector('#map-ui .topbar'), document.querySelector('#map-ui .toprow'), $('prop-hint')]) {
     if (!el || el.offsetParent === null || el.classList.contains('fading')) continue;
     a.top = Math.max(a.top, el.getBoundingClientRect().bottom);
   }
   const card = $('prop-card').getBoundingClientRect();
   // (from its height, not its on-screen top: the card may still be sliding up)
-  if (!card.width) { /* no card open (a street from search): the whole screen below the top bar */ } else if (card.width > W * 0.6) a.bottom = Math.min(a.bottom, H - $('prop-card').offsetHeight); // phone: card along the bottom
+  if (!card.width) { /* no card open (a street from search): the whole screen below the top bar */ } else if (card.width > W * 0.6) a.bottom = Math.min(a.bottom, $('prop-card').offsetTop); // phone: card along the bottom
   else a.right = Math.min(a.right, card.left); // wide screen: card on the right
   const m = 18; // breathing room around the selection
   return { left: a.left + m, top: a.top + m, right: a.right - m, bottom: a.bottom - m, W, H };
@@ -908,8 +1039,8 @@ function frameSelection(pts, closer = Infinity) {
   const v = new THREE.Vector3();
   // zooming out is only to fit the selection, and gently: never more than 1.5 times further than
   // now, and not at all with the tax layer on (its raised lots are tall; you'd have to zoom back in)
-  const maxDist = typeof closer === 'object' ? dist : tax.visible ? dist : Math.min(controls.maxDistance, Math.max(dist * 1.5, 120));
-  for (let i = 0; i < 4; i++) {
+  const maxDist = typeof closer === 'object' ? (closer.fit?Math.min(controls.maxDistance,Math.max(dist,1200)):dist) : tax.visible ? dist : Math.min(controls.maxDistance, Math.max(dist * 1.5, 120));
+  for (let i = 0; i < 6; i++) {
     // pan so the middle of the selection lands in the middle of the open area
     flyCam.position.copy(target).addScaledVector(dir, dist);
     flyCam.lookAt(target);
@@ -934,7 +1065,7 @@ function frameSelection(pts, closer = Infinity) {
     let scale = minX === Infinity ? 1.5
       : Math.max((maxX - minX) / (area.right - area.left), (maxY - minY) / (area.bottom - area.top));
     if (behind) scale = Math.max(scale, 1.3);
-    if (scale <= 1 || dist >= maxDist) break;
+    if (scale <= 1 || dist >= maxDist || i===5) break;
     dist = Math.min(maxDist, dist * scale * 1.05);
   }
   startFly(target, target.clone().addScaledVector(dir, dist));
@@ -1174,6 +1305,7 @@ const clock = new THREE.Timer();
 let frame = 0;
 let lastStreet = '';
 renderer.setAnimationLoop(() => {
+  if (mode === 'loading') return; // nothing to see behind the loading screen: all the time goes to building
   const idle = (mode === 'map' || mode === 'place') && !fly && !scrub && performance.now() > activeUntil;
   if (idle && (tick++ & 1)) return;
   clock.update();
@@ -1194,8 +1326,9 @@ renderer.setAnimationLoop(() => {
     }
     if (frame % 15 === 0) world.updateVisibility(car.x, car.z, 1500);
     if (frame % 15 === 7) world.updateDetails(car.x, car.z, true);
-    shadows.update(car.x, car.z, true, dt);
-    trees.update(car.x, car.z, true, dt, camera.position);
+    world.updateWindow(car.x, car.z);
+    shadows.update(car.x, car.z, camera.position);
+    trees.update(car.x, car.z, camera.position);
   } else if (mode !== 'loading') {
     if (fly) updateFly(dt);
     controls.update();
@@ -1205,8 +1338,11 @@ renderer.setAnimationLoop(() => {
     const near = Math.min(20, Math.max(0.5, dist * 0.005));
     if (Math.abs(near - camera.near) > camera.near * 0.2) { camera.near = near; camera.updateProjectionMatrix(); }
     // haze over distant ground, like the air outdoors (keeps the city's own lots clear)
-    scene.fog.near = dist * 1.6 + 1100;
-    scene.fog.far = dist * 4 + 4500;
+    const lowView = fundy.value * THREE.MathUtils.smoothstep(controls.getPolarAngle(), 1.04, 1.38);
+    scene.fog.near = THREE.MathUtils.lerp(dist * 1.6 + 1100, dist * (daylight.value ? 1.3 : 0.75), lowView);
+    scene.fog.far = THREE.MathUtils.lerp(dist * 4 + 4500, dist * 1.5 + 2150, lowView);
+    // Keep the selected lot and all picking. Suppress the all-lots wireframe at the horizon.
+    if (parcels.lines) parcels.lines.visible = parcels.visible && (lowView < 0.78 || dist < 240);
     chasePos.set(0, 0, 0);
     parcels.update(clock.getElapsed(), dist);
     projects.update(camera, canvas.clientHeight);
@@ -1214,9 +1350,10 @@ renderer.setAnimationLoop(() => {
     vehicleSparkle.update(clock.getElapsed(), dist);
     if (frame % 15 === 0) world.updateVisibility(controls.target.x, controls.target.z, scene.fog.far);
     if (frame % 15 === 7) world.updateDetails(controls.target.x, controls.target.z, dist < 1100);
+    world.updateWindow(controls.target.x, controls.target.z);
     // shadows and trees near the view: built a little each frame, faded in, thinned with distance
-    shadows.update(controls.target.x, controls.target.z, dist < 2200, dt);
-    trees.update(controls.target.x, controls.target.z, dist < 1600, dt, camera.position);
+    shadows.update(controls.target.x, controls.target.z, camera.position);
+    trees.update(controls.target.x, controls.target.z, camera.position);
     if (labels) labels.update(camera, canvas.clientWidth, canvas.clientHeight);
   }
   gulls.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target));
@@ -1224,13 +1361,30 @@ renderer.setAnimationLoop(() => {
   const sea = Math.round(tides.levelAt(traffic.loaded ? traffic.now() : Date.now()) * 100) / 100;
   if (sea !== traffic.seaY) { traffic.seaY = sea; world.setTide(sea); }
   traffic.update(); // always running (does nothing until loaded)
+  updateWakes(traffic, mode === 'drive' ? camera.position : controls.target);
+  nightLayer.update(traffic.loaded ? traffic.now() : Date.now(), mode === 'drive' ? camera.position : controls.target);
   ugwug.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target), traffic.loaded ? traffic.now() : Date.now(), traffic.seaY || 0, tides);
   if (traffic.loaded) {
-    if (frame % (scrub ? 3 : 10) === 0) { updateTrafficClock(); updateHops(); }
+    if (scrub || frame % 10 === 0) ribbon.draw();
+    if (frame % (scrub ? 3 : 10) === 0) updateTrafficClock();
   }
   if (following && mode === 'map') followVehicle();
   if (following && frame % 10 === 0) updateCard();
   renderer.render(scene, camera);
+  if (perfStartup.firstFrameMs === null) perfStartup.firstFrameMs = Math.round(performance.now());
+  if (diagnostics?.collecting) diagnostics.frame(performance.now(), idle);
 });
 // Handy for debugging from the browser console.
-window.__app = { trees, shadows, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
+window.__app = { nightLayer, trees, shadows, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
+function openDiagnostics() {
+  show('info', false);
+  diagnostics ||= new PerformanceDiagnostics(window.__app, perfStartup, loadTimes);
+  diagnostics.open();
+}
+$('btn-perf').addEventListener('click', openDiagnostics);
+// Optional URL flag for repeatable preview runs; ordinary visits remain off by default.
+if (new URLSearchParams(location.search).get('perf') === '1') {
+  // Wait for the first map frame; avoid scanning the scene during initial construction.
+  const wait = () => perfStartup.firstFrameMs === null ? requestAnimationFrame(wait) : openDiagnostics();
+  requestAnimationFrame(wait);
+}

@@ -1,17 +1,37 @@
+import {marketArch,marketLane,marketBuildings,civicSite,civicBuilding,clubGrounds,clubGarden} from './civic-landmarks.js';
+import {villageBuildings,villageStack,villageDetails,villageHeight} from './container-village.js';
+import {church,germainSite} from './germain.js';
+import {plantingMesh,warmPlanting,quayMaterial,quayV} from './market-materials.js';
+import {shore,rockGarden,coping} from './market-shore.js';
+import {attachFinishes} from './king-finishes.js';
+import {nearbySite,backdrop} from './market-blocks.js';
+import {gatheringSpaceOverrides} from './market-plaza.js';
+import {stage,plazaDetails,gardenDetails,planting} from './waterfront.js';
+import {landmarkFor,bandstand,market} from './landmarks.js';
+import {grade} from './street-fit.js';
 // Builds three.js meshes from the compact map file and keeps spatial indexes
 // for "nearest road" and "did the car hit a building" queries.
 //
 // World axes: x = east, z = south (so north is -z), y = up. Units are metres.
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
+import { pavement, finishPaving } from './sidewalks.js';
+const sidewalkURL = new URL('./sidewalk-data.json', import.meta.url);
+import { smoothRun, waterRuns } from './wharf.js';
+import { gpuOnly, uploadNow } from './gpu-only.js';
+import { pairsOf } from './packed.js';
 import { ground, onGround, decksFromData, onOtherLine, shadeSlope } from './ground.js';
 import { joinBridgeWays } from './road-join.js';
 import { blocks, lattice } from './terrain-tiers.js';
+import { TILE, PER as FINE_PER, SIDE as FINE_SIDE } from './terrain-fine.js';
 import { addKitBuilding, kitMaterial, orientedBox } from './building-kit.js';
 import { buildingLook, canopyGrain, groundGrain, waterLook } from './look.js';
 import { addHouseDetails } from './building-details.js';
+import { elevationPlan } from './uptown.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
+
+import { staticBatchKey, staticBatchVisible, staticBatchFor } from './static-batch.js';
 
 const CHUNK = 500; // metres per side of a mesh chunk
 
@@ -31,6 +51,7 @@ const LAYERS = {
   wood: { order: -7, color: 0x6f9a5c },
   scrub: { order: -7, color: 0x93a970 },
   pitch: { order: -7, color: 0x7fb46a },
+  sidewalk: { order: -5.5, color: 0xffffff },
   path: { order: -6, color: 0xb9b2a3 },
   // one asphalt for every street, main road, ramp and bridge deck, so they meet with no seam
   road: { order: -5, color: ASPHALT },
@@ -58,12 +79,32 @@ const SHORE = mixRGB(GRASS, lin(0xb3a88f), 0.75);
 const MUD_C = lin(0x8a7a66);
 // ground outside the city limits: times the green ground colour, a plain grey
 const OUTSIDE = [0.86, 0.76, 0.98];
+// Woods and scrub are painted into the ground's own colours (addTerrain) rather than laid over it as
+// meshes of their own: across the whole city those meshes were ~650k triangles and ~47 MB of
+// graphics memory, enough to tip iPhones over. Parks and pitches (small, sharp edges) stay meshes.
+// Detailed buildings (the kit) only within DETAIL_NEAR of the view; further out every building is a
+// plain box (buildBasic), built once for the whole city. Detailed blocks past DETAIL_DROP are thrown
+// away again. The whole city in kit detail was ~80 MB of graphics memory, too much for iPhones.
+const DETAIL_NEAR = 1800;
+const DETAIL_DROP = 3200; // past shadows.js DROP, so a block's shadows are always gone first
+const PAINTED = { wood: lin(0x6f9a5c), scrub: lin(0x93a970) };
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
-const RAISE = { bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
+const RAISE = { sidewalk: 0.04, bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
 
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link']);
 const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
 
+// sample points inside a triangle (barycentric u, v) for raiseAbove
+const W_ALL = [[1 / 3, 1 / 3], [0.5, 0.5], [0, 0.5], [0.5, 0], [2 / 3, 1 / 6], [1 / 6, 2 / 3], [1 / 6, 1 / 6], [0.25, 0.75], [0.75, 0.25], [0, 0.25], [0.25, 0], [0, 0.75], [0.75, 0]];
+
+const NO_WINDOWS = 65535;
+/** A round outline (a tank or silo): many corners, close to a circle. No windows on those. */
+export function isRound(ring) {
+  if (ring.length < 10) return false;
+  let per = 0;
+  for (let i = 0; i < ring.length; i++) { const p = ring[i]; const q = ring[(i + 1) % ring.length]; per += Math.hypot(q[0] - p[0], q[1] - p[1]); }
+  return (4 * Math.PI * Math.abs(areaXZ(ring))) / (per * per) > 0.85;
+}
 /** Growable typed-array geometry accumulator (indexed). */
 class GeoBuilder {
   constructor(withColor, kit = false, foot = kit) {
@@ -75,6 +116,9 @@ class GeoBuilder {
     // buildings: each corner's wall-foot height (decimetres), for the shade near the ground
     this.foot = foot ? new Int16Array(1024) : null;
     this.footDm = -3000; // set per building; this default (300 m down) means no shade
+    // plain boxes: metres along each building's walls (x4), for the night windows; NO_WINDOWS = none
+    this.wu = null;
+    this.wuNow = NO_WINDOWS;
     this.idx = new Uint32Array(3 * 1024);
     this.nv = 0;
     this.ni = 0;
@@ -85,12 +129,14 @@ class GeoBuilder {
       if (this.col) this.col = grow(this.col);
       if (this.uv) { this.uv = grow(this.uv); this.tile = grow(this.tile); }
       if (this.foot) this.foot = grow(this.foot);
+      if (this.wu) this.wu = grow(this.wu);
     }
     const o = this.nv * 3;
     this.pos[o] = x; this.pos[o + 1] = y; this.pos[o + 2] = z;
     if (this.col) { this.col[o] = c[0]; this.col[o + 1] = c[1]; this.col[o + 2] = c[2]; }
     if (this.uv) { this.uv[this.nv * 2] = u; this.uv[this.nv * 2 + 1] = v; this.tile[this.nv] = t; }
     if (this.foot) this.foot[this.nv] = this.footDm;
+    if (this.wu) this.wu[this.nv] = this.wuNow;
     return this.nv++;
   }
   tri(a, b, c) {
@@ -106,26 +152,45 @@ class GeoBuilder {
    * than `clear` below the triangle, raise its corners by that much (only ever up, a few cm to
    * a metre, so neighbours sharing a corner stay above the ground too).
    */
-  raiseAbove(heightAt, clear) {
-    const P = this.pos;
-    const up = new Float32Array(this.nv);
-    const W = [[1 / 3, 1 / 3], [0.5, 0.5], [0, 0.5], [0.5, 0], [2 / 3, 1 / 6], [1 / 6, 2 / 3], [1 / 6, 1 / 6], [0.25, 0.75], [0.75, 0.25], [0, 0.25], [0.25, 0], [0, 0.75], [0.75, 0]];
-    for (let t = 0; t < this.ni; t += 3) {
-      const a = this.idx[t] * 3; const b = this.idx[t + 1] * 3; const c = this.idx[t + 2] * 3;
-      let excess = 0;
-      for (const [u, v] of W) {
-        const w = 1 - u - v;
-        const x = P[a] * w + P[b] * u + P[c] * v;
-        const z = P[a + 2] * w + P[b + 2] * u + P[c + 2] * v;
-        const y = P[a + 1] * w + P[b + 1] * u + P[c + 1] * v;
-        const e = heightAt(x, z) + clear - y;
-        if (e > excess) excess = e;
-      }
-      if (excess > 0) {
-        for (const k of [a, b, c]) if (up[k / 3] < excess) up[k / 3] = excess;
-      }
+  raiseAbove(ground, clear) {
+    // only what was added since the last raise (the map worker raises its own part, and what the
+    // page adds after it, e.g. the sidewalks' road aprons, uses vertices of its own)
+    const t0 = this.raisedNi || 0; const v0 = this.raisedNv || 0;
+    if (t0 < this.ni) {
+      const up = ground.liftOver(this.pos, this.idx.subarray(t0), this.ni - t0, this.nv, clear, W_ALL, v0);
+      const P = this.pos;
+      for (let v = v0; v < this.nv; v++) P[v * 3 + 1] += up[v];
     }
-    for (let v = 0; v < this.nv; v++) P[v * 3 + 1] += up[v];
+    this.raisedNi = this.ni; this.raisedNv = this.nv;
+  }
+  /** Add another builder's triangles after this one's (as if they had been made here next). */
+  append(o) {
+    const base = this.nv;
+    const PER = { pos: 3, col: 3, uv: 2, tile: 1, foot: 1, wu: 1 };
+    while ((this.nv + o.nv) * 3 > this.pos.length) for (const k in PER) if (this[k]) this[k] = grow(this[k]);
+    for (const [k, per] of Object.entries(PER)) {
+      if (!this[k]) continue;
+      if (o[k]) this[k].set(o[k].subarray(0, o.nv * per), base * per);
+      else this[k].fill(k === 'foot' ? this.footDm : k === 'wu' ? NO_WINDOWS : 0, base * per, (base + o.nv) * per);
+    }
+    this.nv += o.nv;
+    while (this.ni + o.ni > this.idx.length) this.idx = grow(this.idx);
+    for (let t = 0; t < o.ni; t++) this.idx[this.ni + t] = o.idx[t] + base;
+    this.ni += o.ni;
+  }
+  /**
+   * The arrays as they are (with room to spare: toGeometry cuts them to size later, as it always
+   * did), to hand from the map worker to the page without copying them (transferable).
+   */
+  export() {
+    const { pos, col, uv, tile, foot, wu, idx, nv, ni } = this;
+    return { pos, col, uv, tile, foot, wu, idx, nv, ni, raisedNv: this.raisedNv || 0, raisedNi: this.raisedNi || 0 };
+  }
+  /** A builder holding arrays from export() (more can still be added to it). */
+  static from(o) {
+    const b = new GeoBuilder(false);
+    Object.assign(b, o);
+    return b;
   }
   toGeometry() {
     const g = new THREE.BufferGeometry();
@@ -136,6 +201,7 @@ class GeoBuilder {
       g.setAttribute('kitTile', new THREE.BufferAttribute(this.tile.slice(0, this.nv), 1));
     }
     if (this.foot) g.setAttribute('foot', new THREE.BufferAttribute(this.foot.slice(0, this.nv), 1));
+    if (this.wu) g.setAttribute('wallU', new THREE.BufferAttribute(this.wu.slice(0, this.nv), 1));
     g.setIndex(new THREE.BufferAttribute(this.nv > 65535 ? this.idx.slice(0, this.ni) : Uint16Array.from(this.idx.subarray(0, this.ni)), 1));
     g.computeBoundingSphere();
     return g;
@@ -150,10 +216,17 @@ function grow(a) {
 // the basic look's plain colours (the first version's)
 const BASIC_WALLS = [0xd8cfc0, 0xc9b9a3, 0xb08a74, 0x9c6b57, 0xcfd2d4, 0xe6e1d6, 0xa8a49c, 0xbfae95, 0x8f8f8f, 0xd9c7a8];
 const BASIC_ROOFS = [0x6b6b6b, 0x5a5550, 0x7a7068, 0x4f5358, 0x8a8580];
+const rgb8Cache = new Map(); // a handful of colours, asked for once per building
 const rgb8 = (hex, k = 1) => {
-  // vertex colours are stored as linear values
-  const c = new THREE.Color(hex);
-  return [Math.round(Math.min(1, c.r * k) * 255), Math.round(Math.min(1, c.g * k) * 255), Math.round(Math.min(1, c.b * k) * 255)];
+  const key = `${hex},${k}`;
+  let out = rgb8Cache.get(key);
+  if (!out) {
+    // vertex colours are stored as linear values
+    const c = new THREE.Color(hex);
+    out = [Math.round(Math.min(1, c.r * k) * 255), Math.round(Math.min(1, c.g * k) * 255), Math.round(Math.min(1, c.b * k) * 255)];
+    rgb8Cache.set(key, out);
+  }
+  return out;
 };
 
 /** Decimetre flat array [x,y,x,y,…] (y = north) -> array of [x, z] in metres. */
@@ -196,6 +269,50 @@ function addFlatPolygon(b, outer, holes, y = 0) {
 }
 
 const SLAB_TILE = 60; // metres covered by one copy of the surface texture
+const PLANK_TILE = 4; // metres of boardwalk covered by one copy of the plank texture
+const RAIL_TILE = 2.4; // metres of railing per copy of its texture (one post)
+
+/** Weathered timber decking: boards across the walk, with dark gaps and a little grain. */
+function plankTexture() {
+  const N = 256;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = N;
+  const c = cv.getContext('2d');
+  let seed = 11;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const boards = 28; // boards per texture copy (about 14 cm each over PLANK_TILE)
+  const bh = N / boards;
+  for (let b = 0; b < boards; b++) {
+    const t = rnd();
+    c.fillStyle = `rgb(${150 + t * 30},${118 + t * 24},${84 + t * 18})`;
+    c.fillRect(0, b * bh, N, bh);
+    c.fillStyle = 'rgba(60,44,30,0.08)';
+    for (let g = 0; g < 4; g++) c.fillRect(0, b * bh + rnd() * bh, N, 0.6);
+    c.fillStyle = 'rgba(55,40,28,0.7)';
+    c.fillRect(0, b * bh + bh - 1.2, N, 1.2);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** A dark steel railing: a post, a top rail and a mid rail; the rest see-through. */
+function railTexture() {
+  const W = 64; const H = 32;
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const c = cv.getContext('2d');
+  c.fillStyle = '#2f3437';
+  c.fillRect(0, 0, W, 3); // top rail
+  c.fillRect(0, H * 0.5, W, 2); // mid rail
+  c.fillRect(0, 0, 3, H); // post
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 /**
  * Seamless cool grey pavement seen in overcast light (the terminal has no slab joints): an even
@@ -242,6 +359,7 @@ export function levelAreas(list = [], origin) {
   return list.map((a) => ({
     name: a.name,
     level: a.level,
+    boardwalk: a.boardwalk,
     pts: a.polygon.map(([lat, lon]) => [(lon - origin.lon) * origin.mLon, -(lat - origin.lat) * origin.mLat]),
   }));
 }
@@ -250,10 +368,25 @@ function chunkKey(x, z) {
   return `${Math.floor(x / CHUNK)},${Math.floor(z / CHUNK)}`;
 }
 
+// The map worker is started as the page opens, so its code downloads alongside the map data.
+// ?worker=0 makes the map on the page itself, as before (for comparing).
+let mapWorker = null;
+export function warmMapWorker() {
+  if (mapWorker || typeof Worker === 'undefined' || /[?&]worker=0/.test(globalThis.location?.search || '')) return;
+  try { mapWorker = new Worker(new URL('./map-worker.js', import.meta.url), { type: 'module' }); } catch (err) { console.warn('No map worker', err); }
+}
+function takeMapWorker() {
+  warmMapWorker();
+  const w = mapWorker;
+  mapWorker = null;
+  return w;
+}
+
 export class World {
   constructor(scene) {
     this.scene = scene;
     this.chunks = new Map(); // key -> { cx, cz, meshes: [] }
+    this.staticBatches = new Map(); // 1 km, one material/layer per batch
     this.roadGrid = new Map();
     this.bldGrid = new Map();
     this.gridSize = 40;
@@ -268,10 +401,14 @@ export class World {
    * down from its edges so the two never leave a gap where they meet.
    */
   addTerrain() {
+    this.addTerrainMeshes(this.terrainParts());
+  }
+
+  /** The ground blocks as plain arrays (no meshes, so the map worker can make them). */
+  terrainParts() {
     const { nx, nz, cell, x0, z0 } = ground;
     const B = 24;
-    const mat = this.material('terrain');
-    this.terrainBlocks = [];
+    const parts = [];
     // Mud colour: the seabed, and the shore beside it up to above high water (about +5 m), so the
     // band the tide covers and uncovers is one colour instead of green triangles dipping in.
     const mud = new Uint8Array(nx * nz);
@@ -309,7 +446,18 @@ export class World {
     // greyed outside the city limits. The grass's drift between lusher and drier, and bare rock
     // on steep slopes, are worked out by the graphics chip (look.js groundGrain), not here.
     const PALETTE = [GRASS, MUD_C, SHORE].flatMap((c) => [c, [c[0] * OUTSIDE[0], c[1] * OUTSIDE[1], c[2] * OUTSIDE[2]]]);
-    const groundColour = (o) => PALETTE[(mud[o] ? 2 : shore[o] ? 4 : 0) + (ground.outside?.[o] ? 1 : 0)];
+    const painted = this.paintGreen(nx, nz, cell, x0, z0);
+    const kinds = Object.values(PAINTED);
+    const groundColour = (o, y = null) => {
+      // (a 10 m point high up a cliff above the shore is not mud or shore stone)
+      const low = y == null || y <= (mud[o] ? 5.5 : 9);
+      let c = PALETTE[(low && mud[o] ? 2 : low && shore[o] ? 4 : 0) + (ground.outside?.[o] ? 1 : 0)];
+      if (painted[o] && !(low && mud[o])) {
+        c = kinds[painted[o] - 1];
+        if (ground.outside?.[o]) c = [c[0] * OUTSIDE[0], c[1] * OUTSIDE[1], c[2] * OUTSIDE[2]];
+      }
+      return c;
+    };
     // tiered ground (src/terrain-tiers.js): each block is drawn on its own kept points only
     const list = ground.steps ? blocks(nx, nz, ground.block) : blocks(nx, nz, B);
     for (const blk of list) {
@@ -320,18 +468,6 @@ export class World {
         const gj = lattice(bj, j1, s);
         const w = gi.length;
         const h = gj.length;
-        const pos = [];
-        const col = [];
-        for (const j of gj) {
-          for (const i of gi) {
-            pos.push(x0 + i * cell, ground.at(i, j), z0 + j * cell);
-            const o = j * nx + i;
-            const sh = ground.shadeVertex(i, j, s);
-            const v = Math.round(Math.min(255, (255 * sh) / 1.25));
-            const c = groundColour(o);
-            col.push(Math.round(v * c[0]), Math.round(v * c[1]), Math.round(v * c[2]));
-          }
-        }
         // skirt: a copy of the edge points, hanging down (further where blocks of different
         // detail meet on steep ground)
         const drop = s > 1 ? 30 : 12;
@@ -340,11 +476,72 @@ export class World {
         for (let j = 1; j < h; j++) edge.push([w - 1, j]);
         for (let i = w - 2; i >= 0; i--) edge.push([i, h - 1]);
         for (let j = h - 2; j > 0; j--) edge.push([0, j]);
-        const skirt0 = pos.length / 3;
+        // straight into typed arrays of the right size (plain arrays grown point by point were slow)
+        const pos = new Float32Array((w * h + edge.length) * 3);
+        const col = new Uint8Array(pos.length);
+        let n = 0;
+        for (const j of gj) {
+          for (const i of gi) {
+            pos[n] = x0 + i * cell; pos[n + 1] = ground.at(i, j); pos[n + 2] = z0 + j * cell;
+            const o = j * nx + i;
+            const sh = ground.shadeVertex(i, j, s);
+            const v = Math.round(Math.min(255, (255 * sh) / 1.25));
+            const c = groundColour(o);
+            col[n] = Math.round(v * c[0]); col[n + 1] = Math.round(v * c[1]); col[n + 2] = Math.round(v * c[2]);
+            n += 3;
+          }
+        }
+        // 10 m patches on steep land inside this block (src/terrain-fine.js): their own points,
+        // drawn instead of the 20 m cells they cover (full detail only; far away the 20 m does)
+        const patches = [];
+        if (s === 1 && ground.fine) {
+          for (let j = bj; j < j1; j += TILE) for (let i = bi; i < i1; i += TILE) {
+            const p = ground.patchOf(i, j);
+            if (p >= 0) patches.push(p);
+          }
+        }
+        const skirt0 = n / 3;
+        const halfCell = cell / 2;
         for (const [i, j] of edge) {
           const o = (j * w + i) * 3;
-          pos.push(pos[o], pos[o + 1] - drop, pos[o + 2]);
-          col.push(col[o], col[o + 1], col[o + 2]);
+          let top = pos[o + 1];
+          // beside a patch the ground between two 20 m points can dip below their straight line:
+          // the skirt starts below the lowest of it, so it never stands up out of the ground
+          if (patches.length) {
+            const x = pos[o]; const z = pos[o + 2];
+            top = Math.min(top, ground.heightAt(x - halfCell, z), ground.heightAt(x + halfCell, z), ground.heightAt(x, z - halfCell), ground.heightAt(x, z + halfCell));
+          }
+          pos[n] = pos[o]; pos[n + 1] = top - drop; pos[n + 2] = pos[o + 2];
+          col[n] = col[o]; col[n + 1] = col[o + 1]; col[n + 2] = col[o + 2];
+          n += 3;
+        }
+        let geoPos = pos; let geoCol = col;
+        const patch0 = n / 3;
+        if (patches.length) {
+          geoPos = new Float32Array(pos.length + patches.length * FINE_PER * 3);
+          geoPos.set(pos);
+          geoCol = new Uint8Array(geoPos.length);
+          geoCol.set(col);
+          const half = cell / 2;
+          for (const p of patches) {
+            const t = ground.fine.tiles[p];
+            const ci = (t % ground.fine.tnx) * TILE; const cj = Math.floor(t / ground.fine.tnx) * TILE;
+            const vals = ground.fine.vals;
+            for (let j = 0; j < FINE_SIDE; j++) {
+              for (let i = 0; i < FINE_SIDE; i++) {
+                const x = x0 + ci * cell + i * half; const z = z0 + cj * cell + j * half;
+                const y = vals[p * FINE_PER + j * FINE_SIDE + i];
+                geoPos[n] = x; geoPos[n + 1] = y; geoPos[n + 2] = z;
+                // colour of the nearest 20 m point (mud and shore only low down), shade from the 10 m slope
+                const o = (cj + Math.round(j / 2)) * nx + ci + Math.round(i / 2);
+                const sh = shadeSlope((ground.heightAt(x + half, z) - ground.heightAt(x - half, z)) / cell, (ground.heightAt(x, z + half) - ground.heightAt(x, z - half)) / cell);
+                const v = Math.round(Math.min(255, (255 * sh) / 1.25));
+                const c = groundColour(o, y);
+                geoCol[n] = Math.round(v * c[0]); geoCol[n + 1] = Math.round(v * c[1]); geoCol[n + 2] = Math.round(v * c[2]);
+                n += 3;
+              }
+            }
+          }
         }
         const index = (step) => {
           const idx = [];
@@ -357,6 +554,7 @@ export class World {
           // split along the (0,0)-(1,1) diagonal, like ground.heightAt
           for (let r = 0; r < rows.length - 1; r++) {
             for (let c = 0; c < cols.length - 1; c++) {
+              if (step === 1 && patches.length && ground.patchOf(gi[cols[c]], gj[rows[r]]) >= 0) continue; // drawn by its patch
               const a = rows[r] * w + cols[c];
               const b = rows[r] * w + cols[c + 1];
               const d = rows[r + 1] * w + cols[c];
@@ -365,6 +563,19 @@ export class World {
               if (step === 1 && s === 1 && ground.flip?.[gj[rows[r]] * nx + gi[cols[c]]]) idx.push(a, b, d, b, e, d);
               else idx.push(a, b, e, a, e, d);
             }
+          }
+          if (step === 1) {
+            patches.forEach((p, q) => {
+              const v0 = patch0 + q * FINE_PER;
+              const C = 2 * TILE;
+              for (let j = 0; j < C; j++) {
+                for (let i = 0; i < C; i++) {
+                  const a = v0 + j * FINE_SIDE + i; const b = a + 1; const d = a + FINE_SIDE; const e = d + 1;
+                  if (ground.fine.flips[p * C * C + j * C + i]) idx.push(a, b, d, b, e, d);
+                  else idx.push(a, b, e, a, e, d);
+                }
+              }
+            });
           }
           // the skirt all round (on the points this detail level uses)
           const used = edge.map(([i, j], k) => ((cols.includes(i) && rows.includes(j)) ? k : -1)).filter((k) => k >= 0);
@@ -377,30 +588,42 @@ export class World {
             const top1 = qj * w + qi;
             idx.push(top0, top1, skirt0 + q, top0, skirt0 + q, skirt0 + p);
           }
-          return idx;
+          // the same index type three.js picks for a plain array
+          return n / 3 > 65535 ? Uint32Array.from(idx) : Uint16Array.from(idx);
         };
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        geo.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(col), 3, true));
-        geo.setIndex(index(1));
-        geo.computeBoundingSphere();
-        const far = new THREE.BufferGeometry();
-        far.setAttribute('position', geo.attributes.position);
-        far.setAttribute('color', geo.attributes.color);
-        far.setIndex(index(2));
-        far.boundingSphere = geo.boundingSphere;
-        const block = { cx: x0 + ((bi + i1) / 2) * cell, cz: z0 + ((bj + j1) / 2) * cell, r: ((i1 - bi) * cell) / 2, meshes: [] };
-        for (const g of [geo, far]) {
-          const m = new THREE.Mesh(g, mat);
-          m.renderOrder = LAYERS.terrain.order;
-          m.matrixAutoUpdate = false;
-          m.updateMatrixWorld(true);
-          this.scene.add(m);
-          block.meshes.push(m);
-        }
-        block.meshes[1].visible = false;
-        this.terrainBlocks.push(block);
+        parts.push({ cx: x0 + ((bi + i1) / 2) * cell, cz: z0 + ((bj + j1) / 2) * cell, r: ((i1 - bi) * cell) / 2, pos: geoPos, col: geoCol, near: index(1), far: index(2) });
       }
+    }
+    return parts;
+  }
+
+  /** Ground blocks (from terrainParts) -> meshes: full detail, and half detail for far away. */
+  addTerrainMeshes(parts) {
+    const mat = this.material('terrain');
+    this.terrainBlocks = [];
+    for (const { cx, cz, r, pos, col, near, far: farIdx } of parts) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3, true));
+      geo.setIndex(new THREE.BufferAttribute(near, 1));
+      geo.computeBoundingSphere();
+      const far = new THREE.BufferGeometry();
+      far.setAttribute('position', geo.attributes.position);
+      far.setAttribute('color', geo.attributes.color);
+      far.setIndex(new THREE.BufferAttribute(farIdx, 1));
+      far.boundingSphere = geo.boundingSphere;
+      const block = { cx, cz, r, meshes: [] };
+      for (const g of [geo, far]) {
+        const m = new THREE.Mesh(gpuOnly(g), mat);
+        m.renderOrder = LAYERS.terrain.order;
+        m.matrixAutoUpdate = false;
+        m.updateMatrixWorld(true);
+        this.scene.add(m);
+        block.meshes.push(m);
+        (this.toUpload ||= []).push(m);
+      }
+      block.meshes[1].visible = false;
+      this.terrainBlocks.push(block);
     }
   }
 
@@ -414,18 +637,24 @@ export class World {
     const pos = [];
     const col = [];
     const uv = [];
-    const idx = [];
+    const idx = [], quay = [], quayFeet = [], edges = [];
     const TOP = [0xff, 0xff, 0xff]; // the concrete texture's own colour
     const WALL = [0xb4, 0xb6, 0xb8]; // the quay wall, in shade
     const wallFoot = []; // the wall's bottom corners: kept just above the water as the tide moves (setTide)
-    for (const { pts, y } of levels) {
+    const heightAt = (x, z) => ground.heightAt(x, z);
+    for (const { name, pts, y } of levels) {
       const ring = areaXZ(pts) < 0 ? pts.slice().reverse() : pts;
       const base = pos.length / 3;
       for (const [x, z] of ring) { pos.push(x, y, z); col.push(...TOP); uv.push(x / SLAB_TILE, z / SLAB_TILE); }
       const tris = THREE.ShapeUtils.triangulateShape(ring.map(([x, z]) => new THREE.Vector2(x, z)), []);
       for (const [a, b, c] of tris) idx.push(base + a, base + b, base + c);
+      // edges on the harbour (wharf.js waterRuns): tidal quay wall (market-materials.js quayMaterial),
+      // coping and fenders; the landward sides stay plain concrete
+      const wet = new Set();
+      for (const run of waterRuns(ring, y, heightAt)) for (let i = 0; i + 1 < run.length; i++) wet.add(run[i]);
       // the wall: down to just above the water (it follows the tide, see setTide)
       const n = ring.length;
+      let along = 0;
       for (let i = 0; i < n; i++) {
         const [ax, az] = ring[i];
         const [bx, bz] = ring[(i + 1) % n];
@@ -433,25 +662,118 @@ export class World {
         pos.push(ax, y, az, bx, y, bz, bx, 0.2, bz, ax, 0.2, az);
         wallFoot.push(k + 2, k + 3);
         for (let v = 0; v < 4; v++) col.push(...WALL);
-        const l = Math.hypot(bx - ax, bz - az) / SLAB_TILE;
-        uv.push(0, 0, l, 0, l, 0.12, 0, 0.12);
-        idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
+        const len = Math.hypot(bx - ax, bz - az);
+        const l = len / SLAB_TILE;
+        if (wet.has(ring[i])) {
+          // panels 12 m to a texture width, carried on round the corners
+          const u0 = along / 12; const u1 = (along + len) / 12;
+          along += len;
+          uv.push(u0, quayV(y), u1, quayV(y), u1, quayV(0.2), u0, quayV(0.2));
+          quayFeet.push(k + 2, k + 3);
+          quay.push(k, k + 1, k + 2, k, k + 2, k + 3);
+          edges.push({ name, a: ring[i], c: ring[(i + 1) % n], y });
+        } else {
+          uv.push(0, 0, l, 0, l, 0.12, 0, 0.12);
+          idx.push(k, k + 1, k + 2, k, k + 2, k + 3);
+        }
       }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(col), 3, true));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.setIndex(idx);
+    geo.setIndex(idx.concat(quay));
+    if (quay.length) {
+      geo.addGroup(0, idx.length, 0);
+      geo.addGroup(idx.length, quay.length, 1);
+    }
+    this.quayFeet = quayFeet;
     geo.computeBoundingSphere();
     const mat = onGround(new THREE.MeshBasicMaterial({ vertexColors: true, map: concreteTexture(), side: THREE.DoubleSide }), 0.001);
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(geo, quay.length ? [mat, quayMaterial()] : mat);
     mesh.renderOrder = LAYERS.path.order - 0.5;
     mesh.matrixAutoUpdate = false;
     mesh.updateMatrixWorld(true);
     this.scene.add(mesh);
     this.levelDecks = mesh;
     this.wallFoot = wallFoot;
+    // Market Slip's coping and timber piles (market-shore.js)
+    const b = new GeoBuilder(true, true);
+    coping(b, edges);
+    if (b.nv) {
+      const fend = new THREE.Mesh(b.toGeometry(), kitMaterial(this.renderer));
+      fend.name = 'Market Slip coping and piles';
+      fend.matrixAutoUpdate = false;
+      fend.updateMatrixWorld(true);
+      this.scene.add(fend);
+      this.quayFenders = fend;
+    }
+    this.addBoardwalks(levels);
+  }
+
+  /**
+   * Timber boardwalk along the water edge of the decks that have one (levelAreas boardwalk: its
+   * width in metres; the uptown Harbour Passage by Market Square), with a railing at the edge.
+   * Only edges that face the harbour get it: an edge is on the water when the ground just outside
+   * it is down at the seabed (the deck's landward sides stay plain concrete).
+   */
+  addBoardwalks(levels) {
+    const pos = [];
+    const uv = [];
+    const idx = [];
+    const rPos = [];
+    const rUv = [];
+    const rIdx = [];
+    for (const { pts, y, boardwalk } of levels) {
+      if (!boardwalk) continue;
+      const ring = areaXZ(pts) < 0 ? pts.slice().reverse() : pts; // (-dz, dx) along an edge points inside
+      for (const run of waterRuns(ring, y, (x, z) => ground.heightAt(x, z)).map((r) => smoothRun(r))) {
+        const k0 = pos.length / 3;
+        const r0 = rPos.length / 3;
+        let along = 0;
+        for (let i = 0; i < run.length; i++) {
+          const [px, pz] = run[i];
+          // inward normal at the point: average of the two edges' (mitred, capped at 2x)
+          const nrm = (a, b) => { const dx = b[0] - a[0]; const dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; return [-dz / l, dx / l]; };
+          const n0 = i > 0 ? nrm(run[i - 1], run[i]) : null;
+          const n1 = i < run.length - 1 ? nrm(run[i], run[i + 1]) : null;
+          let [nx, nz] = n0 && n1 ? [n0[0] + n1[0], n0[1] + n1[1]] : (n0 || n1);
+          const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
+          const cos = n0 && n1 ? Math.max(0.5, nx * n0[0] + nz * n0[1]) : 1;
+          const w = boardwalk / cos;
+          if (i > 0) along += Math.hypot(px - run[i - 1][0], pz - run[i - 1][1]);
+          // planks run across the walk (texture v along the edge)
+          pos.push(px, y + 0.03, pz, px + nx * w, y + 0.03, pz + nz * w);
+          uv.push(0, along / PLANK_TILE, boardwalk / PLANK_TILE, along / PLANK_TILE);
+          // railing just inside the edge, 1.1 m high
+          const ex = px + nx * 0.3; const ez = pz + nz * 0.3;
+          rPos.push(ex, y, ez, ex, y + 1.1, ez);
+          rUv.push(along / RAIL_TILE, 0, along / RAIL_TILE, 1);
+          if (i > 0) {
+            const a = k0 + (i - 1) * 2; const b = k0 + i * 2;
+            idx.push(a, b, a + 1, b, b + 1, a + 1);
+            const c = r0 + (i - 1) * 2; const d = r0 + i * 2;
+            rIdx.push(c, d, c + 1, d, d + 1, c + 1);
+          }
+        }
+      }
+    }
+    if (!idx.length) return;
+    const mk = (P, U, I, mat, order) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
+      geo.setIndex(I);
+      geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.renderOrder = order;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrixWorld(true);
+      this.scene.add(mesh);
+      return mesh;
+    };
+    this.boardwalks = mk(pos, uv, idx, onGround(new THREE.MeshBasicMaterial({ map: plankTexture(), side: THREE.DoubleSide }), 0.0012), LAYERS.path.order - 0.4);
+    this.railings = mk(rPos, rUv, rIdx, new THREE.MeshBasicMaterial({ map: railTexture(), side: THREE.DoubleSide, alphaTest: 0.5 }), LAYERS.barrier.order);
   }
 
   /**
@@ -469,6 +791,12 @@ export class World {
     const d = this.levelDecks;
     if (d && this.wallFoot?.length) {
       const pos = d.geometry.attributes.position;
+      if (this.quayFeet?.length) {
+        // the quay texture is pinned to world heights: the foot's v follows it down and up
+        const uv = d.geometry.attributes.uv;
+        for (const v of this.quayFeet) uv.setY(v, quayV(y + 0.2));
+        uv.needsUpdate = true;
+      }
       for (const v of this.wallFoot) pos.setY(v, y + 0.2);
       pos.needsUpdate = true;
     }
@@ -493,9 +821,10 @@ export class World {
       if (layer === 'terrain') m.color.set(0xffffff).multiplyScalar(1.25);
       this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'tide' ? 0.0003 : layer === 'bridge' || layer === 'barrier' || layer === 'deckmark' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
       // the natural look (src/look.js): grain on grass and ground, treetops in the woods, moving water
+      if (layer === 'sidewalk') finishPaving(this.materials[layer]);
       if (layer === 'terrain' || layer === 'land' || layer === 'park' || layer === 'scrub' || layer === 'pitch') groundGrain(this.materials[layer], layer === 'pitch' ? 0.5 : 1, layer === 'land' || layer === 'terrain');
       else if (layer === 'wood') canopyGrain(this.materials[layer]);
-      else if (layer === 'water' || layer === 'tide') waterLook(this.materials[layer]);
+      else if (layer === 'water' || layer === 'tide') waterLook(this.materials[layer], layer === 'tide');
     }
     return this.materials[layer];
   }
@@ -505,6 +834,11 @@ export class World {
     const s = Math.round(Math.min(255, 255 * ground.shadeAt(x, z) / 1.25));
     SH[0] = SH[1] = SH[2] = s;
     return b.vert(x, ground.heightAt(x, z) + lift, z, SH);
+  }
+
+  pavedVertex(b,x,z,lift) {
+    const y=grade(ground,x,z);
+    return this.gv(b,x,z,lift+y-ground.heightAt(x,z));
   }
 
   chunk(x, z, global = false) {
@@ -519,13 +853,16 @@ export class World {
   }
 
   builder(x, z, layer, global = false) {
-    const c = this.chunk(x, z, global);
-    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings');
+    const source = this.chunk(x, z, global);
+    const key = staticBatchKey(x, z, layer, global);
+    const c = key === null ? source : staticBatchFor(this.staticBatches, key, source, layer);
+    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings' || layer === 'sidewalk', layer === 'buildings');
     return c.builders[layer];
   }
 
   /** Build everything. onProgress(fraction, label) lets the UI update between steps. */
   async build(data, onProgress = () => {}) {
+    const walks = fetch(sidewalkURL).then(r=>r.ok?r.json():null).catch(()=>null);
     this.data = data;
     this.names = data.names || [];
     const r = data.rect;
@@ -544,63 +881,263 @@ export class World {
     plane.position.set(R.minX, ground.ready ? -3 : 0, R.minZ);
     plane.renderOrder = LAYERS.ground.order;
     this.scene.add(plane);
+    // The ground, water and roads are made in a background worker (src/map-worker.js) on its own
+    // processor core, while this page raises the buildings (streamBuildings) at the same time;
+    // finishBase() then takes them in. The worker gets the ground before it is levelled below,
+    // and levels its copy the same way.
+    this.baseJob = this.startBase(data);
     // level paved areas (the container terminal deck) flatten the ground before it is drawn
     const levels = ground.ready && data.origin ? ground.addLevelAreas(levelAreas(mapConfig.levelAreas, data.origin)) : [];
+    // the ground blocks are made here (on this page) while the worker makes the roads
     if (ground.ready) this.addTerrain();
     if (levels.length) this.addLevelDecks(levels);
     this.addBridges(data.roads || [], data.decks);
-
-    onProgress(0.05, 'Water and parks');
-    await tick();
-    for (const w of data.water || []) this.addArea(w.t ? 'tide' : 'water', w);
-    for (const w of data.land || []) this.addArea('land', w);
-    // parks, woods and fields come in with the buildings, after the map is on screen
-
-    onProgress(0.15, 'Roads');
-    await tick();
+    this.uploadPending(); // (the ground to the graphics chip now, so the page can let go of its copy)
+    this.roadsData = data.roads || []; // (night.js puts street lights along them)
+    // the road index for "nearest road" (the worker draws the roads; this page answers questions)
+    for (const road of joinBridgeWays(data.roads || [])) {
+      if ((road.f || 0) & 8) continue;
+      const all = toXZ(road.p);
+      if (all.length >= 2) this.indexRoad(road, all);
+    }
     this.bridgeRoads = [];
-    for (const road of joinBridgeWays(data.roads || [])) this.addRoad(road);
-    if (ground.ready) this.addBridgeBarriers();
 
-    const blds = data.buildings || [];
+    const blds = marketBuildings(villageBuildings(data.buildings || []));
     this.blds = blds;
+    this.plazaSites=gatheringSpaceOverrides(blds);
     this.look = 'detailed';
     this.buildings = [];
     // older map files have no kit style per building: guess it from size, height and area
     const o = data.origin;
     this.coreAreas = o ? coreAreas((lat, lon) => [(lon - o.lon) * o.mLon, (lat - o.lat) * o.mLat]) : [];
-    // the buildings themselves come after the map is on screen: see streamBuildings()
+    // The sidewalks now: the buildings' porches and steps keep clear of them (walkClearance). They
+    // lie over the roads, which come later from the worker, so they are set aside until then.
+    const inventory = await walks;
+    if (inventory) pavement(this, inventory, ground, densify, ribbon, rgb8,
+      (x,z)=>coreAt(x,-z,this.coreAreas)==='brick');
+    for (const c of [...this.chunks.values(), ...this.staticBatches.values()]) {
+      if (!Object.keys(c.builders).length) continue;
+      c.early = c.builders;
+      c.builders = {};
+    }
+    this.baseReady = this.baseJob.then((base) => { if (base) this.takeBase(base); });
+    this.baseJob = null;
+    // the buildings themselves: see streamBuildings()
     this.buildingsLoading = blds.length > 0;
+    onProgress(1, 'Ready');
+  }
 
-    onProgress(0.6, 'Uploading to graphics');
-    await tick();
+  /** What the map worker needs: the ground as loaded, and the map's water, roads and woods. */
+  baseInput(data) {
+    return {
+      rect: data.rect, origin: data.origin, roads: data.roads, water: data.water, land: data.land, decks: data.decks,
+    };
+  }
 
-    for (const c of this.chunks.values()) this.flushChunk(c);
+  /**
+   * Start making the ground, water and roads in a worker. Resolves with computeBase()'s result,
+   * or null if there is no worker (old browser) or it failed: finishBase() then makes them here.
+   */
+  startBase(data) {
+    const input = this.baseInput(data);
+    this.baseInputData = input;
+    const w = takeMapWorker();
+    if (!w) return Promise.resolve(null);
+    if (!ground.ready) { w.terminate(); return Promise.resolve(null); }
+    const job = new Promise((res, rej) => {
+      w.onmessage = (e) => { w.terminate(); if (e.data?.error) rej(new Error(e.data.error)); else res(e.data.base); };
+      w.onerror = (e) => { w.terminate(); rej(new Error(e.message || 'map worker failed')); };
+    });
+    const G = ground;
+    // heights, how the cells are split, the 10 m patches on steep land and the seabed (levelling
+    // uses it): all the roads need
+    w.postMessage({ ground: { x0: G.x0, z0: G.z0, cell: G.cell, nx: G.nx, nz: G.nz, h: G.h, flip: G.flip, seabed: G.seabed, fine: G.fine }, data: input });
+    this.baseInWorker = true;
+    return job.catch((err) => { console.warn('Map worker failed; building the map here instead', err); this.baseInWorker = false; return null; });
+  }
+
+  /**
+   * The ground, water and roads as arrays, with no meshes (runs in the map worker, or here if
+   * there is none). levelGround: level the terminal deck and lay the bridge decks first (the
+   * worker's copy of the ground; the page's own was done in build()). The ground blocks are left
+   * to the page (build), which makes them while the worker makes the roads.
+   */
+  computeBase(data, levelGround = false) {
+    this.data = data;
+    const r = data.rect;
+    this.rect = { minX: r.minX / 10, maxX: r.maxX / 10, minZ: -r.maxY / 10, maxZ: -r.minY / 10 };
+    if (levelGround) {
+      if (ground.ready && data.origin) ground.addLevelAreas(levelAreas(mapConfig.levelAreas, data.origin));
+      this.addBridges(data.roads || [], data.decks);
+    }
+    for (const w of data.water || []) this.addArea(w.t ? 'tide' : 'water', w);
+    for (const w of data.land || []) this.addArea('land', w);
+    this.bridgeRoads = [];
+    for (const road of joinBridgeWays(data.roads || [])) this.addRoad(road);
+    if (ground.ready) this.addBridgeBarriers();
+    // lift draped layers clear of the ground here too (the same as flushChunk would)
+    const out = (builders) => {
+      const o = {};
+      for (const [layer, b] of Object.entries(builders)) {
+        if (b.empty) continue;
+        if (ground.ready && RAISE[layer] != null) b.raiseAbove(ground, RAISE[layer]);
+        o[layer] = b.export();
+      }
+      return o;
+    };
+    const keyOf = new Map();
+    for (const [k, c] of this.chunks) keyOf.set(c, k);
+    const chunks = [...this.chunks].map(([key, c]) => ({ key, layers: out(c.builders) }));
+    const batches = [...this.staticBatches].map(([key, c]) => ({ key, layer: c.layer, cells: [...c.cells].map((x) => keyOf.get(x)), layers: out(c.builders) }));
+    this.roadGrid = new Map(); // (the page has its own)
+    return { chunks, batches, bridgeRoads: this.bridgeRoads, barrierLog: this.barrierLog ?? null };
+  }
+
+  /** The chunk filed under key (chunkKey or 'global'). */
+  chunkByKey(k) {
+    if (k === 'global') return this.chunk(0, 0, true);
+    const [i, j] = k.split(',').map(Number);
+    return this.chunk((i + 0.5) * CHUNK, (j + 0.5) * CHUNK);
+  }
+
+  /**
+   * After the buildings: wait for the water and roads if the worker hasn't handed them over yet
+   * (or make them here if there is no worker).
+   */
+  async finishBase() {
+    await this.baseReady;
+    if (!this.baseTaken) this.takeBase(new World(null).computeBase(this.baseInputData)); // no worker
+    this.baseInputData = null;
+  }
+
+  /**
+   * The worker's water and roads, as soon as they come (between bursts of buildings): the
+   * sidewalks (made in build()) go on after the roads in the same meshes, as before, and they go
+   * to the graphics chip straight away, so the page can let go of its copy early.
+   */
+  takeBase(base) {
+    this.baseTaken = true;
+    this.baseMs = base.ms ?? null; // worker time, if it was made there
+    const mine = new Set(); // the builders that came from the worker or the sidewalks
+    for (const { key, layers } of base.chunks) {
+      const c = this.chunkByKey(key);
+      for (const [layer, b] of Object.entries(layers)) { c.builders[layer] = GeoBuilder.from(b); mine.add(c.builders[layer]); }
+    }
+    for (const { key, layer, cells, layers } of base.batches) {
+      let batch = null;
+      for (const k of cells) batch = staticBatchFor(this.staticBatches, key, this.chunkByKey(k), layer);
+      if (!batch) continue;
+      for (const [l, b] of Object.entries(layers)) { batch.builders[l] = GeoBuilder.from(b); mine.add(batch.builders[l]); }
+    }
+    this.bridgeRoads = base.bridgeRoads;
+    this.barrierLog = base.barrierLog;
+    const all = [...this.chunks.values(), ...this.staticBatches.values()];
+    for (const c of all) {
+      if (!c.early) continue;
+      for (const [layer, b] of Object.entries(c.early)) {
+        if (c.builders[layer]) c.builders[layer].append(b);
+        else { c.builders[layer] = b; mine.add(b); }
+      }
+      c.early = null;
+    }
+    // make meshes of those only (a block of buildings may be half made: it stays as it is)
+    this.uploading = true;
+    for (const c of all) {
+      const rest = {};
+      for (const [layer, b] of Object.entries(c.builders)) if (!mine.has(b)) rest[layer] = b;
+      if (Object.keys(rest).length === Object.keys(c.builders).length) continue;
+      for (const layer of Object.keys(rest)) delete c.builders[layer];
+      this.flushChunk(c);
+      Object.assign(c.builders, rest);
+    }
+    this.uploading = false;
+    this.uploadPending();
     // the tide may have been set before the water existed
     if (this.tideY) { const y = this.tideY; this.tideY = null; this.setTide(y); }
-    onProgress(1, 'Ready');
+  }
+
+  /**
+   * Which ground grid points lie in a wood (1) or scrub (2): each map.json "green" outline of those
+   * kinds filled row by row (even-odd, so holes stay open).
+   */
+  paintGreen(nx, nz, cell, x0, z0) {
+    const out = new Uint8Array(nx * nz);
+    const keys = Object.keys(PAINTED);
+    for (const w of this.data?.green || []) {
+      const v = keys.indexOf(w.c) + 1;
+      if (!v) continue;
+      const rings = [toXZ(w.p), ...(w.h || []).map(toXZ)].filter((r) => r.length >= 3);
+      if (!rings.length) continue;
+      let minZ = Infinity; let maxZ = -Infinity;
+      for (const [, z] of rings[0]) { minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z); }
+      const j0 = Math.max(0, Math.ceil((minZ - z0) / cell));
+      const j1 = Math.min(nz - 1, Math.floor((maxZ - z0) / cell));
+      const xs = [];
+      for (let j = j0; j <= j1; j++) {
+        const z = z0 + j * cell;
+        xs.length = 0;
+        for (const r of rings) {
+          for (let a = 0, b = r.length - 1; a < r.length; b = a++) {
+            const [ax, az] = r[a]; const [bx, bz] = r[b];
+            if ((az > z) !== (bz > z)) xs.push(ax + ((z - az) / (bz - az)) * (bx - ax));
+          }
+        }
+        xs.sort((p, q) => p - q);
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+          const i0 = Math.max(0, Math.ceil((xs[k] - x0) / cell));
+          const i1 = Math.min(nx - 1, Math.floor((xs[k + 1] - x0) / cell));
+          for (let i = i0; i <= i1; i++) out[j * nx + i] = v;
+        }
+      }
+    }
+    return out;
   }
 
   /** Turn a chunk's finished geometry into meshes (anything added later gets meshes of its own). */
   flushChunk(c) {
     for (const [layer, b] of Object.entries(c.builders)) {
       if (b.empty) continue;
-      if (ground.ready && RAISE[layer] != null) b.raiseAbove((x, z) => ground.heightAt(x, z), RAISE[layer]);
+      if (ground.ready && RAISE[layer] != null) b.raiseAbove(ground, RAISE[layer]);
       const bld = layer === 'buildings';
-      const mesh = new THREE.Mesh(b.toGeometry(), bld ? kitMaterial(this.renderer) : this.material(layer));
+      // buildings keep their shape in the page (taps ray-cast against it), the rest lives on the GPU
+      const mesh = new THREE.Mesh(gpuOnly(b.toGeometry(), bld ? ['position', 'index'] : []), bld ? kitMaterial(this.renderer) : this.material(layer));
       if (!bld) mesh.renderOrder = LAYERS[layer].order;
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrixWorld(true);
       if (bld) {
+        if(b.finishes)attachFinishes(mesh,b.finishes);
         mesh.userData.look = 'detailed';
-        mesh.visible = this.look === 'detailed' && !this.buildingsHidden;
+        mesh.userData.chunk = c;
+        c.detailed = true;
         this.buildingMeshes.push(mesh);
       }
       if (layer === 'tide') (this.tideMeshes ||= []).push(mesh);
       this.scene.add(mesh);
       c.meshes.push(mesh);
+      if (this.buildingsLoading || this.uploading) (this.toUpload ||= []).push(mesh);
     }
     c.builders = {};
+    if (c.detailed) this.showChunkLook(c);
+  }
+
+  /** Behind the loading screen: hand what's been made so far to the graphics chip now. */
+  uploadPending() {
+    const list = this.toUpload || [];
+    this.toUpload = [];
+    uploadNow(this.renderer, list);
+  }
+
+  /** Is this mesh one to show under the current look? (Detailed blocks hide their plain boxes.) */
+  shows(m) {
+    const look = m.userData.look;
+    if (!look) return true;
+    if (this.buildingsHidden) return false;
+    if (look === 'detailed') return this.look === 'detailed';
+    return this.look === 'basic' || !m.userData.chunk?.detailed;
+  }
+
+  showChunkLook(c) {
+    for (const m of c.meshes) if (m.userData.look) m.visible = this.shows(m) && (c.inView ?? true);
   }
 
   /**
@@ -609,11 +1146,26 @@ export class World {
    * looking while the map stays usable. Building them all before showing anything used to be the
    * longest part of the wait on a phone.
    */
-  async streamBuildings(focus = () => ({ x: 0, z: 0 }), onDone = () => {}) {
+  /**
+   * Have the buildings within r of (x, z) all been made? (They stream in nearest-first from
+   * where the view was when streaming started.)
+   */
+  builtNear(x, z, r) {
+    if (!this.buildingsLoading) return true;
+    const f = this.streamFocus;
+    return !!f && Math.hypot(x - f.x, z - f.z) + r * 0.75 < this.streamedTo;
+  }
+
+  /**
+   * opts.burst: ms of work between handing back to the page (short while the map is on screen,
+   * long behind the loading screen); opts.onProgress(fraction) after each block.
+   */
+  async streamBuildings(focus = () => ({ x: 0, z: 0 }), onDone = () => {}, opts = {}) {
     const blds = this.blds || [];
     const buckets = new Map(); // chunk key (as builder() files it) -> { areas, blds }
     const put = (k) => { if (!buckets.has(k)) buckets.set(k, { areas: [], blds: [] }); return buckets.get(k); };
     for (const w of this.data?.green || []) {
+      if (ground.ready && PAINTED[w.c]) continue; // in the ground's colours (paintGreen)
       const outer = toXZ(w.p);
       if (outer.length < 3) continue;
       let cx = 0; let cz = 0; let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
@@ -631,7 +1183,11 @@ export class World {
       for (const [x, z] of outer) { cx += x; cz += z; }
       put(chunkKey(cx / outer.length, cz / outer.length)).blds.push(i);
     }
+    this.bldBuckets = new Map();
+    for (const [k, v] of buckets) if (v.blds.length && k !== 'global') this.bldBuckets.set(k, v.blds);
     const f = focus();
+    this.streamFocus = { x: f.x, z: f.z };
+    this.streamedTo = 0;
     const centre = (k) => {
       if (k === 'global') return -1; // the big woods first: they reach across many blocks
       const [i, j] = k.split(',').map(Number);
@@ -641,19 +1197,35 @@ export class World {
     // short bursts of work, handing back in between so frames and taps go through
     const yieldNow = () => new Promise((res) => requestAnimationFrame(() => res()));
     let t0 = performance.now();
-    const pause = async () => { if (performance.now() - t0 > 40) { await yieldNow(); t0 = performance.now(); } };
+    const pause = async () => { if (performance.now() - t0 > (opts.burst?.() ?? 40)) { await yieldNow(); t0 = performance.now(); } };
+    let done = 0;
     for (const k of order) {
-      const { areas, blds: list } = buckets.get(k);
+      const { areas, blds: all } = buckets.get(k);
       for (const w of areas) { this.addArea(w.c && LAYERS[w.c] ? w.c : 'park', w); await pause(); }
+      // kit detail only near the view (the rest get plain boxes below)
+      const list = centre(k) < DETAIL_NEAR ? all : [];
       for (const i of list) {
         const pre = this.prepareBuilding(blds[i]);
         if (pre) this.addBuilding(blds[i], i, pre);
         await pause();
       }
       const c = this.chunks.get(k);
-      if (c) this.flushChunk(c);
+      if (c) { this.flushChunk(c); c.flushed = true; }
+      this.uploadPending();
+      this.streamedTo = Math.max(this.streamedTo, centre(k));
+      opts.onProgress?.(++done / order.length);
     }
     for (const c of this.chunks.values()) this.flushChunk(c); // any that landed in a block already done
+    this.uploadPending();
+    // Green-area buckets are visited in 500 m order. Finish their 1 km batches once,
+    // after every contributing bucket has been visited, during the startup loading screen.
+    for (const c of this.staticBatches.values()) {
+      if (!Object.keys(c.builders).length) continue;
+      this.flushChunk(c);
+      this.uploadPending();
+      await pause();
+    }
+    await this.buildBasic(pause);
     this.buildingsLoading = false;
     this.lastVis = null;
     onDone();
@@ -720,7 +1292,8 @@ export class World {
     const bridge = ground.ready && f & 2;
     // short pieces so the ribbon follows the hills; bridges (ramps) are also rounded through
     // their bends so the deck and its barriers curve smoothly
-    const dense = bridge ? densify(smoothLine(all), 10) : densify(all, ground.ready ? DRAPE : 100);
+    const local=ground.ready && Math.abs(all[0][0])<700 && Math.abs(all[0][1]+350)<700;
+    const dense = bridge ? densify(smoothLine(all), 10) : densify(all, local ? 7 : ground.ready ? DRAPE : 100);
     const hw = road.w / 2;
     // a bridge joined from pieces of different widths (see joinBridgeWays) widens gradually
     const base = bridge ? taperWidths(all, road.ws, dense, hw) : null;
@@ -820,9 +1393,22 @@ export class World {
       for (const [x, z] of it.poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
       it.box = [x0, x1, z0, z1];
     }
+    // decks by 100 m grid cell of their box, so a test looks only at the decks near it
+    const DG = 100;
+    const deckGrid = new Map();
+    for (const it of items) {
+      const [x0, x1, z0, z1] = it.box;
+      for (let i = Math.floor(x0 / DG); i <= Math.floor(x1 / DG); i++) {
+        for (let j = Math.floor(z0 / DG); j <= Math.floor(z1 / DG); j++) {
+          const k = `${i},${j}`;
+          if (!deckGrid.has(k)) deckGrid.set(k, []);
+          deckGrid.get(k).push(it);
+        }
+      }
+    }
     // is (x, z) on the road surface of another deck at about height y, or of a street there?
     const covered = (self, x, z, y) => {
-      for (const it of items) {
+      for (const it of deckGrid.get(`${Math.floor(x / DG)},${Math.floor(z / DG)}`) || []) {
         if (it === self) continue;
         const [x0, x1, z0, z1] = it.box;
         if (x < x0 || x > x1 || z < z0 || z > z1) continue;
@@ -961,7 +1547,7 @@ export class World {
     const ys = bridge ? deckYs(pts) : null;
     // a deck is lit like a road on the ground climbing as steeply (the same shade where they meet)
     const lit = ys && deckShades(pts, ys);
-    const put = (bb, x, z, i, up) => (ys ? bb.vert(x, ys[i] + up, z, lit[i]) : this.gv(bb, x, z, lift + up));
+    const put = (bb, x, z, i, up) => (ys ? bb.vert(x, ys[i] + up, z, lit[i]) : drivable ? this.pavedVertex(bb,x,z,lift+up) : this.gv(bb, x, z, lift + up));
     const wide = ys ? wideIn ?? this.bridgeWidths(pts, hw).wide : null;
     ribbon(b, pts, hw, put, wide);
     // round-ish caps so joins and intersections look filled
@@ -1005,7 +1591,9 @@ export class World {
 
   /** Outline (walls facing out), holes, ground and heights of a map.json building, or null. */
   prepareBuilding(item) {
-    const outer = toXZ(item.p);
+    const site=this.plazaSites?.get(item);
+    if(site===null) return null;
+    const outer=site || toXZ(item.p);
     if (outer.length < 3) return null;
     // houses along a row: which lot each wall edge belongs to (painted per house)
     let houses = item.hs && item.hs.length === outer.length ? item.hs : null;
@@ -1034,33 +1622,79 @@ export class World {
     cz /= outer.length;
     base = Math.min(base, ground.heightAt(cx, cz));
     const lift = item.m || 0;
-    return { outer, holes, houses, cx, cz, minX, maxX, minZ, maxZ, base, lift, bottom: base + lift, top: base + Math.max(lift + 2, item.z || 8) };
+    // a building stepping down a cliff: the build stores the ground its height counts from (gy, so
+    // the roof sits where the lidar measured it) and the walls run down to the grid
+    // (scripts/terrain.mjs groundUnderBuildings)
+    const roofBase = item.gy != null ? Math.max(base, item.gy / 10) : base;
+    const pre={ site, outer, holes, houses, cx, cz, minX, maxX, minZ, maxZ, base, roofBase, lift, bottom: base + lift, top: roofBase + Math.max(lift + 2, item.z || 8) };
+    if(item.village) Object.assign(pre,villageHeight(item));
+    return pre;
   }
 
   addBuilding(item, index, pre) {
     const { outer, holes, cx, cz, minX, maxX, minZ, maxZ, base, lift, bottom, top } = pre;
     const b = this.builder(cx, cz, 'buildings');
     const hash = (index * 2654435761) >>> 0;
-    let style = item.k;
+    let style = isRound(outer) ? 'i' : item.k; // tanks and silos: plain metal, no windows
     if (!style) {
       const area = Math.abs(areaXZ(outer));
       style = styleFor({ area, height: item.z || 8, use: null, core: coreAt(cx, -cz, this.coreAreas), roof: item.r });
     }
     b.footDm = Math.round(bottom * 10);
-    const kit = addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift });
+    const plan = (style === 'b' || style === 'c') && coreAt(cx, -cz, this.coreAreas) === 'brick'
+      ? elevationPlan({ x: cx, z: cz, height: top - bottom, style, area: Math.abs(areaXZ(outer)),
+        roof: item.r, lift, divided: !!pre.houses, core: 'brick' }) : null;
+    const facade = plan && { plan, clearance: this.walkClearance, nearest: (x, z) => this.nearestRoad(x, z, 27, 25),
+      terrain: (x, z) => ground.heightAt(x, z) };
+    const civic=civicSite(pre);
+    const sanctuary=germainSite(pre);
+    const landmark=civic?.id || sanctuary?.id || landmarkFor(pre);
+    const neighbour=nearbySite(pre);
+    const kit = item.village ? villageStack(b,item.village)
+      : civic ? civicBuilding(b,pre,civic,hash)
+      : sanctuary ? church(b,pre,sanctuary)
+      : neighbour ? backdrop(b,pre,neighbour,hash)
+      : landmark==='bandstand' ? bandstand(b,pre,ground)
+      : landmark==='market' ? market(b,pre)
+      : landmark==='stage' ? stage(b,pre,ground)
+      : addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift, roofBase: pre.roofBase });
+    if(civic?.id==='cityMarket'){
+      marketLane(b,ground);
+      marketArch(b,ground);
+    }
+    if(civic?.id==='bgc'){
+      clubGrounds(b,ground);
+      (this.chunk(cx,cz).details ||= []).push({club:true});
+    }
+    if(item.village?.n===0) (this.chunk(cx,cz).details ||= []).push({village:true});
+    if(landmark==='stage') {
+      shore(b,ground);
+      const c=this.chunk(cx,cz);
+      (c.details ||= []).push({plaza:true});
+    }
     const eave = kit.eave;
     // for its shadow on the ground (shadows.js), made when the camera comes near
-    (this.chunk(cx, cz).shadowSrc ||= []).push({ outer, base, top });
-    // doors, steps, porches and bay windows: kept as a recipe, built when the camera comes near
-    if ((style === 'h' || style === 'o' || style === 'w' || style === 'b') && !holes.length && Math.abs(areaXZ(outer)) < 600 && lift < 1) {
-      const c = this.chunk(cx, cz);
-      (c.details ||= []).push({ outer, style, hash, eave, top, bottom, floorH: kit.floorH, wallHex: kit.wallHex });
-    }
-
-    // collision index (outer ring only)
+    // outlines kept flat (x, z, x, z …): nested [x, z] pairs for every building cost ~45 MB
     const flat = new Float32Array(outer.length * 2);
     outer.forEach(([x, z], i) => { flat[i * 2] = x; flat[i * 2 + 1] = z; });
+    (this.chunk(cx, cz).shadowSrc ||= []).push(...(kit.shadows || [{ pts: flat, base, top }]));
+    // doors, steps, porches and bay windows: kept as a recipe, built when the camera comes near
+    if (!landmark && (style === 'h' || style === 'o' || style === 'w' || style === 'b') && !holes.length && Math.abs(areaXZ(outer)) < 600 && lift < 1) {
+      const c = this.chunk(cx, cz);
+      (c.details ||= []).push({ pts: flat, style, hash, eave, top, bottom, floorH: kit.floorH, wallHex: kit.wallHex });
+    }
+
+    // collision index (outer ring only): made once per building (blocks can be rebuilt)
+    this.indexBuilding(index, flat, pre, eave);
+  }
+
+  indexBuilding(index, flat, pre, eave) {
+    const { minX, maxX, minZ, maxZ, bottom, top, lift } = pre;
+    this.bldByIndex ||= [];
+    const had = this.bldByIndex[index];
+    if (had) { had.eave = eave; return; }
     const bld = { pts: flat, minX, maxX, minZ, maxZ, bottom, top, eave, lift };
+    this.bldByIndex[index] = bld;
     const g = this.gridSize;
     for (let x = Math.floor(minX / g); x <= Math.floor(maxX / g); x++) {
       for (let z = Math.floor(minZ / g); z <= Math.floor(maxZ / g); z++) {
@@ -1169,6 +1803,11 @@ export class World {
    * (x, z): built when the camera comes near, thrown away when it leaves. show=false hides them
    * (zoomed out too far to see them).
    */
+  /** Behind the loading screen: draw the garden art and compile its shader (see warmPlanting). */
+  warmDetails(camera) {
+    try { warmPlanting(this.renderer, camera, this.scene); } catch (err) { console.warn('No garden warm-up', err); }
+  }
+
   updateDetails(x, z, show) {
     if (this.buildingsLoading) return; // a block's doors and porches once all its houses are in
     show = show && this.look !== 'basic' && !this.buildingsHidden;
@@ -1178,24 +1817,99 @@ export class World {
       const d = Math.hypot(c.cx - x, c.cz - z);
       if (c.detailMesh && d > 1300) {
         this.scene.remove(c.detailMesh);
-        c.detailMesh.geometry.dispose();
+        c.detailMesh.traverse(m=>m.geometry?.dispose());
         c.detailMesh = null;
       } else if (!c.detailMesh && show && d < 900) want.push([d, c]);
       if (c.detailMesh) c.detailMesh.visible = show;
     }
-    // nearest blocks first, two at a time so a frame never stalls
+    // nearest blocks first, two at a time so a frame never stalls; a square's
+    // garden (Market Square, the club grounds) is a frame's work on its own
     want.sort((a, b) => a[0] - b[0]);
-    for (const [, c] of want.slice(0, 2)) {
+    const heavy = (c) => c.details.some((h) => h.plaza || h.club);
+    const take = want.length > 1 && (heavy(want[0][1]) || heavy(want[1][1])) ? 1 : 2;
+    for (const [, c] of want.slice(0, take)) {
       const b = new GeoBuilder(true, true);
       const near = (px, pz, m) => this.nearestRoad(px, pz, m, 25);
-      for (const h of c.details) addHouseDetails(b, h, (px, pz) => ground.heightAt(px, pz), near);
+      let plants;
+      for (const h of c.details) {
+        if(h.village) villageDetails(b,ground);
+        else if(h.club) {
+          plants ||= new GeoBuilder(true,true,false);
+          clubGarden(b,plants,ground);
+        }
+        else if(h.plaza) {
+          plazaDetails(b,ground);
+          gardenDetails(b,ground);
+          plants ||= new GeoBuilder(true,true,false);
+          rockGarden(plants,ground);
+          planting(plants,ground);
+        }
+        else addHouseDetails(b, { ...h, outer: pairsOf(h.pts), clearance: this.walkClearance }, (px, pz) => ground.heightAt(px, pz), near);
+      }
       if (b.empty) { c.details = null; continue; }
       const mesh = new THREE.Mesh(b.toGeometry(), kitMaterial(this.renderer, { doubleSided: true }));
+      if(plants) mesh.add(plantingMesh(plants));
       mesh.matrixAutoUpdate = false;
       mesh.updateMatrixWorld(true);
       this.scene.add(mesh);
       c.detailMesh = mesh;
     }
+  }
+
+  /**
+   * Every frame, after loading: kit-detail the blocks that come within DETAIL_NEAR of (x, z),
+   * nearest first, a few milliseconds at a time; throw away detailed blocks past DETAIL_DROP
+   * (their plain boxes show again).
+   */
+  updateWindow(x, z, budget = 6) {
+    if (this.buildingsLoading || !this.bldBuckets) return;
+    const now = performance.now();
+    if (!this.winJob && now > (this.nextWindow || 0)) {
+      this.nextWindow = now + 300;
+      let best = null; let bestD = this.look === 'detailed' ? DETAIL_NEAR : -1;
+      for (const [k, list] of this.bldBuckets) {
+        const c = this.chunks.get(k);
+        if (!c) continue;
+        const d = Math.hypot(c.cx - x, c.cz - z);
+        if (c.detailed && d > DETAIL_DROP) this.dropDetail(c);
+        else if (!c.detailed && d < bestD) { bestD = d; best = { c, list, i: 0 }; }
+      }
+      this.winJob = best;
+    }
+    const job = this.winJob;
+    if (!job) return;
+    const t0 = performance.now();
+    const blds = this.blds;
+    while (job.i < job.list.length && performance.now() - t0 < budget) {
+      const index = job.list[job.i++];
+      const pre = this.prepareBuilding(blds[index]);
+      if (pre) this.addBuilding(blds[index], index, pre);
+    }
+    if (job.i >= job.list.length) {
+      this.flushChunk(job.c);
+      job.c.flushed = true;
+      this.winJob = null;
+      this.lastVis = null;
+    }
+  }
+
+  /** A detailed block far from the view back to its plain boxes, freeing its kit geometry. */
+  dropDetail(c) {
+    const keep = [];
+    for (const m of c.meshes) {
+      if (m.userData.look !== 'detailed') { keep.push(m); continue; }
+      this.scene.remove(m);
+      m.traverse(o=>o.geometry?.dispose());
+      const i = this.buildingMeshes.indexOf(m);
+      if (i >= 0) this.buildingMeshes.splice(i, 1);
+    }
+    c.meshes = keep;
+    if (c.detailMesh) { this.scene.remove(c.detailMesh); c.detailMesh.traverse(m=>m.geometry?.dispose()); c.detailMesh = null; }
+    c.shadowSrc = null;
+    c.details = null;
+    c.flushed = false;
+    c.detailed = false;
+    this.showChunkLook(c);
   }
 
   /**
@@ -1205,9 +1919,8 @@ export class World {
    */
   setLook(look) {
     if (look === this.look) return;
-    if (look === 'basic' && !this.basicMeshes) this.buildBasic();
     this.look = look;
-    for (const m of [...this.buildingMeshes, ...(this.basicMeshes || [])]) m.visible = m.userData.look === look && !this.buildingsHidden;
+    for (const c of this.chunks.values()) this.showChunkLook(c);
     if (look === 'basic') for (const c of this.chunks.values()) if (c.detailMesh) c.detailMesh.visible = false;
     this.lastVis = null;
   }
@@ -1215,59 +1928,95 @@ export class World {
   /** Hide every building (e.g. while the tax layer raises the lots, which would clip through them). */
   setBuildingsHidden(hidden) {
     this.buildingsHidden = hidden;
-    for (const m of [...this.buildingMeshes, ...(this.basicMeshes || [])]) m.visible = m.userData.look === this.look && !hidden;
+    for (const c of this.chunks.values()) this.showChunkLook(c);
     for (const c of this.chunks.values()) if (c.detailMesh) c.detailMesh.visible = !hidden && this.look !== 'basic';
     this.lastVis = null;
   }
 
-  buildBasic() {
-    const mat = buildingLook(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
-    const builders = new Map();
-    this.blds.forEach((item, index) => {
-      const pre = this.prepareBuilding(item);
-      if (!pre) return;
-      const c = this.chunk(pre.cx, pre.cz);
-      let b = builders.get(c);
-      if (!b) builders.set(c, (b = new GeoBuilder(true, false, true)));
-      const { outer, holes, bottom, top } = pre;
-      b.footDm = Math.round(bottom * 10);
-      const hash = (index * 2654435761) >>> 0;
-      const wall = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length]);
-      const wallDark = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length], 0.72);
-      const roof = rgb8(BASIC_ROOFS[(hash >>> 8) % BASIC_ROOFS.length]);
-      for (const ring of [outer, ...holes]) {
-        const n = ring.length;
-        const s0 = b.nv;
-        for (const [x, z] of ring) { b.vert(x, bottom, z, wallDark); b.vert(x, top, z, wall); }
-        for (let i = 0; i < n; i++) {
-          const j = (i + 1) % n;
-          b.tri(s0 + i * 2, s0 + j * 2, s0 + j * 2 + 1);
-          b.tri(s0 + i * 2, s0 + j * 2 + 1, s0 + i * 2 + 1);
-        }
-      }
-      const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
-      const holeV = holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
-      let tris;
-      try { tris = THREE.ShapeUtils.triangulateShape(contour, holeV); } catch { return; }
-      const all = contour.concat(...holeV);
-      const s0 = b.nv;
-      for (const v of all) b.vert(v.x, top, v.y, roof);
-      for (const [i, j, k] of tris) {
-        const A = all[i]; const B = all[j]; const C = all[k];
-        const ny = (B.y - A.y) * (C.x - A.x) - (B.x - A.x) * (C.y - A.y);
-        if (ny > 0) b.tri(s0 + i, s0 + j, s0 + k); else b.tri(s0 + i, s0 + k, s0 + j);
-      }
-    });
+  /** Plain boxes for every building in the city, block by block (each sent to the GPU as it's made). */
+  async buildBasic(pause = async () => {}) {
+    const mat = buildingLook(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), { windows: true });
     this.basicMeshes = [];
-    for (const [c, b] of builders) {
-      const mesh = new THREE.Mesh(b.toGeometry(), mat);
-      mesh.matrixAutoUpdate = false;
-      mesh.updateMatrixWorld(true);
-      mesh.userData.look = 'basic';
-      this.scene.add(mesh);
-      c.meshes.push(mesh);
-      this.basicMeshes.push(mesh);
-      this.buildingMeshes.push(mesh);
+    const pending = [];
+    const send = () => {
+      uploadNow(this.renderer, pending);
+      for (const m of pending) m.visible = this.shows(m) && (m.userData.chunk.inView ?? true);
+      pending.length = 0;
+    };
+    for (const list of (this.bldBuckets || new Map()).values()) {
+      let b = null; let c = null;
+      for (const index of list) {
+        const item = this.blds[index];
+        const pre = this.prepareBuilding(item);
+        if (!pre) continue;
+        c ||= this.chunk(pre.cx, pre.cz);
+        if (!b) { b = new GeoBuilder(true, false, true); b.wu = new Uint16Array(1024); }
+        this.addBasicBox(b, item, index, pre);
+      }
+      if (b && !b.empty) {
+        const mesh = new THREE.Mesh(gpuOnly(b.toGeometry(), ['position', 'index']), mat);
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrixWorld(true);
+        mesh.userData.look = 'basic';
+        mesh.userData.chunk = c;
+        this.scene.add(mesh);
+        c.meshes.push(mesh);
+        this.basicMeshes.push(mesh);
+        this.buildingMeshes.push(mesh);
+        // sent to the graphics chip a few blocks at a time: one hand-over per block cost more
+        // than the sending itself
+        mesh.visible = false; // until sent
+        pending.push(mesh);
+        if (pending.length >= 24) send();
+      }
+      await pause();
+    }
+    send();
+  }
+
+  addBasicBox(b, item, index, pre) {
+    const { outer, holes, bottom, top } = pre;
+    if (!this.bldByIndex?.[index]) {
+      const flat = new Float32Array(outer.length * 2);
+      outer.forEach(([x, z], i) => { flat[i * 2] = x; flat[i * 2 + 1] = z; });
+      this.indexBuilding(index, flat, pre, item.q ? top - item.q / 10 : top); // eave: under a lidar-pitched roof
+    }
+    b.footDm = Math.round(bottom * 10);
+    const hash = (index * 2654435761) >>> 0;
+    const wall = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length]);
+    const wallDark = rgb8(BASIC_WALLS[hash % BASIC_WALLS.length], 0.72);
+    const roof = rgb8(BASIC_ROOFS[(hash >>> 8) % BASIC_ROOFS.length]);
+    // night windows only on buildings people are in: not industrial sheds, not tanks or silos
+    const windows = item.k !== 'i' && !isRound(outer);
+    for (const ring of [outer, ...holes]) {
+      const n = ring.length;
+      const s0 = b.nv;
+      // corner 0 again at the end, so the distance along the walls runs on round the building
+      let along = 0;
+      for (let k = 0; k <= n; k++) {
+        const [x, z] = ring[k % n];
+        if (k) along += Math.hypot(x - ring[k - 1][0], z - ring[(k - 1)][1]);
+        b.wuNow = windows ? Math.round(along * 4) % 60000 : NO_WINDOWS;
+        b.vert(x, bottom, z, wallDark); b.vert(x, top, z, wall);
+      }
+      for (let i = 0; i < n; i++) {
+        const j = i + 1;
+        b.tri(s0 + i * 2, s0 + j * 2, s0 + j * 2 + 1);
+        b.tri(s0 + i * 2, s0 + j * 2 + 1, s0 + i * 2 + 1);
+      }
+    }
+    b.wuNow = NO_WINDOWS;
+    const contour = outer.map(([x, z]) => new THREE.Vector2(x, z));
+    const holeV = holes.map((h) => h.map(([x, z]) => new THREE.Vector2(x, z)));
+    let tris;
+    try { tris = THREE.ShapeUtils.triangulateShape(contour, holeV); } catch { return; }
+    const all = contour.concat(...holeV);
+    const s0 = b.nv;
+    for (const v of all) b.vert(v.x, top, v.y, roof);
+    for (const [i, j, k] of tris) {
+      const A = all[i]; const B = all[j]; const C = all[k];
+      const ny = (B.y - A.y) * (C.x - A.x) - (B.x - A.x) * (C.y - A.y);
+      if (ny > 0) b.tri(s0 + i, s0 + j, s0 + k); else b.tri(s0 + i, s0 + k, s0 + j);
     }
   }
 
@@ -1277,7 +2026,12 @@ export class World {
     for (const c of this.chunks.values()) {
       if (c.global) continue;
       const vis = Math.hypot(c.cx - x, c.cz - z) < lim;
-      for (const m of c.meshes) m.visible = vis && (!m.userData.look || (m.userData.look === this.look && !this.buildingsHidden));
+      c.inView = vis;
+      for (const m of c.meshes) m.visible = vis && this.shows(m);
+    }
+    for (const c of this.staticBatches.values()) {
+      const vis = staticBatchVisible(c.cells, x, z, c.layer === 'sidewalk' ? Math.min(lim, 1050) : lim);
+      for (const m of c.meshes) m.visible = vis;
     }
     // the ground: full detail nearby, half detail further away
     const fine = Math.max(1800, maxDist * 0.35);

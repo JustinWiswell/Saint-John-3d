@@ -84,6 +84,7 @@ export function addHouseDetails(b, h, groundAt, nearestRoad) {
   const L = f.len;
   const at = (t) => [f.px + f.ux * t, f.pz + f.uz * t];
 
+  const fits=(l,r,depth)=>!h.clearance || h.clearance(at(l),at(r),depth)>=depth;
   // door, a third of the way along (near one end on a narrow rowhouse front)
   const dt = row ? Math.min(Math.max(1.1, L * 0.22), L - 1) : Math.max(1.1, L * 0.35);
   const [dx, dz] = at(dt);
@@ -96,13 +97,13 @@ export function addHouseDetails(b, h, groundAt, nearestRoad) {
 
   // steps up to it
   const rise = sill - g;
-  if (rise > 0.15) box(b, f, dt - 0.75, dt + 0.75, 0, Math.max(0.7, rise * 1.4), g - 0.3, sill, STONE, STONE_DARK);
+  if (rise > 0.15 && fits(dt-0.75,dt+0.75,Math.max(0.7,rise*1.4))) box(b, f, dt - 0.75, dt + 0.75, 0, Math.max(0.7, rise * 1.4), g - 0.3, sill, STONE, STONE_DARK);
 
   // porch roof on two posts (houses and cottages)
   if ((h.style === 'h' || h.style === 'o') && L >= 4.5) {
     const y = sill + 2.4;
     const x0 = Math.max(0, dt - 1.4); const x1 = Math.min(L, dt + 1.4);
-    if (y + 0.2 < h.eave + 0.15) {
+    if (y + 0.2 < h.eave + 0.15 && fits(x0,x1,1.7)) {
       box(b, f, x0, x1, 0, 1.7, y, y + 0.18, TRIM, TRIM_DARK);
       for (const x of [x0 + 0.1, x1 - 0.25]) box(b, f, x, x + 0.15, 1.45, 1.6, g, y, TRIM, TRIM_DARK);
     }
@@ -114,7 +115,7 @@ export function addHouseDetails(b, h, groundAt, nearestRoad) {
     const c = dt < L / 2 ? Math.min(L - half - 0.25, dt + 0.75 + half + 0.2) : Math.max(half + 0.25, dt - 0.75 - half - 0.2); const inset = 0.5; const depth = 0.75;
     const y0 = sill - 0.1;
     const y1 = h.style === 'w' ? h.top - 0.85 : h.eave - 0.15;
-    if (y1 - y0 > 2.5 && Math.abs(c - dt) >= half + 0.6) {
+    if (fits(c-half,c+half,depth+0.1) && y1 - y0 > 2.5 && Math.abs(c - dt) >= half + 0.6) {
       const wall = rgb(h.wallHex);
       const Q = (t, o, y) => [f.px + f.ux * t + f.nx * o, y, f.pz + f.uz * t + f.nz * o];
       const v = (y) => (h.eave - y) / h.floorH;

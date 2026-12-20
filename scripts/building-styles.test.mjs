@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { classifyBuildings } from './building-styles.mjs';
 import { useOf, styleFor } from '../src/building-style.js';
-import { addKitBuilding, orientedBox, wallRuns, STYLES } from '../src/building-kit.js';
+import { addKitBuilding, orientedBox, wallRuns, T, STYLES } from '../src/building-kit.js';
 import { makeProjection } from './osm-process.mjs';
 
 const proj = makeProjection({ south: 45.225, west: -66.135, north: 45.315, east: -65.985 }).project;
@@ -163,7 +163,7 @@ test('a row of houses: one building, each house painted its own colour, windows 
   const ring = [[0, 0], [0, 10], [10, 10], [20, 10], [20, 0], [10, 0]];
   const houses = [0, 0, 1, 1, 1, 0];
   addKitBuilding(b, ring, [], { bottom: 0, top: 9, base: 0, style: 'w', hash: 11, houses });
-  const front = b.v.filter((p) => p.tile === STYLES.w.wall && Math.abs(p.z - 10) < 1e-9);
+  const front = b.v.filter((p) => (p.tile % Object.keys(T).length) === STYLES.w.wall && Math.abs(p.z - 10) < 1e-9);
   const left = front.filter((p) => p.x < 10 - 1e-9).map((p) => p.c.join());
   const right = front.filter((p) => p.x > 10 + 1e-9).map((p) => p.c.join());
   assert.ok(left.length && right.length);

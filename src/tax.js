@@ -207,7 +207,7 @@ export class TaxLayer {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.Uint8BufferAttribute(Uint8Array.from(col, (v) => Math.min(255, Math.round(v))), 3, true));
-    this.heat = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    this.heat = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ toneMapped: false, vertexColors: true, side: THREE.DoubleSide }));
     this.heat.visible = false;
     this.scene.add(this.heat);
     this.count = pos.length / 9; // triangles

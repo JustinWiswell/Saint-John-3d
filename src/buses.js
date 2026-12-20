@@ -10,7 +10,8 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { box } from './traffic-geom.js';
 import { Path } from './traffic-sim.js';
 import { ground } from './ground.js';
-import { activeBlocks, anchors, arrivalsAt, distanceAt, nextStopIndex, stopProgress, stopTime } from './bus-plan.js';
+import { fitRouteToDecks, heightAlong } from './route-fit.js';
+import { activeBlocks, motion, arrivalsAt, motionDistance, nextStopIndex, stopProgress, stopTime } from './bus-plan.js';
 
 const MAX = 120; // buses drawn at once (a weekday has about 25 out)
 const LENGTH = 12.2;
@@ -30,7 +31,7 @@ const STOP_ORDER = ROUTE_ORDER + 0.05; // painted over the route line
  * route (in the set shown) that calls there, each in its route's colour. Drawn like the route
  * lines (no depth test, opaque, straight after the streets) so the road can't cut them on phones.
  */
-function stopDiscs(stops, heightAt, R = STOP_R) {
+function stopDiscs(stops, R = STOP_R) {
   const SEG = 24;
   const pos = []; const col = []; const ctr = [];
   const C1 = new THREE.Color(); const WHITE = new THREE.Color(0xffffff);
@@ -38,8 +39,7 @@ function stopDiscs(stops, heightAt, R = STOP_R) {
     pos.push(x, y, z, x + Math.cos(a1) * r, y, z - Math.sin(a1) * r, x + Math.cos(a0) * r, y, z - Math.sin(a0) * r);
     for (let k = 0; k < 3; k++) { col.push(c.r, c.g, c.b); ctr.push(x, y, z); }
   };
-  for (const [x, z, cs] of stops) {
-    const y = heightAt(x, z);
+  for (const [x, z, y, cs] of stops) {
     for (let i = 0; i < SEG; i++) {
       const a0 = (i / SEG) * Math.PI * 2; const a1 = ((i + 1) / SEG) * Math.PI * 2;
       tri(x, z, y, a0, a1, R + RIM, WHITE);
@@ -52,7 +52,7 @@ function stopDiscs(stops, heightAt, R = STOP_R) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setAttribute('centre', new THREE.Float32BufferAttribute(ctr, 3));
-  const m = new THREE.MeshBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
+  const m = new THREE.MeshBasicMaterial({ toneMapped: false, vertexColors: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
   // Painted flat on the street at its real size up close; seen from further off, each disc grows
   // about its own centre so it never shrinks below about 7 px across.
   m.onBeforeCompile = (sh) => {
@@ -98,7 +98,18 @@ export class BusFleet {
     this.layer = layer;
     this.data = data;
     this.name = 'City bus';
-    this.paths = data.shapes.map((s) => new Path(s.p));
+    // each shape walked the way a bus drives it, so over interchanges the line and the buses stay
+    // on the ramp decks (and under the overpasses they pass beneath); stop distances follow
+    this.paths = data.shapes.map((s) => {
+      const fit = ground.ready ? fitRouteToDecks(s.p, ground) : null;
+      const path = new Path(fit ? fit.p : s.p);
+      path.ys = fit?.ys || null;
+      path.held = fit?.held || null;
+      path.yAt = (d, x, z) => (path.ys ? heightAlong(path.s, path.ys, d) : ground.roadY(x, z));
+      path.map = fit?.map || ((d) => d);
+      return path;
+    });
+    for (const p of data.patterns) if (!p.fitted) { const m = this.paths[p.sh].map; p.d = p.d.map(m); p.fitted = true; }
     this.anchorCache = new Map();
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
     this.bodies = new THREE.InstancedMesh(busGeometry(), mat, MAX);
@@ -122,10 +133,10 @@ export class BusFleet {
     this.followedId = null;
   }
 
-  /** Smoothed timing for a trip (cached; see anchors() in bus-plan.js). */
-  anchorsOf(trip) {
+  /** Stop-and-go timing for a trip (cached; see motion() in bus-plan.js). */
+  motionOf(trip) {
     let a = this.anchorCache.get(trip);
-    if (!a) { a = anchors(this.data.patterns[trip[0]], trip); this.anchorCache.set(trip, a); }
+    if (!a) { a = motion(this.data.patterns[trip[0]], trip); this.anchorCache.set(trip, a); }
     return a;
   }
 
@@ -143,8 +154,7 @@ export class BusFleet {
       const { trip, s, wait, next, k } = b.at;
       const pat = this.data.patterns[trip[0]];
       const path = this.paths[pat.sh];
-      const an = this.anchorsOf(trip);
-      const dist = wait ? an[an.length - 1][0] : distanceAt(an, s);
+      const dist = wait ? pat.d[pat.d.length - 1] : motionDistance(this.motionOf(trip), s);
       Object.assign(st, { trip, k, pat, wait: !!wait, next, sec: b.sec, dist, bi: b.bi, ymd: b.ymd });
       // the bus between two points on its route, a little to the right of the line
       path.at(dist - LENGTH * 0.45, P1);
@@ -158,8 +168,8 @@ export class BusFleet {
       st.x = cx; st.z = cz;
       st.on = this.layer.onMap(cx, cz);
       if (!st.on || n >= MAX) continue;
-      const y1 = this.surface(P1.x - uz * LANE, P1.z + ux * LANE, st.y);
-      const y2 = this.surface(P2.x - uz * LANE, P2.z + ux * LANE, st.y);
+      const y1 = this.surface(P1.x - uz * LANE, P1.z + ux * LANE, path.yAt(dist - LENGTH * 0.45, P1.x, P1.z));
+      const y2 = this.surface(P2.x - uz * LANE, P2.z + ux * LANE, path.yAt(dist + LENGTH * 0.45, P2.x, P2.z));
       st.y = (y1 + y2) / 2;
       M.makeRotationY(st.ang ?? 0);
       M.multiply(TILT.makeRotationZ(Math.atan2(y2 - y1, LENGTH * 0.9)));
@@ -222,10 +232,10 @@ export class BusFleet {
     if (e) return e;
     for (const p of this.data.patterns) {
       const k = p.st.indexOf(s);
-      if (k >= 0) { const pt = { x: 0, z: 0 }; this.paths[p.sh].at(p.d[k], pt); return pt; }
+      if (k >= 0) { const path = this.paths[p.sh]; const pt = path.at(p.d[k], { x: 0, z: 0 }); pt.y = path.yAt(p.d[k], pt.x, pt.z); return pt; }
     }
     const [, sx, sy] = this.data.stops[s];
-    return { x: sx / 10, z: -sy / 10 };
+    return { x: sx / 10, z: -sy / 10, y: this.surface(sx / 10, -sy / 10) };
   }
 
   /** A tapped stop shows its routes' lines and stops while it is selected. */
@@ -267,8 +277,9 @@ export class BusFleet {
       p.st.forEach((s, k) => {
         let e = served.get(s);
         if (!e) {
-          this.paths[p.sh].at(p.d[k], pt);
-          e = { x: pt.x, z: pt.z, rs: new Set() };
+          const path = this.paths[p.sh];
+          path.at(p.d[k], pt);
+          e = { x: pt.x, z: pt.z, y: path.yAt(p.d[k], pt.x, pt.z), rs: new Set() };
           served.set(s, e);
         }
         e.rs.add(p.r);
@@ -277,11 +288,10 @@ export class BusFleet {
     const list = [];
     for (const [s, e] of served) {
       if (!this.layer.onMap(e.x, e.z)) continue;
-      list.push([e.x, e.z, [...new Set([...e.rs].sort((a, b) => a - b).map((r) => (this.data.routes[r]?.c || '#1b4a8d').toLowerCase()))]]); // one wedge per colour
+      list.push([e.x, e.z, e.y + LIFT, [...new Set([...e.rs].sort((a, b) => a - b).map((r) => (this.data.routes[r]?.c || '#1b4a8d').toLowerCase()))]]); // one wedge per colour
       this.stopAt.set(s, e);
     }
-    const h = (x, z) => this.surface(x, z) + LIFT;
-    const mesh = list.length ? stopDiscs(list, h) : null;
+    const mesh = list.length ? stopDiscs(list) : null;
     if (mesh) this.layer.group.add(mesh);
     this.stopNodes = { key, mesh, next: null, nextStop: null };
   }
@@ -299,10 +309,10 @@ export class BusFleet {
       if (sn.next) { this.layer.group.remove(sn.next); sn.next.geometry.dispose(); sn.next.material.dispose(); }
       const e = this.stopPoint(s);
       const x = e.x; const z = e.z;
-      const y = this.surface(x, z) + LIFT;
+      const y = e.y + LIFT;
       // a disc at the origin, moved to the stop, so it can pulse by scaling
       const cs = this.selectedStop != null ? [...new Set(this.routesAt(s).map((r) => (this.data.routes[r]?.c || '#1b4a8d').toLowerCase()))] : [this.data.routes[pat.r]?.c || '#1b4a8d'];
-      sn.next = stopDiscs([[0, 0, cs]], () => 0, NEXT_R);
+      sn.next = stopDiscs([[0, 0, 0, cs]], NEXT_R);
       sn.next.material.transparent = true; // drawn after the buildings: never hidden behind one
       sn.next.renderOrder = STOP_ORDER + 0.01;
       sn.next.matrixAutoUpdate = true;
@@ -321,22 +331,29 @@ export class BusFleet {
   lineMesh(r, px) {
     const shapes = new Set(this.data.patterns.filter((p) => p.r === r).map((p) => p.sh));
     const seg = [];
-    const STEP = 15; // m between points, so the line follows the ground's shape
+    const STEP = 15; // m between drawn points where the line lies on the ground
     for (const sh of shapes) {
-      const p = this.data.shapes[sh].p;
-      let prev = null;
-      for (let i = 0; i < p.length; i += 2) {
-        const x = p[i] / 10; const z = -p[i + 1] / 10;
-        if (prev) {
-          const k = Math.max(1, Math.ceil(Math.hypot(x - prev[0], z - prev[1]) / STEP));
-          for (let j = 1; j <= k; j++) {
-            const ax = prev[0] + ((x - prev[0]) * (j - 1)) / k; const az = prev[1] + ((z - prev[1]) * (j - 1)) / k;
-            const bx = prev[0] + ((x - prev[0]) * j) / k; const bz = prev[1] + ((z - prev[1]) * j) / k;
-            if (!this.layer.onMap(ax, az) && !this.layer.onMap(bx, bz)) continue; // only the parts on the map
-            seg.push(ax, this.surface(ax, az) + LIFT, az, bx, this.surface(bx, bz) + LIFT, bz);
-          }
+      const path = this.paths[sh];
+      const n = path.s.length;
+      // every fitted point (5 m apart) where it matters (on and near decks), else one per 15 m
+      const keep = [];
+      for (let i = 0; i < n; i++) {
+        const last = keep.length ? keep[keep.length - 1] : -1;
+        const lifted = (k) => k >= 0 && k < n && path.ys && Math.abs(path.ys[k] - ground.heightAt(path.x[k], path.z[k])) > 0.6;
+        if (i === 0 || i === n - 1 || path.s[i] - path.s[last] >= STEP || lifted(i) || lifted(i + 1) || lifted(last) || path.held?.[i] || path.held?.[i + 1] === 1) keep.push(i);
+      }
+      for (let j = 1; j < keep.length; j++) {
+        const a = keep[j - 1]; const b = keep[j];
+        const ax = path.x[a]; const az = path.z[a]; const bx = path.x[b]; const bz = path.z[b];
+        if (!this.layer.onMap(ax, az) && !this.layer.onMap(bx, bz)) continue; // only the parts on the map
+        // on the ground, the heights between kept points follow the street (not a straight chord)
+        const k = path.ys ? 1 : Math.max(1, Math.ceil((path.s[b] - path.s[a]) / STEP));
+        for (let q = 1; q <= k; q++) {
+          const f0 = (q - 1) / k; const f1 = q / k;
+          const x0 = ax + (bx - ax) * f0; const z0 = az + (bz - az) * f0; const x1 = ax + (bx - ax) * f1; const z1 = az + (bz - az) * f1;
+          const y0 = path.ys ? path.ys[a] : this.surface(x0, z0); const y1 = path.ys ? path.ys[b] : this.surface(x1, z1);
+          seg.push(x0, y0 + LIFT, z0, x1, y1 + LIFT, z1);
         }
-        prev = [x, z];
       }
     }
     if (!seg.length) return null;
@@ -345,7 +362,7 @@ export class BusFleet {
     // Drawn without a depth test, straight after the streets and before buildings and vehicles
     // (opaque, by render order): buildings still cover the line, but the street surface and the
     // ground under it never can, so it doesn't break up into dashes on phones.
-    const m = new LineMaterial({ color: this.data.routes[r]?.c || '#1b4a8d', linewidth: px, depthTest: false, depthWrite: false });
+    const m = new LineMaterial({ toneMapped: false, color: this.data.routes[r]?.c || '#1b4a8d', linewidth: px, depthTest: false, depthWrite: false });
     m.resolution.set(window.innerWidth, window.innerHeight);
     this.lineMats.add(m);
     const mesh = new LineSegments2(g, m);
@@ -499,7 +516,7 @@ class BusStop {
   get pt() { return this.fleet.stopPoint(this.s); }
   points() {
     const p = this.pt;
-    return [{ x: p.x, y: this.fleet.surface(p.x, p.z) + LIFT, z: p.z }];
+    return [{ x: p.x, y: p.y + LIFT, z: p.z }];
   }
   position() { const p = this.pt; return { x: p.x, z: p.z, offMap: false }; }
   setHighlight(on) {
@@ -508,7 +525,7 @@ class BusStop {
   }
   footprint() {
     const p = this.pt;
-    SM.makeTranslation(p.x, this.fleet.surface(p.x, p.z) + LIFT, p.z);
+    SM.makeTranslation(p.x, p.y + LIFT, p.z);
     return { rings: [{ y: 0, ring: STOP_RING }], matrix: SM };
   }
   routeNames() { return this.fleet.routesAt(this.s).map((r) => this.data.routes[r]?.n).filter(Boolean); }

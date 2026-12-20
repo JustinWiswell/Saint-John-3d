@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { destination, kindOf, inferCall, assignBerths, buildState, nm, PORT } from './live-ships.mjs';
+import { destination, kindOf, inferCall, assignBerths, mooredAt, buildState, nm, PORT, aisArrivals } from './live-ships.mjs';
 
 const H = 3600e3;
 const now = Date.parse('2026-12-06T18:00:00Z');
@@ -163,4 +163,77 @@ test('tugs on the port report are not berth calls (ATLANTIC LARCH "Towing Barge"
   const { isServiceType } = await import('./live-ships.mjs');
   assert.ok(isServiceType(52) && isServiceType(31) && isServiceType(50));
   assert.ok(!isServiceType(70) && !isServiceType(80) && !isServiceType(60));
+});
+
+test('a ship AIS heard lying at a berth gets that berth, before last run\'s pick (CMA CGM HOMERE, Dec 13)', () => {
+  const berths = [
+    { id: 'rodney', ships: 'container', lat: 45.266445, lon: -66.067419 },
+    { id: 'rodney2', ships: 'container', lat: 45.26371, lon: -66.064549 },
+  ];
+  const fixes = [];
+  for (let i = 0; i < 10; i++) fixes.push([1000 + i * 60000, 45.266752, -66.068318, 0.1, 0]);
+  assert.equal(mooredAt({ fixes }, berths, 0, 1e12), 'rodney');
+  // still reports far from any berth (at anchor out in the bay): none
+  assert.equal(mooredAt({ fixes: fixes.map(([t]) => [t, 45.2, -66.05, 0, 0]) }, berths, 0, 1e12), null);
+  // moving reports don't count
+  assert.equal(mooredAt({ fixes: fixes.map(([t, a, b]) => [t, a, b, 8, 0]) }, berths, 0, 1e12), null);
+  const calls = [
+    { name: 'OTHER', kind: 'container', berth: 'rodney', arrive: 0, depart: 1e7 },
+    { name: 'CMA CGM HOMERE', kind: 'container', berth: 'rodney', arrive: 0, depart: 1e7 },
+  ];
+  const out = assignBerths(calls, berths, () => false, (c) => (c.name === 'OTHER' ? 'rodney' : 'rodney2'), (c) => (c.name === 'CMA CGM HOMERE' ? 'rodney' : null));
+  assert.deepEqual(out.map((c) => `${c.name}:${c.berth}`).sort(), ['CMA CGM HOMERE:rodney', 'OTHER:rodney2']);
+});
+
+test('MSC ZONDA III (Dec 14): one still report or the receiver\'s track is enough to see which berth it lies at', async () => {
+  const { trackFixes } = await import('./live-ships.mjs');
+  const berths = [
+    { id: 'rodney', ships: 'container', lat: 45.266445, lon: -66.067419 },
+    { id: 'rodney2', ships: 'container', lat: 45.26371, lon: -66.064549 },
+  ];
+  const T = Date.parse('2026-12-14T10:00:50Z');
+  // what this job remembered: one report out in the Bay, one lying at the north berth
+  const fixes = [[T - 10.5 * H, 44.36855, -66.48544, 6.6, 46.4], [T, 45.26685, -66.06825, 0, 211.5]];
+  assert.equal(mooredAt({ fixes }, berths, T - 12 * H, T + H), 'rodney');
+  // one slow report 200 m off a berth isn't enough
+  assert.equal(mooredAt({ fixes: [[T, 45.2682, -66.0663, 0.3, 0]] }, berths, T - 12 * H, T + H), null);
+  // the receiver's track (ais.json) as fixes
+  const ais = { tracks: [[255802470, { type: 'Feature', geometry: { type: 'LineString', coordinates: [[-66.06825, 45.26685], [-66.06827, 45.26682]] }, properties: { times: ['2026-12-14T09:57:50Z', '2026-12-14T10:00:50Z'], sog: [0, 0], cog: [211, 211] } }]] };
+  const tr = trackFixes(ais).get(255802470);
+  assert.equal(tr.length, 2);
+  assert.deepEqual(tr[1], [T, 45.26682, -66.06827, 0, 211]);
+  // the north berth wins over last run's south pick and over a DP World call not heard yet
+  const calls = [
+    { name: 'MAERSK FLINDERS', kind: 'container', berth: 'rodney', arrive: T + 2 * H, depart: T + 17 * H },
+    { name: 'MSC ZONDA III', kind: 'container', berth: 'rodney', arrive: T - 0.5 * H, depart: T + 18 * H },
+  ];
+  const out = assignBerths(calls, berths, () => false, (c) => (c.name === 'MSC ZONDA III' ? 'rodney2' : 'rodney'), (c) => (c.name === 'MSC ZONDA III' ? mooredAt({ fixes }, berths, 0, 1e15) : null));
+  assert.deepEqual(out.map((c) => `${c.name}:${c.berth}`).sort(), ['MAERSK FLINDERS:rodney2', 'MSC ZONDA III:rodney']);
+});
+
+test('a booked ship heard out in the Bay heading in: arrival from AIS, stay keeps its length', () => {
+  const at = [44.55, -66.33]; // off Grand Manan, ~45 nmi out
+  const { d, brg } = nm(at, PORT);
+  // AIS says New York (the port after this one): the booking already says it's coming here
+  const v = { mmsi: 9, name: 'CMA CGM HOMERE', type: 71, dest: 'USNYC', fixes: [[now - H, ...at, 15, brg]] };
+  const booked = { name: 'CMA CGM HOMERE', arrive: now + 20 * H, depart: now + 35 * H, dpworld: true };
+  const pilot = { name: 'CMA CGM HOMERE', arrive: now + 20 * H, depart: now + 35 * H, pilot: true };
+  aisArrivals([booked, pilot], { 9: v }, now);
+  const want = now - H + (d / 15) * H + H;
+  assert.ok(Math.abs(booked.arrive - want) < 60e3, 'distance / speed + an hour of pilotage');
+  assert.equal(booked.depart - booked.arrive, 15 * H);
+  assert.equal(booked.booked, now + 20 * H);
+  assert.equal(booked.etaFrom, 'ais');
+  assert.equal(pilot.arrive, now + 20 * H, 'pilot-board times are kept');
+});
+
+test('booked arrivals ignore old sightings, ships heading away and other voyages', () => {
+  const at = [44.55, -66.33];
+  const { brg } = nm(at, PORT);
+  const call = () => ({ name: 'X SHIP', arrive: now + 10 * H, depart: now + 20 * H, dpworld: true });
+  const run = (fixes, c = call()) => (aisArrivals([c], { 1: { mmsi: 1, name: 'X SHIP', type: 70, fixes } }, now), c);
+  assert.equal(run([[now - 20 * H, ...at, 15, brg]]).etaFrom, undefined, 'heard 20 h ago');
+  assert.equal(run([[now - H, ...at, 15, (brg + 180) % 360]]).etaFrom, undefined, 'heading away');
+  const far = { name: 'X SHIP', arrive: now + 6 * 24 * H, depart: now + 6.5 * 24 * H };
+  assert.equal(run([[now - H, ...at, 15, brg]], far).etaFrom, undefined, 'a later voyage');
 });

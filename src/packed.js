@@ -34,3 +34,25 @@ export function unpack(data) {
   if (data) delete data.packed;
   return data;
 }
+
+/**
+ * Store each item's flat `p` coordinates in the listed sections as an Int32Array instead of a
+ * plain array: a quarter of the memory on a phone (plain arrays of numbers cost 8 bytes each,
+ * plus slack). Only for sections whose shapes are read, never grown (not roads: road-join
+ * extends them).
+ */
+export function compactShapes(data, sections) {
+  for (const s of sections) {
+    for (const it of data?.[s] || []) {
+      if (Array.isArray(it?.p) && it.p.every(Number.isInteger)) it.p = Int32Array.from(it.p);
+    }
+  }
+  return data;
+}
+
+/** Flat [x, z, x, z, …] outline back to [[x, z], …] pairs, for code that walks rings. */
+export function pairsOf(flat) {
+  const out = new Array(flat.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = [flat[i * 2], flat[i * 2 + 1]];
+  return out;
+}

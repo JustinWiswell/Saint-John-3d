@@ -1,0 +1,21 @@
+import {readFile,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {gzipSync,brotliCompressSync,constants} from 'node:zlib';
+import assert from 'node:assert/strict';
+import {splitParcels,joinParcels} from '../src/parcel-split.js';
+import {pack,unpack} from '../src/packed.js';
+const dir=process.argv[2]||'dist/data';
+let source;
+try{source=await readFile(join(dir,'parcels.json'),'utf8');}catch(e){if(e.code==='ENOENT'){console.log('parcel split: no parcels, skipped');process.exit(0);}throw e;}
+const original=unpack(JSON.parse(source));
+const {geometry,records}=splitParcels(original);
+geometry.layout=records.layout=createHash('sha256').update(JSON.stringify(geometry)).digest('hex');
+const g=JSON.stringify(pack(geometry,['parcels'])),r=JSON.stringify(records);
+assert.deepEqual(joinParcels(unpack(JSON.parse(g)),JSON.parse(r)),original);
+const size=s=>({jsonBytes:Buffer.byteLength(s),gzipBytes:gzipSync(s).length,brotliBytes:brotliCompressSync(s,{params:{[constants.BROTLI_PARAM_QUALITY]:5}}).length});
+const report={version:1,combined:size(source),geometry:size(g),records:size(r),exactRoundTrip:true,parcels:original.parcels.length,units:original.units.length,notes:'Local compression estimates; update savings assume unchanged geometry and retained cache.'};
+await writeFile(join(dir,'parcels-geometry.json'),g);
+await writeFile(join(dir,'parcels-records.json'),r);
+await writeFile(join(dir,'parcel-split-report.json'),JSON.stringify(report,null,2));
+console.log(JSON.stringify(report));

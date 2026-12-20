@@ -245,6 +245,12 @@ class Ship {
     if (!st) { this.mesh.visible = false; this.pos.offMap = true; if (this.deck) this.deck.visible = false; return; }
     const { path, s, dir } = st;
     const p = path.at(s);
+    // where the harbour receiver heard it lying alongside (see addBerthShip), eased in as it swings in
+    if (st.shift && st.swing > 0) {
+      const e = st.swing * st.swing * (3 - 2 * st.swing);
+      p.x += st.shift.x * e;
+      p.z += st.shift.z * e;
+    }
     this.pos.x = p.x;
     this.pos.z = p.z;
     const on = this.layer.onMap(p.x, p.z);
@@ -262,7 +268,8 @@ class Ship {
       // Alongside, the ship lies on the quay line, facing whichever way along it is nearer the
       // way it came in. Coming in it eases round onto that line; leaving it eases back off it.
       let berth = st.bh;
-      if (Math.cos(berth - along) < 0) berth += Math.PI;
+      // (at a spot heard on AIS it lies exactly as the real ship did)
+      if (!st.shift && Math.cos(berth - along) < 0) berth += Math.PI;
       let diff = Math.atan2(Math.sin(ang - berth), Math.cos(ang - berth));
       if (diff < -0.9 * Math.PI) diff += 2 * Math.PI; // near a half turn, always turn the same way (no flicker)
       const e = st.swing * st.swing * (3 - 2 * st.swing);
@@ -280,7 +287,8 @@ class Ship {
       const sx = z.length / this.length;
       const sz = z.beam / this.beam;
       sy = Math.min(1.6, Math.max(0.7, Math.sqrt(sx * sz)));
-      if (st.bh != null && st.swing > 0) {
+      // (not at a spot heard on AIS: that's already the real hull's middle)
+      if (st.bh != null && st.swing > 0 && !st.shift) {
         const e = st.swing * st.swing * (3 - 2 * st.swing);
         const off = ((z.beam - this.beam) / 2) * e;
         px -= Math.cos(st.bh + Math.PI / 2) * off;
@@ -698,6 +706,7 @@ export class TrafficLayer {
     const realKinds = new Set((h.calls || []).map((c) => c.kind));
     this.realCalls = [];
     this.liveCalls = [];
+    this.berthSpots = []; // where each berth's lane ends (the ship's spot alongside), by kind of ship
     const liveFresh = isLiveFresh(this.live, Date.now());
     this.liveFresh = liveFresh;
     // How far the real ship data reaches: from the first arrival in it to the last known sailing.
@@ -718,6 +727,7 @@ export class TrafficLayer {
       // the lane starts near the harbour mouth: carry it back out past the edge of the map
       const path = new Path(extendFlat(b.lane, 2500, 0));
       const trip = trapezoid(path.len, v, v / 300);
+      this.berthSpots.push({ id: b.id, ships: b.ships, ...path.at(path.len) });
       const ships = [];
       let realSched = null;
       if (real.has(b.id)) {
@@ -755,16 +765,33 @@ export class TrafficLayer {
   addBerthShip(b, path, trip, { sched, type, kind }) {
     // over the last few hundred metres the ship swings round to lie alongside the quay
     const swing = (s) => Math.min(1, Math.max(0, 1 - (path.len - s) / 400));
+    const end = path.at(path.len);
+    // Where the harbour receiver heard this call's ship lying alongside, if that's at a berth for
+    // its kind of ship (this one or the other container berth): it's drawn there, not at the berth
+    // the lists gave it. Dec 14: MSC ZONDA III lay at the north container berth on AIS while the
+    // lists had it at the south one, so it jumped south whenever its schedule drew it (times
+    // ahead of now, or the receiver quiet for 2 hours) and back north when AIS drew it.
+    const aisBerth = (c) => {
+      const p = c.aisSpot;
+      if (!p) return null;
+      const near = (this.berthSpots || []).some((o) => o.ships === b.ships && Math.hypot(o.x - p.x, o.z - p.z) < 250);
+      return near ? { dx: p.x - end.x, dz: p.z - end.z, bh: p.hdg != null ? ((90 - p.hdg) * Math.PI) / 180 : b.bh } : null;
+    };
+    const st = (c, s, dir, phase, w) => {
+      const a = aisBerth(c);
+      // eases from the lane onto the real spot over the last few hundred metres, as it swings in
+      return a ? { path, s, dir, phase, c, bh: a.bh, swing: w, shift: { x: a.dx, z: a.dz } } : { path, s, dir, phase, c, bh: b.bh, swing: w };
+    };
     const ship = new Ship(this, {
       name: type.label, kind, length: type.length, beam: type.beam,
       solve: (t) => {
         const c = sched.at(t);
         if (!c || c.notShip) return null;
         if (c.real) ship.name = c.ship;
-        if (t < c.arrive) { const s = trip.at(t - c.start); return { path, s, dir: 1, phase: 'in', c, bh: b.bh, swing: swing(s) }; }
-        if (t < c.depart) return { path, s: path.len, dir: 1, phase: 'berth', c, bh: b.bh, swing: 1 };
+        if (t < c.arrive) { const s = trip.at(t - c.start); return st(c, s, 1, 'in', swing(s)); }
+        if (t < c.depart) return st(c, path.len, 1, 'berth', 1);
         const s = path.len - trip.at(t - c.depart);
-        return { path, s, dir: -1, phase: 'out', c, bh: b.bh, swing: swing(s) };
+        return st(c, s, -1, 'out', swing(s));
       },
       describe: (st, t, fmt) => {
         if (!st) return 'At sea';
@@ -773,12 +800,24 @@ export class TrafficLayer {
         if (c.live && !c.mmsi) {
           // the port's daily report, DP World's schedule or the pilot board
           const st8 = c.dpworld && c.status ? ` · ${c.status}` : '';
+          // drawn ahead of now from its booking, not heard yet: say so (Justin, Dec 12 and 18)
+          if (this.bookedAhead(c, this.localToMs(t)) && !this.heardFor(c, this.localToMs(t))) {
+            if (st.phase === 'in') return `Simulated · booked alongside ${fmt(c.arrive)}`;
+            if (st.phase === 'berth') return `Simulated · booked to sail ${c.open ? '(not booked yet)' : fmt(c.depart)}`;
+            return 'Simulated · leaving for the Bay of Fundy';
+          }
           const sails = c.open ? 'sailing not booked yet' : `sails ${fmt(c.depart)}`;
           if (st.phase === 'in') return `Arriving · alongside ${fmt(c.arrive)}${st8}`;
           if (st.phase === 'berth') return `Alongside · ${sails}${st8}`;
           return 'Leaving for the Bay of Fundy';
         }
         if (c.live) {
+          // heard out in the Bay heading here, not in yet: where it will be is a guess
+          if (this.bookedAhead(c, this.localToMs(t)) && !this.heardFor(c, this.localToMs(t))) {
+            if (st.phase === 'in') return `Simulated · due alongside about ${fmt(c.arrive)}`;
+            if (st.phase === 'berth') return `Simulated · likely sails around ${fmt(c.depart)}`;
+            return 'Simulated · leaving for the Bay of Fundy';
+          }
           if (st.phase === 'in') return `Due alongside about ${fmt(c.arrive)}`;
           if (st.phase === 'berth') return `In port · likely sails around ${fmt(c.depart)}`;
           return 'Leaving for the Bay of Fundy';
@@ -859,8 +898,8 @@ export class TrafficLayer {
     return { min, max, tideEnd: c.max < r.max, tideStart: c.min > r.min };
   }
   /**
-   * While the harbour receiver works, the clock reaches ahead only as far as the last sailing of
-   * a ship it has heard (ships not heard yet aren't drawn, so there is nothing to see past that).
+   * While the harbour receiver works, the clock reaches ahead as far as the last sailing of a ship
+   * it has heard, or of a booked ship due in after now (drawn ahead of now from its booking).
    * null = receiver not working (the schedules' own reach applies). Worked out every 20 s.
    */
   heardMax() {
@@ -872,7 +911,7 @@ export class TrafficLayer {
       max = now;
       for (const c of [...(this.liveCalls || []), ...(this.realCalls || [])]) {
         const d = this.localToMs(c.depart);
-        if (d > max && this.heardFor(c, now)) max = d;
+        if (d > max && (this.heardFor(c, now) || this.bookedAhead(c, d))) max = d;
       }
     }
     this.heardMaxVal = max;
@@ -897,6 +936,11 @@ export class TrafficLayer {
     if (t <= Math.min(r.min, Date.now()) + 1000) return -1;
     if (t >= Math.max(r.max, Date.now()) - 1000) return 1;
     return 0;
+  }
+  /** Put the sim clock at time ms (the ribbon keeps it inside the range). Keeps the speed. */
+  setTime(ms) {
+    this.anchorSim = ms;
+    this.anchorReal = Date.now();
   }
   setSpeed(x) {
     this.anchorSim = this.now();
@@ -939,7 +983,7 @@ export class TrafficLayer {
       if (v.kind === 'ferry' && aisFerry && v.mesh.visible) { v.mesh.visible = false; v.pos.offMap = true; continue; }
       const c = v.state?.c;
       if (!c?.real) continue;
-      const hide = (working && !this.heardFor(c, t)) || (heard.length && heard.some((n) => sameName(n, c.ship || v.name)));
+      const hide = (working && !this.heardFor(c, t) && !this.bookedAhead(c, t)) || (heard.length && heard.some((n) => sameName(n, c.ship || v.name)));
       if (hide && v.mesh.visible) {
         v.mesh.visible = false;
         v.pos.offMap = true;
@@ -1020,7 +1064,25 @@ export class TrafficLayer {
   /** Would this listed call be drawn at local time tSec (for the ship hops and the clock's reach)? */
   wouldShow(c, tSec) {
     if (c.notShip) return false;
-    return !this.aisWorking() || this.heardFor(c, this.localToMs(tSec));
+    const t = this.localToMs(tSec);
+    return !this.aisWorking() || this.heardFor(c, t) || this.bookedAhead(c, t);
+  }
+
+  /**
+   * True if this listed call is a booked ship (or one AIS heard out in the Bay heading here) due in after now and the clock (ms) is ahead of now:
+   * it's drawn from its booking even though the harbour receiver can't have heard it yet. Times
+   * ahead may be simulated as long as they say so (Justin, Dec 12), and booked ships are the only
+   * way to see further ahead than the ships already here (Justin chose this Dec 18). Now and the
+   * past stay real: an unheard ship whose booked arrival has passed isn't drawn (it may be late or
+   * at anchor). A port-report "expected" row more than a day overdue isn't either (the report keeps
+   * pushing those to "in an hour").
+   */
+  bookedAhead(c, t) {
+    const now = Date.now();
+    if (!c || c.notShip || !c.live || !(t > now)) return false;
+    if (!(this.localToMs(c.arrive) > now)) return false;
+    if (c.report && !c.dpworld && !c.pilot && Number.isFinite(c.eta) && c.eta < now - 24 * 3600e3) return false;
+    return true;
   }
 
   /**
@@ -1036,6 +1098,12 @@ export class TrafficLayer {
       for (const f of v.fixes) if (f.t <= t && f.t > last) last = f.t;
     }
     const src = c.dpworld ? 'the DP World schedule' : c.report ? "the port's daily report" : c.pilot ? 'the pilot board' : 'the schedule';
+    if (this.bookedAhead(c, t) && !this.heardFor(c, t)) {
+      const how = c.etaFrom === 'ais' && c.heardAt
+        ? `Its arrival is worked out from where AIS heard it out in the Bay at ${fmtMs(Date.parse(c.heard))} and how fast it was going${c.booked ? ` (booked for ${fmtMs(Date.parse(c.booked))})` : ''}.`
+        : `Times are from ${src}; it may be early or late.`;
+      return ['Simulated', `This time is in the future and the ship isn't in yet, so it's drawn where it's booked. ${how}`];
+    }
     if (!this.aisWorking()) return ['AIS', `The harbour receiver isn't being heard right now, so placed from ${src}`];
     if (!last) return ['AIS', `Not heard by the harbour receiver yet, so placed from ${src}`];
     return ['AIS', `Last heard ${fmtMs(last)} (${ago(t - last)}); not heard since, so placed from ${src}`];
@@ -1061,6 +1129,15 @@ export class TrafficLayer {
       const k = aisKind(v.type).kind;
       if ((k === 'tug' || k === 'boat') && !c.notShip) { c.notShip = true; changed = true; continue; }
       const stay = berthStay(v.fixes, ms(c.arrive) - 6 * 3600e3, Math.min(now, ms(c.departListed) + 12 * 3600e3));
+      // where the ship really lay (the middle of its hull, from the antenna offsets), so the cranes
+      // work it there, whichever berth the lists gave it (Dec 13: CMA CGM HOMERE lay at the north
+      // berth while the board's "Berth 8" put it at the south one, and the cranes went there)
+      if (stay) {
+        const mid = this.ais.stateAt(v, stay.stopped + Math.min(30 * 60e3, ((stay.left ?? now) - stay.stopped) / 2));
+        const spot = mid ? { x: mid.x, z: mid.z } : { x: stay.x, z: stay.z };
+        spot.hdg = mid?.hdg ?? null; // its heading there, so a schedule-drawn hull lies the same way
+        if (!c.aisSpot || Math.hypot(c.aisSpot.x - spot.x, c.aisSpot.z - spot.z) > 1 || c.aisSpot.hdg !== spot.hdg) { c.aisSpot = spot; changed = true; }
+      }
       if (!stay?.left || stay.left > now) continue;
       const left = localSeconds(stay.left);
       // ships leave about when listed; a "left" far off the call (another visit) isn't this one

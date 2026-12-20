@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gridFor, fillRings, fitWater, encodeHeights, encodeHeightsJson, sampleGrid, maskRuns } from './terrain.mjs';
+import { gridFor, fillRings, fitWater, encodeHeights, encodeHeightsJson, sampleGrid, maskRuns, sampleDecks, groundUnderBuildings } from './terrain.mjs';
 
 const flat = (pts) => pts.flatMap(([x, north]) => [x * 10, north * 10]);
 
@@ -136,4 +136,45 @@ test('encodeHeightsJson wraps the same Int16 bytes as base64 text', () => {
   const j = JSON.parse(encodeHeightsJson(h));
   assert.equal(j.format, 'int16le-base64');
   assert.deepEqual(Buffer.from(j.i16, 'base64'), encodeHeights(h));
+});
+
+test('sampleDecks: a dropped lidar read is retried, so the overpasses keep their heights', async () => {
+  const terrain = { x0: -100, z0: -100, cell: 20, nx: 11, nz: 11, h: new Float32Array(121).fill(5) };
+  let calls = 0;
+  const openTiff = async () => ({
+    readRasters: async ({ width, height }) => {
+      calls++;
+      if (calls <= 2) throw new TypeError('fetch failed');
+      return [new Float32Array(width * height).fill(12)]; // a deck 7 m over the ground
+    },
+  });
+  const lines = [{ pts: [[-20, 0], [20, 0]], kind: 'road', hw: 5 }];
+  const bbox = { south: 45.26, west: -66.07, north: 45.28, east: -66.05 };
+  const [d] = await sampleDecks(bbox, lines, terrain, { openTiff, retryWait: 1, log: () => {} });
+  assert.equal(calls, 3);
+  assert.ok(d.h.every((h) => h === 120), `deck heights ${d.h}`);
+  // giving up after the last try still fails loudly (the build stops rather than draw flat bridges)
+  await assert.rejects(sampleDecks(bbox, lines, terrain, { openTiff: async () => ({ readRasters: async () => { throw new TypeError('fetch failed'); } }), retries: 2, retryWait: 1, log: () => {} }), /fetch failed/);
+});
+
+test('groundUnderBuildings: a building down a cliff keeps its measured roof; a tree over a house does not lift it', () => {
+  // grid: the gorge (5 m) on the west half, the cliff top (25 m) on the east half
+  const nx = 11; const nz = 11;
+  const h = new Float32Array(nx * nz);
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = i < 5 ? 5 : 25;
+  const terrain = { x0: -100, z0: -100, cell: 20, nx, nz, h };
+  const fine = (x) => (x < -2 ? 5 : 25);
+  const sq = (x, y, s) => [x, y, x + s, y, x + s, y + s, x, y + s].map((v) => v * 10);
+  // restaurant: from the gorge up onto the cliff top, roof measured 9 m over the cliff top
+  const cliff = { p: sq(-15, 0, 20), z: 14, _roofY: 34 };
+  // house on the cliff top under a tall tree: the surface model reads the tree
+  const tree = { p: sq(30, 0, 10), z: 7, _roofY: 40 };
+  // ordinary house: roof where the grid puts it
+  const plain = { p: sq(30, 30, 10), z: 7, _roofY: 32 };
+  const n = groundUnderBuildings([cliff, tree, plain], terrain, fine);
+  assert.equal(n, 1);
+  assert.equal(cliff.gy, 200); // roof 34 - height 14
+  assert.equal(tree.gy, undefined);
+  assert.equal(plain.gy, undefined);
+  assert.ok(!('_roofY' in cliff) && !('_roofY' in tree) && !('_roofY' in plain));
 });

@@ -1,3 +1,5 @@
+import { daylight, fundy, sterns, wakes, maxWakes, count } from './fundy.js';
+import { night, lightsOn, litHome, glowGain, glowSat, glowGLSL } from './night-state.js';
 // The natural look: a soft architectural model in real daylight.
 //
 // - one sun for everything (the lights in main.js, the hill shading baked into the ground in
@@ -21,6 +23,7 @@ const ZENITH = 0x5f93cf;
 export function createSky() {
   const mat = new THREE.ShaderMaterial({
     uniforms: {
+      daylight, fundy, night, lookT: lookTime, cloudTex: { value: grainTexture() },
       zenith: { value: new THREE.Color(ZENITH) },
       haze: { value: new THREE.Color(HAZE) },
       sunDir: { value: SUN },
@@ -33,14 +36,40 @@ export function createSky() {
         gl_Position.z = gl_Position.w * 0.99999; // always behind everything
       }`,
     fragmentShader: /* glsl */ `
-      uniform vec3 zenith; uniform vec3 haze; uniform vec3 sunDir;
+      uniform float fundy, lookT, daylight, night; uniform sampler2D cloudTex; uniform vec3 zenith; uniform vec3 haze; uniform vec3 sunDir;
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
         float up = clamp(d.y, 0.0, 1.0);
-        vec3 c = mix(haze, zenith, pow(up, 0.55));
+        vec3 c = mix(haze, zenith, pow(up, mix(0.55, 0.38, daylight)));
         float s = max(dot(d, sunDir), 0.0);
-        c += vec3(1.0, 0.92, 0.78) * (pow(s, 8.0) * 0.18 + pow(s, 300.0) * 0.6);
+        c += vec3(1.0, 0.92, 0.78) * (pow(s, 8.0) * 0.18 + pow(s, 300.0) * 0.6) * (1.0 - night);
+        float clear = 1.0;
+        if (fundy > 0.5) {
+          // Project onto a fixed cloud deck so panning does not move the sky with the camera.
+          vec2 uv = (cameraPosition.xz + d.xz * (max(80., 1250. - cameraPosition.y) / max(up, 0.055))
+                    - vec2(7., -2.) * lookT) / vec2(4600., 2500.);
+          float bank = texture2D(cloudTex, uv).r;
+          float detail = texture2D(cloudTex, uv * 2.7).b;
+          float edge = bank + 0.24 * (detail - 0.5);
+          vec3 cloud = mix(vec3(1.,0.92,0.81), vec3(0.51,0.62,0.73), smoothstep(0.50,0.78,edge));
+          cloud *= 1.0 - 0.9 * night; // at night the clouds are dark shapes, lit a little from below by the city
+          cloud += vec3(0.06, 0.045, 0.03) * night * (1.0 - smoothstep(0.0, 0.4, up));
+          float cover = smoothstep(0.48,0.67,edge + daylight * 0.045) * smoothstep(0.035,0.29,up) * 0.88;
+          c = mix(c, cloud, cover);
+          clear = 1.0 - cover;
+          c += vec3(1.,0.65,0.32) * pow(s,32.) * 0.25 * (1.0 - night);
+        }
+        if (night > 0.3) {
+          // stars: a fixed scatter over the sky, fading in as it gets dark, hidden by cloud and haze
+          vec3 cell = floor(d * 260.0);
+          float h = fract(sin(dot(cell, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+          if (h > 0.9965) {
+            vec3 centre = (cell + 0.5) / 260.0;
+            float b = (1.0 - smoothstep(0.0, 0.0028, length(d - centre))) * fract(h * 911.0);
+            c += vec3(0.85, 0.9, 1.0) * b * smoothstep(0.3, 0.9, night) * clear * smoothstep(0.06, 0.3, up);
+          }
+        }
         gl_FragColor = vec4(c, 1.0);
         #include <colorspace_fragment>
       }`,
@@ -115,16 +144,25 @@ function patch(material, key, uniforms, frag) {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLookPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vLookPos;\n${decl}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>\n${frag}`);
+      .replace('#include <alphamap_fragment>', `${frag}\n#include <alphamap_fragment>`);
   };
   material.customProgramCacheKey = () => `${prevKey}|${key}`;
   return material;
 }
 
+// Shared cloud field. Keep parcel, tax and selection overlays outside the grade.
+const cloudShade = /* glsl */ `
+  if (fundy > 0.5) {
+    vec2 projected = vLookPos.xz + vec2(-0.6,0.55) * (1250. - vLookPos.y) / 0.733;
+    float cover = texture2D(grainMap, (projected - vec2(7.,-2.) * lookT) / vec2(4600.,2500.)).r;
+    diffuseColor.rgb *= mix(vec3(1.09,1.015,0.90), vec3(0.62,0.73,0.86), smoothstep(0.42,0.69,cover));
+  }`;
+
 /** Ground and grass: soft blotches over hundreds of metres and a fine grain up close. */
 export function groundGrain(material, strength = 1, rock = false) {
   const grain = grainTexture();
-  return patch(material, `grain${strength}${rock}`, { grainMap: { value: grain, glsl: 'sampler2D' } }, `
+  return patch(material, `grain${strength}${rock}`, { fundy, lookT: lookTime, grainMap: { value: grain, glsl: 'sampler2D' } }, `
+    ${cloudShade}
     {
       float blot = texture2D(grainMap, vLookPos.xz / 1400.0).r;
       float fine = texture2D(grainMap, vLookPos.xz / 90.0).g;
@@ -143,7 +181,8 @@ export function groundGrain(material, strength = 1, rock = false) {
 /** Woods: darker clumps like treetops seen from above. */
 export function canopyGrain(material) {
   const grain = grainTexture();
-  return patch(material, 'canopy', { grainMap: { value: grain, glsl: 'sampler2D' } }, `
+  return patch(material, 'canopy', { fundy, lookT: lookTime, grainMap: { value: grain, glsl: 'sampler2D' } }, `
+    ${cloudShade}
     {
       float a = texture2D(grainMap, vLookPos.xz / 60.0).g;
       float b = texture2D(grainMap, vLookPos.xz / 23.0).b;
@@ -152,29 +191,94 @@ export function canopyGrain(material) {
     }`);
 }
 
+// Foam lives in the water shader, clipped by the existing tidal surface and shore.
+const wakeFragment = /* glsl */ `
+  for (int i = 0; i < ${maxWakes}; i++) {
+    if (i >= wakeCount) break;
+    vec2 rel = p - sterns[i].xy;
+    vec2 fwd = sterns[i].zw;
+    float aft = -dot(rel, fwd);
+    float u = aft / wakes[i].y;
+    if (u < 0. || u > 1.) continue;
+    float across = abs(dot(rel, vec2(-fwd.y, fwd.x)));
+    float width = wakes[i].x;
+    float edge = abs(across - width - aft * 0.28 + rip * 3.);
+    float foam = 1. - smoothstep(0., 1.8 + width * 0.35 + u * 5., edge);
+    foam += 0.8 * (1. - smoothstep(0., width + aft * 0.14, across)) * (1.-u);
+    float strength = wakes[i].z * (1. - smoothstep(0.,1.,u));
+    diffuseColor.rgb = mix(diffuseColor.rgb,vec3(0.74,0.91,0.88),clamp(foam*strength*(0.72+rip),0.,0.94));
+  }`;
+
 /** Water: moving ripples, a pale sheen where you look across it, a glint toward the sun. */
-export function waterLook(material) {
+export function waterLook(material, tidal = false) {
   const grain = grainTexture();
-  return patch(material, 'water', {
+  patch(material, tidal ? 'fundy' : 'water', {
+    fundy, daylight, night,
     grainMap: { value: grain, glsl: 'sampler2D' },
     lookT: lookTime,
     sunDir: { value: SUN, glsl: 'vec3' },
   }, `
     {
       vec2 p = vLookPos.xz;
-      float r1 = texture2D(grainMap, p / 70.0 + vec2(lookT * 0.006, lookT * 0.004)).b;
-      float r2 = texture2D(grainMap, p / 31.0 - vec2(lookT * 0.009, -lookT * 0.005)).b;
-      float rip = r1 + r2 - 1.0; // about -0.5 .. 0.5
+      // Cross two trains of wind ripples over broader moving swells.
+      // Fixed world coordinates keep the surface anchored during a zoom.
+      vec2 wind = vec2(.8*p.x+.6*p.y, .8*p.y-.6*p.x);
+      float r1 = texture2D(grainMap, wind / vec2(104.,17.) + vec2(.004,.052)*lookT).b;
+      float r2 = texture2D(grainMap, p / vec2(51.,18.) + vec2(-.012,.036)*lookT).b;
+      float rip = r1 + r2 - 1.;
+      float swell = texture2D(grainMap, wind / vec2(960.,106.) + vec2(.001,.032)*lookT).b;
+      float chop = texture2D(grainMap, (wind + .32*p.yx) / vec2(330.,48.) + vec2(-.005,.038)*lookT).b;
+      float broad = texture2D(grainMap, wind / vec2(3100.,430.) + vec2(-.002,.014)*lookT).b;
+      // Keep broad highlights readable when the finer ripples mip away.
+      float d = length(cameraPosition - vLookPos);
+      float relief = mix(rip*.48 + chop-.5, swell-.5 + .32*(broad-.5), smoothstep(40.,480.,d));
+      relief = mix(relief, broad-.5, smoothstep(750.,3400.,d));
+      relief *= ${tidal ? '1.0' : '0.64'};
       vec3 view = normalize(cameraPosition - vLookPos);
       float graze = 1.0 - clamp(view.y, 0.0, 1.0); // 0 looking straight down, 1 across the water
+      if (fundy > 0.5) {
+        vec2 uv = (p - vec2(7.,-2.) * lookT) / vec2(4600.,2500.);
+        float bank = texture2D(grainMap, uv).r;
+        vec3 n = normalize(vec3((r1-r2)*.24-.36*relief, 1., (chop-.5)*.23+.52*relief));
+        vec3 ray = reflect(-view, n);
+        float sky = 1. - smoothstep(-0.08, 0.85, ray.y);
+        vec3 water = mix(vec3(0.012,0.073,0.108),vec3(0.043,0.26,0.265),clamp(.5 + (swell-.5)*.48 + rip*.22,0.,1.));
+        water *= 1.16 - 0.43 * smoothstep(0.36,0.65,bank);
+        vec3 reflection = mix(vec3(0.19,0.43,0.66),vec3(1.,0.81,0.63),sky);
+        if (daylight > 0.5) {
+          water *= vec3(0.53, 0.46, 0.62);
+          reflection = mix(vec3(0.045,0.14,0.30), vec3(0.38,0.56,0.68), sky);
+        }
+        float glint = max(0.,dot(ray,sunDir)) * (1. - night);
+        reflection = mix(reflection, vec3(0.035, 0.06, 0.11), night); // the night sky in the water
+        diffuseColor.rgb = mix(water,reflection,0.085 + mix(0.53,0.32,daylight) * sky * sky);
+        diffuseColor.rgb += vec3(1.,0.76,0.43) * (0.29*pow(glint,12.) + 1.5*pow(glint,180.));
+        // Muted harbour colour with narrow glints along the wind-driven crests.
+        float grey = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(grey), .23) * (.87 + .52*relief);
+        diffuseColor.rgb += vec3(.033,.054,.066)*smoothstep(.17,.46,relief)*(1.-night);
+        ${tidal ? wakeFragment : ''}
+      } else {
       vec3 sheen = vec3(0.78, 0.86, 0.92);
       diffuseColor.rgb = mix(diffuseColor.rgb, sheen, 0.45 * pow(graze, 3.0));
-      diffuseColor.rgb *= 1.0 + 0.16 * rip;
+      diffuseColor.rgb *= 1.0 + 0.68 * relief;
       // glint: the sun's reflection, broken up by the ripples
       vec3 n = normalize(vec3(rip * 0.35, 1.0, rip * 0.25));
-      float spec = pow(max(dot(reflect(-sunDir, n), view), 0.0), 60.0);
+      float spec = pow(max(dot(reflect(-sunDir, n), view), 0.0), 60.0) * (1.0 - night);
       diffuseColor.rgb += vec3(1.0, 0.95, 0.85) * spec * 0.5;
+      }
     }`);
+  if (tidal) {
+    const original = material.onBeforeCompile;
+    material.onBeforeCompile = (shader, renderer) => {
+      original.call(material, shader, renderer);
+      Object.assign(shader.uniforms, { wakeCount: count, sterns: { value: sterns }, wakes: { value: wakes } });
+      shader.fragmentShader = `uniform int wakeCount;
+        uniform vec4 sterns[${maxWakes}], wakes[${maxWakes}];
+        ` + shader.fragmentShader;
+    };
+  }
+  return material;
 }
 
 /**
@@ -182,23 +286,46 @@ export function waterLook(material) {
  * corner between wall and ground gets less sky). `vFoot` is the wall's foot height (attribute
  * `foot`, decimetres; very low = no shading, for porches and steps).
  */
-export function buildingLook(material) {
+export function buildingLook(material, { windows = false } = {}) {
   const prev = material.onBeforeCompile;
   const prevKey = material.customProgramCacheKey?.() || '';
   material.onBeforeCompile = (shader, r) => {
     if (prev) prev.call(material, shader, r);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float foot;\nvarying float vAbove;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAbove = (modelMatrix * vec4(transformed, 1.0)).y - foot * 0.1;');
+      .replace('#include <common>', `#include <common>\nattribute float foot;\nvarying float vAbove;\nflat varying float vFootSeed;${windows ? '\nattribute float wallU;\nvarying float vWallU;' : ''}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvAbove = (modelMatrix * vec4(transformed, 1.0)).y - foot * 0.1;\nvFootSeed = foot;${windows ? '\nvWallU = wallU;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vAbove;')
+      .replace('#include <common>', '#include <common>\nvarying float vAbove;\nflat varying float vFootSeed;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lum) * vec3(1.04, 1.0, 0.95), 0.16) * 1.06;
+          if (daylight < 0.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(lum) * vec3(1.04, 1.0, 0.95), 0.16) * 1.06;
           diffuseColor.rgb *= mix(0.6, 1.0, smoothstep(0.0, 4.0, vAbove));
         }`);
+    if (windows) {
+      // Plain boxes have no window texture: at night, a grid of storeys and bays on each wall, a
+      // share of them lit (the same share as the detailed buildings). Small and far: the average.
+      Object.assign(shader.uniforms, { lightsOn, litHome, glowGain, glowSat });
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\nuniform float lightsOn, litHome, glowSat;\nuniform vec3 glowGain;\nvarying float vWallU;\n${glowGLSL}`)
+        .replace('#include <opaque_fragment>', `
+        if (lightsOn > 0.001) {
+          // across: metres along the building's walls (a steady per-corner value, not worked out
+          // from screen derivatives, which jitter on phones); up: height above the wall's foot
+          vec2 q = vec2(vWallU / (4.0 * 4.2), vAbove / 3.3);
+          float fw = max(fwidth(q.x), fwidth(q.y));
+          if (vWallU < 60000.0 && vAbove > 1.2) {
+            vec2 cell = floor(q); vec2 f = fract(q);
+            float pane = step(0.3, f.x) * step(f.x, 0.7) * step(0.3, f.y) * step(f.y, 0.78);
+            float h = fract(sin(dot(cell + vec2(vFootSeed * 0.0137, vFootSeed * 0.0071), vec2(12.9898, 78.233))) * 43758.5453);
+            float lit = mix(step(h, litHome) * pane, litHome * 0.3, smoothstep(0.18, 0.6, fw));
+            vec3 warm = mix(vec3(1.0, 0.42, 0.12), vec3(1.0, 0.66, 0.32), fract(h * 13.7));
+            outgoingLight = mix(outgoingLight, nightGlow(warm * 0.9), lit);
+          }
+        }
+        #include <opaque_fragment>`);
+    }
   };
-  material.customProgramCacheKey = () => `${prevKey}|bldlook`;
-  return material;
+  material.customProgramCacheKey = () => `${prevKey}|bldlook${windows ? 'w' : ''}`;
+  return patch(material, 'cloud-shade', { daylight, fundy, lookT: lookTime, grainMap: { value: grainTexture(), glsl: 'sampler2D' } }, cloudShade);
 }

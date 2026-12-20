@@ -1,3 +1,5 @@
+import { sections, upperStoreys, parapet } from './upper-storeys.js';
+import { shopfronts, roofPlant, roofSeat } from './shopfront.js';
 // The building kit: a handful of wall and roof pieces drawn once (small repeating textures in
 // one texture array, one shared material) and stretched over every building outline in the city.
 // Like a model-railway kit: brick, clapboard, siding, corrugated metal and office glass for the
@@ -8,12 +10,23 @@
 // (window glass, white trim, stone lintels), so one piece serves every colour of house.
 import * as THREE from 'three';
 import { buildingLook } from './look.js';
+import { lightsOn, litHome, litWork, glowGain, glowSat, glowGLSL } from './night-state.js';
+import { streetBand, paintElevations } from './uptown.js';
 import { splitHouses } from './house-split.js';
 
 // texture layers
-export const T = { brick: 0, wood: 1, siding: 2, metal: 3, office: 4, flat: 5, shingle: 6, ribs: 7, plain: 8, door: 9, shake: 10, vinyl: 11, veneer: 12 };
-const N_LAYERS = 13;
-const S = 128; // texels per side
+export const T = { brick: 0, wood: 1, siding: 2, metal: 3, office: 4, flat: 5, shingle: 6, ribs: 7, plain: 8, door: 9, shake: 10, vinyl: 11, veneer: 12,
+  masonry: 13, stone: 14, tower: 15, frontage: 16 };
+const N_LAYERS = Object.keys(T).length;
+// windowTile packs 15 complete 17-layer groups (0..254). Use the spare
+// byte for illuminated trim, sharing the existing paint layer.
+export const LAMP_TILE = 255;
+// Store a material and a stable lighting pattern in one unsigned byte.
+export function windowTile(tile, seed) {
+  return tile + N_LAYERS * (seed % Math.floor(256 / N_LAYERS));
+}
+// Keep both arrays within the existing mobile texture budget across 17 layers.
+const S = 112; // texels per side
 
 /**
  * Style pieces. bay/floor: metres covered by one repeat of the wall texture (one window across,
@@ -81,16 +94,18 @@ function rand(seed) {
 }
 
 /** Paint one layer. px(u, v) -> [r, g, b, a] (0..1), u across, v down from the top of a storey. */
-function paint(data, layer, px) {
+function paint({ colour, surface }, layer, px) {
   const o = layer * S * S * 4;
   for (let j = 0; j < S; j++) {
     for (let i = 0; i < S; i++) {
-      const [r, g, b, a] = px((i + 0.5) / S, (j + 0.5) / S, i, j);
+      const [r, g, b, a, pane = 0, relief = 1] = px((i + 0.5) / S, (j + 0.5) / S, i, j);
       const k = o + (j * S + i) * 4;
-      data[k] = Math.round(Math.max(0, Math.min(1, r)) * 255);
-      data[k + 1] = Math.round(Math.max(0, Math.min(1, g)) * 255);
-      data[k + 2] = Math.round(Math.max(0, Math.min(1, b)) * 255);
-      data[k + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
+      surface[k / 2] = Math.round(255 * pane);
+      surface[k / 2 + 1] = Math.round(255 * relief);
+      colour[k] = Math.round(Math.max(0, Math.min(1, r)) * 255);
+      colour[k + 1] = Math.round(Math.max(0, Math.min(1, g)) * 255);
+      colour[k + 2] = Math.round(Math.max(0, Math.min(1, b)) * 255);
+      colour[k + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255);
     }
   }
 }
@@ -100,11 +115,15 @@ const glass = (u, v, u0, v0, u1, v1) => {
   // dark glass with a faint sky reflection towards the top
   const t = (v - v0) / (v1 - v0);
   const s = 0.2 + 0.14 * (1 - t) + 0.04 * Math.sin((u - u0) * 9);
-  return [s * 0.85, s * 0.95, s * 1.1, 0];
+  // Dark return under the lintel and at each jamb, baked once per tile.
+  const edge = Math.min((u - u0) * 34, (u1 - u) * 34, (v - v0) * 16, (v1 - v) * 45);
+  return [s * 0.85, s * 0.95, s * 1.1, 0, 1, 0.28 + 0.72 * Math.min(1, edge)];
 };
 
-function makeTextureData() {
-  const data = new Uint8Array(S * S * 4 * N_LAYERS);
+export function makeTextureData() {
+  const pixels = S * S * N_LAYERS;
+  // RG8 companion array. Red is glass coverage, green is relief / recess visibility.
+  const data = { size: S, colour: new Uint8Array(pixels * 4), surface: new Uint8Array(pixels * 2) };
   const r = rand(7);
   const noise = new Float32Array(S * S);
   for (let i = 0; i < noise.length; i++) noise[i] = r();
@@ -122,7 +141,14 @@ function makeTextureData() {
     const off = course % 2 ? 0.125 : 0;
     const mortar = (v * 16) % 1 < 0.14 || ((u + off) * 4) % 1 < 0.05;
     const n = 0.9 + 0.16 * noise[j * S + i] - (course % 3 === 0 ? 0.04 : 0);
-    return mortar ? [1.18, 1.15, 1.08, 1] : [n, n, n, 1];
+    // 20 stretchers per 4.4 m bay. Filter fine mortar into the mip chain.
+    const row = Math.floor(v * 48);
+    const col = u * 20 + (row % 2) * 0.5;
+    const joint = (v * 48) % 1 < 0.16 || col % 1 < 0.06;
+    const face = 0.58 + 0.32 * noise[row * S + Math.floor(col) % 20];
+    const reveal = u > 0.33 && u < 0.67 && v > 0.8 && v < 0.84 ? 0.52 : 1;
+    const relief = (joint ? 1 : face) * reveal;
+    return mortar ? [1.18, 1.15, 1.08, 1, 0, relief] : [n, n, n, 1, 0, relief];
   });
 
   // clapboard rowhouse: narrow boards, tall two-over-two window with white trim
@@ -252,6 +278,7 @@ function makeTextureData() {
     if (inPanel && ((v > 0.3 && v < 0.6) || (v > 0.66 && v < 0.94))) return [0.86, 0.86, 0.86, 1];
     return [1, 1, 1, 1];
   });
+  paintElevations((name, sample) => paint(data, T[name], sample), glass);
   return data;
 }
 
@@ -266,33 +293,79 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
       sharedDouble = kitMaterial(renderer).clone();
       sharedDouble.side = THREE.DoubleSide;
       sharedDouble.onBeforeCompile = shared.onBeforeCompile;
-      sharedDouble.customProgramCacheKey = () => 'building-kit-1-double';
+      sharedDouble.customProgramCacheKey = () => 'building-kit-3-double';
     }
     return sharedDouble;
   }
   if (shared) return shared;
-  const tex = new THREE.DataArrayTexture(makeTextureData(), S, S, N_LAYERS);
-  tex.format = THREE.RGBAFormat;
-  tex.type = THREE.UnsignedByteType;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  if (renderer) tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  tex.needsUpdate = true;
-
+  const { colour, surface } = makeTextureData();
+  function arrayTexture(bytes, format) {
+    const tex = new THREE.DataArrayTexture(bytes, S, S, N_LAYERS);
+    tex.format = format;
+    tex.type = THREE.UnsignedByteType;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    if (renderer) tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    tex.needsUpdate = true;
+    return tex;
+  }
+  const tex = arrayTexture(colour, THREE.RGBAFormat);
+  const detail = arrayTexture(surface, THREE.RGFormat);
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.kitSurface = { value: detail };
     shader.uniforms.kitTex = { value: tex };
+    Object.assign(shader.uniforms, { lightsOn, litHome, litWork, glowGain, glowSat });
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec2 kitUv;\nattribute float kitTile;\nvarying vec2 vKitUv;\nflat varying float vKitTile;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKitUv = kitUv;\nvKitTile = kitTile;');
+      .replace('#include <common>', '#include <common>\nattribute vec2 kitUv;\nattribute float kitTile;\nvarying vec2 vKitUv;\nflat varying float vKitTile;\nflat varying float vKitSeed;')
+      // Match windowTile's stride, including storefront glass.
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvKitUv = kitUv;\nvKitTile = mod(kitTile, ${N_LAYERS}.0);\nvKitSeed = floor(kitTile / ${N_LAYERS}.0) * 131.0 + foot * 0.1;\nif (kitTile == ${LAMP_TILE}.0) { vKitTile = ${T.plain}.0; vKitSeed = -10000.; }`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray kitTex;\nvarying vec2 vKitUv;\nflat varying float vKitTile;')
-      .replace('#include <color_fragment>', '#include <color_fragment>\nvec4 kit = texture(kitTex, vec3(vKitUv, vKitTile));\ndiffuseColor.rgb = mix(kit.rgb, diffuseColor.rgb * kit.rgb, kit.a);');
+      .replace('#include <common>', `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray kitTex, kitSurface;\nvarying vec2 vKitUv;\nflat varying float vKitTile;\nflat varying float vKitSeed;\nuniform float lightsOn, litHome, litWork, glowSat;\nuniform vec3 glowGain;\n${glowGLSL}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 uvKit = vec3(vKitUv, vKitTile);
+        vec4 kit = texture(kitTex, uvKit);
+        vec2 surface = vec2(0., 1.);
+        float kitFw = 0.;
+        if (lightsOn > 0.001) kitFw = max(fwidth(vKitUv.x), fwidth(vKitUv.y)); // (same for every pixel: derivatives are fine here)
+        if (daylight > 0.5 || lightsOn > 0.001) surface = texture(kitSurface, uvKit).rg;
+        if (daylight > 0.5) {
+          if (vKitTile == ${T.brick}.0) kit.rgb = mix(kit.rgb, vec3(surface.g), kit.a);
+          // Suppress chalk-white trim while keeping glass distinct from paint.
+          kit.rgb *= mix(0.74, 1., kit.a);
+        }
+        diffuseColor.rgb = mix(kit.rgb, diffuseColor.rgb * kit.rgb, kit.a);`)
+      .replace('#include <opaque_fragment>', `
+        if (vKitSeed == -10000. && lightsOn > .001) {
+          outgoingLight += lightsOn * nightGlow(diffuseColor.rgb * vec3(1.1,.75,.45));
+        }
+        if (surface.r > 0.001) {
+          vec3 eye = normalize(vViewPosition);
+          vec3 reflected = inverseTransformDirection(reflect(-eye, normal), viewMatrix);
+          float grazing = 1. - abs(dot(normal, eye));
+          float sky = smoothstep(-0.1, 0.7, reflected.y);
+          vec3 pane = mix(vec3(0.014,0.032,0.048), vec3(0.115,0.245,0.365), sky);
+          pane += vec3(0.14,0.20,0.25) * grazing * grazing;
+          outgoingLight = mix(outgoingLight, pane * surface.g, surface.r);
+          if (lightsOn > 0.001) {
+            // night: a share of the windows lit, the same ones every time (a hash of the window's
+            // bay, storey and wall). Too small to pick out (far away): the average glow instead.
+            bool work = vKitTile == ${T.office}.0 || vKitTile == ${T.tower}.0 || vKitTile == ${T.frontage}.0;
+            vec2 cell = floor(vKitUv);
+            float h = fract(sin(dot(cell + vec2(vKitSeed * 0.0137, vKitSeed * 0.0071), vec2(12.9898, 78.233))) * 43758.5453);
+            float share = work ? litWork : litHome;
+            float lit = mix(step(h, share), share, smoothstep(0.15, 0.5, kitFw));
+            float tone = fract(h * 13.7);
+            vec3 warm = work ? mix(vec3(0.85, 0.9, 1.0), vec3(1.0, 0.8, 0.52), tone) : mix(vec3(1.0, 0.42, 0.12), vec3(1.0, 0.66, 0.32), tone);
+            outgoingLight = mix(outgoingLight, nightGlow(warm * (0.55 + 0.4 * fract(h * 71.3))), surface.r * lit);
+          }
+        }
+        #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'building-kit-1';
+  mat.customProgramCacheKey = () => 'building-kit-3';
   buildingLook(mat); // softer colours, shade at the wall foot (src/look.js)
   shared = mat;
   return mat;
@@ -429,7 +502,7 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash, roof: shape, rise, roofColour, houses, houseRoofs, lift = 0 }) {
+export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: shape, rise, roofColour, wallColour, wallTexture, houses, houseRoofs, lift = 0, roofBase = base }) {
   let st = STYLES[style] || STYLES.c;
   if (st.variants) {
     // pick a wall covering (brick veneer only on one-storey houses)
@@ -439,7 +512,10 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
     const v = vs.find((x) => (r -= x.weight) < 0) || vs[0];
     st = { ...st, wall: v.wall, walls: v.walls || st.walls };
   }
-  const wallHex = pick(st.walls, hash);
+  const plan = facade?.plan;
+  if (plan) st = { ...st, wall: T[plan.family], bay: plan.bay, floor: plan.floor,
+    cornice: [0.28 + (plan.seed % 4) * 0.09, 1.05 + ((plan.seed >>> 4) % 4) * 0.25] };
+  const wallHex = wallColour ?? plan?.colour ?? pick(st.walls, hash);
   const wall = toRGB(wallHex);
   const wall0 = wall; const wallDark0 = toRGB(wallHex, 0.72);
   // houses along one row (lot by lot): the first in the building's colour, the rest their own
@@ -470,7 +546,7 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
     for (const pc of pieces) {
       const hr = houseRoofs[pc.house];
       if (!hr) { parts = null; break; }
-      const hTop = base + Math.max(lift + 2, hr[2] / 10);
+      const hTop = roofBase + Math.max(lift + 2, hr[2] / 10);
       const r = hr[0] !== 'f' ? pitchedRoof(pc.ring, hr[0], { top: hTop, bottom, st, measured: true, riseM: hr[1] / 10 }) : null;
       parts.set(pc.house, part(r, hTop, pc));
     }
@@ -515,12 +591,22 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
         for (let k = 0; k <= cuts.length; k++) { if (eh) eh.push(edgeHouse[i]); ep.push(pt); }
       }
     }
+    let runNo = 0;
     for (const run of wallRuns(ring, eh)) {
+      // which windows are lit at night: a seed per stretch of wall, kept in the tile's high bits
+      const wallSeed = (hash >>> 5) + runNo++ * 7;
+      const wallTile = windowTile(wallTexture ?? st.wall, wallSeed);
       // whole windows along each straight stretch of wall, never across a corner; a stretch too
       // short for a whole window shows one squeezed in the middle, or plain wall
+      const wallTop = top - (cornice?.[1] || 0);
+      const band = plan && ring0 === outer && !ridge && !parts
+        ? streetBand(run, plan, bottom, wallTop, facade.nearest, facade.terrain) : null;
+      const fronts = band && sections(plan,band.bays);
+      if (band) shopfronts(b, T, toRGB, run, band, plan, facade.terrain, wallTop, facade.clearance);
       const k = run.len / st.bay;
       let u0 = 0; let du;
-      if (k >= 1) du = Math.round(k) / run.len;
+      if (band) du = band.bays / run.len;
+      else if (k >= 1) du = Math.round(k) / run.len;
       else if (k >= 0.55) { u0 = 0.5 - k / 2; du = 1 / st.bay; }
       else { u0 = PLAIN_U[0]; du = Math.min(k, PLAIN_U[1] - PLAIN_U[0]) / run.len; }
       let s0 = 0;
@@ -534,17 +620,34 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
         // each house along a row in its own paint
         const [wall, wallDark] = eh ? houseColours[eh[run.idx[k]]] : [wall0, wallDark0];
         const pt = ep ? ep[run.idx[k]] : whole;
+        // Align all panes to a continuous run. Stop the base at local street grade
+        // so deep foundations on King Street never repeat the ground-floor glass.
+        if (band) {
+          const strip = (lo, hi, v0, v1, tile, lower, upper) => {
+            const n = b.nv;
+            b.vert(p[0], lo, p[1], lower, wa, v0, tile);
+            b.vert(q[0], lo, q[1], lower, wb, v0, tile);
+            b.vert(q[0], hi, q[1], upper, wb, v1, tile);
+            b.vert(p[0], hi, p[1], upper, wa, v1, tile);
+            b.tri(n, n + 1, n + 2);
+            b.tri(n, n + 2, n + 3);
+          };
+          if (band.grade > bottom) strip(bottom, band.grade, 0, 1, T.plain, wallDark, wallDark);
+          strip(band.grade, band.split, 1, 0, windowTile(T.frontage,wallSeed), wallDark, wall);
+          upperStoreys(b,T,toRGB,fronts,p,q,wa,wb,band,wallTop,facade.clearance, tile=>windowTile(tile,wallSeed));
+          continue;
+        }
         const v = pt.v;
         const yp = pt.y(p); const yq = pt.y(q);
-        const yTop = Math.min(pt.eave, yp, yq);
+        const yTop = plan && cornice ? wallTop : Math.min(pt.eave, yp, yq);
         let s = b.nv;
-        b.vert(p[0], bottom, p[1], wallDark, wa, v(bottom), st.wall);
-        b.vert(q[0], bottom, q[1], wallDark, wb, v(bottom), st.wall);
-        b.vert(q[0], yTop, q[1], wall, wb, v(yTop), st.wall);
-        b.vert(p[0], yTop, p[1], wall, wa, v(yTop), st.wall);
+        b.vert(p[0], bottom, p[1], wallDark, wa, v(bottom), wallTile);
+        b.vert(q[0], bottom, q[1], wallDark, wb, v(bottom), wallTile);
+        b.vert(q[0], yTop, q[1], wall, wb, v(yTop), wallTile);
+        b.vert(p[0], yTop, p[1], wall, wa, v(yTop), wallTile);
         b.tri(s, s + 1, s + 2);
         b.tri(s, s + 2, s + 3);
-        if (yp > yTop + 0.01 || yq > yTop + 0.01) {
+        if (!plan && (yp > yTop + 0.01 || yq > yTop + 0.01)) {
           // gable: the wall above the eaves, in a plain strip of the texture (no window there
           // to be cut by the slope)
           const ga = PLAIN_U[0] + (PLAIN_U[1] - PLAIN_U[0]) * ((s0 - len) / run.len);
@@ -577,7 +680,7 @@ export function addKitBuilding(b, outer, holes, { bottom, top, base, style, hash
       }
     }
   } else if (ridge) addPitchedRoof(b, outer, ridge, roof, roofTile);
-  else if (cornice) addRoofBlock(b, outer, holes, { top, cornice, st, th: hash, roof, style });
+  else if (cornice) addRoofBlock(b, outer, holes, { top, cornice, st, th: hash, roof, style, plan });
   else addFlatRoof(b, outer, holes, { top, roof, st, style });
 
   return { eave, floorH, wall, wallHex };
@@ -643,7 +746,7 @@ export function addPartyWall(b, p, q, own, other, rgb, tile) {
 // a flat roof with a cornice (or a commercial parapet) is one block: the roof slab sits on the
 // walls, a little wider than them, its sides painted as the fascia. Nothing to line up between a
 // border and the roof, so no seams.
-function addRoofBlock(b, outer, holes, { top, cornice, st, th, roof, style }) {
+function addRoofBlock(b, outer, holes, { top, cornice, st, th, roof, style, plan }) {
   const [out, h] = cornice;
   const trim = toRGB(pick(st.trim, th >>> 4));
   const trimDark = toRGB(pick(st.trim, th >>> 4), 0.55);
@@ -660,20 +763,41 @@ function addRoofBlock(b, outer, holes, { top, cornice, st, th, roof, style }) {
     if (m > 2.5) { mx *= 2.5 / m; mz *= 2.5 / m; }
     off.push([p[0] + mx * out, p[1] + mz * out]);
   }
+  // Keep the surveyed high point. Set the roof membrane below the parapet.
+  const seat = plan && !holes.length && roofSeat(outer);
+  const deck = seat ? top - h - (plan.family === 'tower' ? 0.85 : 0.2) : top;
+  const lip = seat ? top - (plan.family==='tower'?0.35:0.69) * h : top;
   const y0 = top - h;
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
     const p = outer[i]; const q = outer[j]; const P = off[i]; const Q = off[j];
     if (Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.05) continue;
     const u = Math.hypot(Q[0] - P[0], Q[1] - P[1]) / 0.6;
+    if (seat) {
+      const k = b.nv;
+      b.vert(p[0], deck, p[1], trimDark, 0, 0, T.plain);
+      b.vert(q[0], deck, q[1], trimDark, 1, 0, T.plain);
+      b.vert(q[0], lip, q[1], trim, 1, 1, T.plain);
+      b.vert(p[0], lip, p[1], trim, 0, 1, T.plain);
+      b.vert(P[0], lip, P[1], trim, 0, 0, T.plain);
+      b.vert(Q[0], lip, Q[1], trim, 1, 0, T.plain);
+      b.tri(k,k+2,k+1); b.tri(k,k+3,k+2);
+      b.tri(k+4,k+5,k+2); b.tri(k+4,k+2,k+3);
+      if (plan.family!=='tower') parapet(b,T,P,Q,p,q,lip,top,trim,trimDark,plan.seed+i);
+    }
     let s = b.nv; // fascia
     b.vert(P[0], y0, P[1], trim, 0, 0, T.plain); b.vert(Q[0], y0, Q[1], trim, u, 0, T.plain);
-    b.vert(Q[0], top, Q[1], trim, u, 1, T.plain); b.vert(P[0], top, P[1], trim, 0, 1, T.plain);
+    b.vert(Q[0], lip, Q[1], trim, u, 1, T.plain); b.vert(P[0], lip, P[1], trim, 0, 1, T.plain);
     b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
     s = b.nv; // underside of the overhang
     b.vert(p[0], y0, p[1], trimDark, 0, 0, T.plain); b.vert(q[0], y0, q[1], trimDark, u, 0, T.plain);
     b.vert(Q[0], y0, Q[1], trimDark, u, 1, T.plain); b.vert(P[0], y0, P[1], trimDark, 0, 1, T.plain);
     b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2);
+  }
+  if (seat) {
+    addFlatRoof(b, outer, holes, { top: deck, roof, st, style });
+    roofPlant(b, T, toRGB, seat, deck, top, plan.seed);
+    return;
   }
   // the slab's top is the roof (over the wider outline, unless offsetting tangled it)
   const ok = Math.sign(signedArea(off)) === Math.sign(signedArea(outer)) && Math.abs(signedArea(off)) >= Math.abs(signedArea(outer));

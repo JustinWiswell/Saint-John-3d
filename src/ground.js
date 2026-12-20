@@ -1,3 +1,4 @@
+import {grade} from './street-fit.js';
 // The shape of the ground: real heights from lidar (public/data/terrain.json, made at build time
 // by scripts/terrain.mjs), shared by everything that stands on it.
 //
@@ -12,6 +13,9 @@ import { fetchOnce } from './prefetch.js';
 import * as THREE from 'three';
 import { SUN } from './look.js';
 import { blocks, eachStored, fillCoarse, storedCount } from './terrain-tiers.js';
+import { TILE, PER, tileDims, fineFlips, patchHeight } from './terrain-fine.js';
+
+const FINE_TRIS = 2 * (2 * TILE) * (2 * TILE); // triangles in a 10 m patch
 
 const DECK_CELL = 40;
 const RAMP = 0.07; // steepest climb onto a bridge (7 %)
@@ -21,13 +25,29 @@ const RAMP = 0.07; // steepest climb onto a bridge (7 %)
  * networks that turn away "binary" files still let it through) or an older terrain.bin.
  */
 async function heightsFrom(res, url) {
-  if (!/\.json(\?|$)/.test(url)) return new Int16Array(await res.arrayBuffer());
+  if (!/\.json(\?|$)/.test(url)) return { raw: new Int16Array(await res.arrayBuffer()) };
   const j = await res.json();
-  const s = atob(j.i16);
-  const bytes = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
-  if (j.format === 'int16-delta-split-base64') {
-    // change from the previous height, low bytes then high bytes (encodeHeightsDeltaJson)
+  // the 10 m ground on steep land (src/terrain-fine.js), if the file has it
+  let fine = null;
+  if (j.fine?.i16) {
+    const tiles = Int32Array.from(j.fine.tiles);
+    for (let k = 1; k < tiles.length; k++) tiles[k] += tiles[k - 1];
+    fine = { tile: j.fine.tile, tiles, raw: int16From(j.fine.i16, 'int16-delta-split-base64') };
+  }
+  return { raw: int16From(j.i16, j.format), fine };
+}
+
+/** Int16 values from base64 text: plain little-endian, or delta-split (encodeHeightsDeltaJson). */
+function int16From(b64, format) {
+  let bytes;
+  if (Uint8Array.fromBase64) bytes = Uint8Array.fromBase64(b64); // built in (Safari 18.2+), much faster
+  else {
+    const s = atob(b64);
+    bytes = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+  }
+  if (format === 'int16-delta-split-base64') {
+    // change from the previous height, low bytes then high bytes
     const n = bytes.length >> 1;
     const out = new Int16Array(n);
     let v = 0;
@@ -50,7 +70,7 @@ export const ground = {
   async load(url, meta) {
     const res = await fetchOnce(url);
     if (!res.ok) throw new Error(`terrain ${res.status}`);
-    const raw = await heightsFrom(res, url);
+    const { raw, fine } = await heightsFrom(res, url);
     const { nx, nz } = meta;
     const k = meta.scale || 0.1;
     const h = new Float32Array(nx * nz);
@@ -77,12 +97,37 @@ export const ground = {
     // coarse blocks are drawn without shore diagonals: their cells stay split the usual way
     if (steps) for (const b of blocks(nx, nz, meta.block)) if (steps[b.k] > 1) for (let j = b.bj; j < b.j1; j++) flip.fill(0, j * nx + b.bi, j * nx + b.i1);
     Object.assign(this, { x0: meta.x0, z0: meta.z0, cell: meta.cell, nx, nz, h, seabed, flip, steps, block: meta.block, outside, ready: true });
+    this.fine = null;
+    if (fine && fine.tile === TILE && fine.raw.length === fine.tiles.length * PER) {
+      // 10 m patches on steep land: which 20 m cell is in which patch, and their heights
+      const n = fine.tiles.length;
+      const vals = new Float32Array(fine.raw.length);
+      for (let i = 0; i < vals.length; i++) vals[i] = fine.raw[i] * k;
+      const { tnx, tnz } = tileDims(nx, nz);
+      const tileOf = new Int32Array(tnx * tnz).fill(-1);
+      for (let p = 0; p < n; p++) tileOf[fine.tiles[p]] = p;
+      this.fine = { n, tiles: fine.tiles, vals, flips: fineFlips(vals, n), tnx, tnz, tileOf };
+    }
+  },
+
+  /** The 10 m patch covering 20 m grid cell (i, j), or -1. */
+  patchOf(i, j) {
+    const f = this.fine;
+    if (!f) return -1;
+    const ti = (i / TILE) | 0; const tj = (j / TILE) | 0;
+    return ti < f.tnx && tj < f.tnz ? f.tileOf[tj * f.tnx + ti] : -1;
+  },
+
+  /** Ground height inside 10 m patch p, at grid coordinates (fx, fz) of the 20 m grid. */
+  fineAt(p, fx, fz, out = null) {
+    const t = this.fine.tiles[p];
+    const ti = t % this.fine.tnx; const tj = (t - ti) / this.fine.tnx;
+    return patchHeight(this.fine.vals, this.fine.flips, p, (fx - ti * TILE) * 2, (fz - tj * TILE) * 2, out);
   },
 
   /** Ground height at (x, z), on the same triangles the ground mesh draws. */
   heightAt(x, z) {
     if (!this.ready) return 0;
-    if (this.levels.length) { const y = this.levelAt(x, z); if (y != null) return y; }
     const { nx, nz, cell, h } = this;
     let fx = (x - this.x0) / cell;
     let fz = (z - this.z0) / cell;
@@ -93,6 +138,11 @@ export const ground = {
     const u = fx - i;
     const v = fz - j;
     const o = j * nx + i;
+    // level paved areas (the terminal deck), only looked for in the grid cells they touch
+    if (this.levelCell?.[o]) { const y = this.levelAt(x, z); if (y != null) return y; }
+    // steep land: the 10 m patch
+    const p = this.fine ? this.patchOf(i, j) : -1;
+    if (p >= 0) return this.fineAt(p, fx, fz);
     const h00 = h[o];
     const h11 = h[o + nx + 1];
     // each cell is split along its (0,0)-(1,1) diagonal, or (1,0)-(0,1) on some shore cells
@@ -103,6 +153,91 @@ export const ground = {
     }
     if (u >= v) return h00 + u * (h[o + 1] - h00) + v * (h11 - h[o + 1]);
     return h00 + v * (h[o + nx] - h00) + u * (h11 - h[o + nx]);
+  },
+
+  /**
+   * world.js raiseAbove's work, done here where the grid is at hand: for each triangle (idx into
+   * pos, x/y/z), how far its corners must go up so that every sample point W (barycentric u, v)
+   * is at least `clear` above the ground. Returns the lift per corner (Float32Array of nv).
+   * Same result as sampling heightAt() at every point, only faster: most triangles of a road or
+   * park lie inside one triangle of the ground, where the ground is flat, so the gap is linear
+   * across the triangle and the samples follow from the three corners alone.
+   */
+  liftOver(pos, idx, ni, nv, clear, W, v0 = 0) {
+    // v0: idx only uses corners from v0 on (the ones before were lifted already)
+    const up = new Float32Array(nv);
+    if (!this.ready) return up;
+    const { nx, nz, cell, h, flip, levelCell, x0, z0, fine } = this;
+    const fo = { tri: 0 };
+    const maxX = nx - 1.0001; const maxZ = nz - 1.0001;
+    const nw = W.length;
+    const wu = new Float64Array(nw); const wv = new Float64Array(nw);
+    for (let k = 0; k < nw; k++) { wu[k] = W[k][0]; wv[k] = W[k][1]; }
+    // ground under one point: height, and which ground triangle (-1 if a level area or off the grid)
+    let tri = -1;
+    const hAt = (x, z) => {
+      let fx = (x - x0) / cell;
+      let fz = (z - z0) / cell;
+      let edge = false;
+      if (fx < 0) { fx = 0; edge = true; } else if (fx > maxX) { fx = maxX; edge = true; }
+      if (fz < 0) { fz = 0; edge = true; } else if (fz > maxZ) { fz = maxZ; edge = true; }
+      const i = Math.floor(fx); const j = Math.floor(fz);
+      const u = fx - i; const v = fz - j;
+      const o = j * nx + i;
+      if (levelCell?.[o]) { tri = -1; const y = this.levelAt(x, z); if (y != null) return y; }
+      const p = fine ? this.patchOf(i, j) : -1;
+      if (p >= 0) {
+        const y = this.fineAt(p, fx, fz, fo);
+        // patch triangles numbered after the 20 m grid's
+        tri = edge ? -1 : 2 * nx * nz + p * FINE_TRIS + fo.tri;
+        return y;
+      }
+      const h00 = h[o];
+      const h11 = h[o + nx + 1];
+      if (flip?.[o]) {
+        const h10 = h[o + 1]; const h01 = h[o + nx];
+        if (u + v <= 1) { tri = edge || levelCell?.[o] ? -1 : o * 2; return h00 + u * (h10 - h00) + v * (h01 - h00); }
+        tri = edge || levelCell?.[o] ? -1 : o * 2 + 1;
+        return h11 + (1 - u) * (h01 - h11) + (1 - v) * (h10 - h11);
+      }
+      if (u >= v) { tri = edge || levelCell?.[o] ? -1 : o * 2; return h00 + u * (h[o + 1] - h00) + v * (h11 - h[o + 1]); }
+      tri = edge || levelCell?.[o] ? -1 : o * 2 + 1;
+      return h00 + v * (h[o + nx] - h00) + u * (h11 - h[o + nx]);
+    };
+    // each corner's gap once (corners are shared by several triangles)
+    const gap = new Float64Array(nv);
+    const tris = new Int32Array(nv);
+    for (let k = v0; k < nv; k++) { gap[k] = hAt(pos[k * 3], pos[k * 3 + 2]) + clear - pos[k * 3 + 1]; tris[k] = tri; }
+    for (let t = 0; t < ni; t += 3) {
+      const ka = idx[t]; const kb = idx[t + 1]; const kc = idx[t + 2];
+      const a = ka * 3; const b = kb * 3; const c = kc * 3;
+      let excess = 0;
+      const ea = gap[ka]; const eb = gap[kb]; const ec = gap[kc];
+      const ta = tris[ka]; const tb = tris[kb]; const tc = tris[kc];
+      if (ta >= 0 && ta === tb && ta === tc) {
+        // one flat piece of ground under the whole triangle: the gap is linear
+        for (let k = 0; k < nw; k++) {
+          const u = wu[k]; const v = wv[k];
+          const e = ea * (1 - u - v) + eb * u + ec * v;
+          if (e > excess) excess = e;
+        }
+      } else {
+        const ax = pos[a]; const ay = pos[a + 1]; const az = pos[a + 2];
+        const bx = pos[b]; const by = pos[b + 1]; const bz = pos[b + 2];
+        const cx = pos[c]; const cy = pos[c + 1]; const cz = pos[c + 2];
+        for (let k = 0; k < nw; k++) {
+          const u = wu[k]; const v = wv[k]; const w = 1 - u - v;
+          const e = hAt(ax * w + bx * u + cx * v, az * w + bz * u + cz * v) + clear - (ay * w + by * u + cy * v);
+          if (e > excess) excess = e;
+        }
+      }
+      if (excess > 0) {
+        if (up[ka] < excess) up[ka] = excess;
+        if (up[kb] < excess) up[kb] = excess;
+        if (up[kc] < excess) up[kc] = excess;
+      }
+    }
+    return up;
   },
 
   /**
@@ -117,7 +252,8 @@ export const ground = {
   addLevelAreas(areas) {
     if (!this.ready) return [];
     const { nx, nz, cell, h } = this;
-    const out = [];
+    // first every area's outline and grid window, so each can tell where the others are
+    const list = [];
     for (const a of areas) {
       const pts = a.pts;
       if (!pts || pts.length < 3) continue;
@@ -127,6 +263,20 @@ export const ground = {
       const i1 = Math.min(nx - 1, Math.ceil((box[2] - this.x0) / cell) + 2);
       const j0 = Math.max(0, Math.floor((box[1] - this.z0) / cell) - 2);
       const j1 = Math.min(nz - 1, Math.ceil((box[3] - this.z0) / cell) + 2);
+      list.push({ a, pts, box, i0, i1, j0, j1 });
+    }
+    // which area a grid point lies in (neighbouring waterfront decks meet each other)
+    const inside = (i, j) => {
+      const x = this.x0 + i * cell; const z = this.z0 + j * cell;
+      for (const L of list) {
+        const b = L.box;
+        if (x >= b[0] && x <= b[2] && z >= b[1] && z <= b[3] && pointInRing(L.pts, x, z)) return L;
+      }
+      return null;
+    };
+    // 1. each area's level, and the ground inside set to it
+    for (const L of list) {
+      const { a, pts, i0, i1, j0, j1 } = L;
       let y = a.level;
       if (y == null) {
         const dry = [];
@@ -137,26 +287,34 @@ export const ground = {
         dry.sort((p, q) => p - q);
         y = dry.length ? Math.round(dry[Math.floor(dry.length / 2)] * 10) / 10 : 5;
       }
+      L.y = y;
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (pointInRing(pts, this.x0 + i * cell, this.z0 + j * cell)) h[j * nx + i] = y;
+    }
+    // 2. ground just outside an area is never left above it, so no slope of the old ground pokes
+    // up through the edge of the deck (nor the ground under a higher deck beside it: hidden there)
+    for (const L of list) {
+      const { pts, y, i0, i1, j0, j1 } = L;
       for (let j = j0; j <= j1; j++) {
         for (let i = i0; i <= i1; i++) {
-          const x = this.x0 + i * cell;
-          const z = this.z0 + j * cell;
           const o = j * nx + i;
-          if (pointInRing(pts, x, z)) h[o] = y;
-          else if (h[o] > y && distToRing(pts, x, z) < cell * 1.5) h[o] = y;
+          if (h[o] > y && inside(i, j) !== L && distToRing(pts, this.x0 + i * cell, this.z0 + j * cell) < cell * 1.5) h[o] = y;
         }
       }
+    }
+    const sea = this.seabed;
+    const out = [];
+    for (const L of list) {
+      const { a, pts, box, y, i0, i1, j0, j1 } = L;
       // Old banks left outside the quay line (the lidar is older than the quay): ground just
       // outside the deck, well below it and beside the seabed, becomes seabed too, so the water
-      // comes right up to the quay wall.
-      const sea = this.seabed;
+      // comes right up to the quay wall. Only low shore (below 3 m): higher ground beside a deck
+      // is land behind it (a narrow waterfront deck has the town right behind it), never harbour.
       if (sea) {
         const bank = [];
         for (let j = j0; j <= j1; j++) {
           for (let i = i0; i <= i1; i++) {
             const o = j * nx + i;
-            const x = this.x0 + i * cell; const z = this.z0 + j * cell;
-            if (sea[o] || h[o] > y - 1 || pointInRing(pts, x, z) || distToRing(pts, x, z) > cell * 1.5) continue;
+            if (sea[o] || h[o] > Math.min(y - 1, 3) || inside(i, j) || distToRing(pts, this.x0 + i * cell, this.z0 + j * cell) > cell * 1.5) continue;
             let low = Infinity;
             for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
               const q = (j + b) * nx + i + a;
@@ -169,25 +327,33 @@ export const ground = {
       }
       // On the water side, the ground just inside the edge drops to the seabed beside it, so the
       // slope from the deck down to the harbour floor is hidden under the deck and the quay wall
-      // stands straight down into the water (no grassy bank bulging out below the edge).
+      // stands straight down into the water (no grassy or muddy bank bulging out below the edge).
+      // Not where the point also has open land right behind it (a narrow waterfront strip):
+      // dropping it would open a ditch between the deck and the town. Points under another deck
+      // count as neither.
       const drop = [];
+      const yf = Math.fround(y); // the grid holds 32-bit floats
       for (let j = j0; j <= j1; j++) {
         for (let i = i0; i <= i1; i++) {
           const o = j * nx + i;
-          if (h[o] !== y || !pointInRing(pts, this.x0 + i * cell, this.z0 + j * cell)) continue;
-          let low = y;
+          if (h[o] > yf || inside(i, j) !== L) continue;
+          let low = h[o];
+          let land = false;
           for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
             const ii = i + a; const jj = j + b;
-            if (ii < 0 || jj < 0 || ii >= nx || jj >= nz) continue;
+            if (ii < 0 || jj < 0 || ii >= nx || jj >= nz || inside(ii, jj)) continue;
             const q = jj * nx + ii;
-            if (this.seabed?.[q] && h[q] < low && !pointInRing(pts, this.x0 + ii * cell, this.z0 + jj * cell)) low = h[q];
+            if (sea?.[q]) { if (h[q] < low) low = h[q]; } else if (h[q] > y - 2) land = true;
           }
-          if (low < y) drop.push([o, low]);
+          if (low < h[o] && !land) drop.push([o, low]);
         }
       }
       for (const [o, low] of drop) h[o] = low;
-      const area = { name: a.name, pts, y, box };
+      const area = { name: a.name, pts, y, box, boardwalk: a.boardwalk };
       this.levels.push(area);
+      // grid cells a level area touches: heightAt looks for level areas only there
+      if (!this.levelCell) this.levelCell = new Uint8Array(nx * nz);
+      for (let j = j0; j <= j1; j++) this.levelCell.fill(1, j * nx + i0, j * nx + i1 + 1);
       out.push(area);
     }
     return out;
@@ -382,6 +548,36 @@ export const ground = {
   },
 
   /**
+   * The nearest point of a road deck's centre line within reach m of (x, z), at a height within
+   * tol m of near: { id, x, z, y, hw, d, dx, dz (its direction), ox, oz }; accept(segment): a filter (d: distance from it, o: unit vector towards (x, z)),
+   * or null. For a route that has slipped off the side of the ramp it is on (route-fit.js).
+   */
+  deckNear(x, z, near, reach = 20, tol = 2.5, prefer = null, accept = null) {
+    let best = null;
+    let bestD = Infinity;
+    const g = DECK_CELL;
+    for (let a = Math.floor((x - reach) / g); a <= Math.floor((x + reach) / g); a++) {
+      for (let b = Math.floor((z - reach) / g); b <= Math.floor((z + reach) / g); b++) {
+        for (const s of this.decks.get(`${a},${b}`) || []) {
+          if (s.kind !== 'road' || (accept && !accept(s))) continue;
+          const dx = s.bx - s.ax; const dz = s.bz - s.az;
+          const l2 = dx * dx + dz * dz || 1e-9;
+          const t = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / l2));
+          const px = s.ax + dx * t; const pz = s.az + dz * t;
+          const d = Math.hypot(x - px, z - pz);
+          const score = d + (prefer != null && s.id !== prefer ? 6 : 0); // stay on the same deck
+          if (score >= bestD || d >= reach) continue;
+          const y = s.ay + (s.by - s.ay) * t;
+          if (Math.abs(y - near) > tol) continue;
+          bestD = score;
+          best = { id: s.id, x: px, z: pz, y, hw: s.hw, d, dx: dx / Math.sqrt(l2), dz: dz / Math.sqrt(l2), ox: d > 1e-6 ? (x - px) / d : 0, oz: d > 1e-6 ? (z - pz) / d : 0 };
+        }
+      }
+    }
+    return best;
+  },
+
+  /**
    * Height of the road surface at (x, z): a bridge deck (near a height, see deckAt), else the
    * ground. A deck is never under the ground: where a bridge comes down onto its approach road
    * the deck can sit a few cm below the ground beside its end, and the car would drop into it.
@@ -389,7 +585,7 @@ export const ground = {
    * meets the road, never straight up onto one passing a few metres over the street it is on.
    */
   roadY(x, z, near = null) {
-    const g = this.heightAt(x, z);
+    const g = this.ready ? grade(this,x,z)+0.15 : this.heightAt(x,z);
     const d = this.decks.size ? this.deckAt(x, z, 'road', near, 2) : null;
     return d != null && d > g ? d : g;
   },

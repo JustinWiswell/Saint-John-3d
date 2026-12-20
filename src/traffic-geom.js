@@ -79,7 +79,7 @@ export function glowTexture() {
   glowTex = new THREE.CanvasTexture(c);
   return glowTex;
 }
-export const glowMaterial = () => onGround(new THREE.MeshBasicMaterial({
+export const glowMaterial = () => onGround(new THREE.MeshBasicMaterial({ toneMapped: false,
   color: GLOW, map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.9,
 }));
 export const flatQuad = () => {

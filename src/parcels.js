@@ -1,10 +1,11 @@
 // Property lines on the ground, and lookup of the property under a tap.
-import { fetchOnce } from './prefetch.js';
-import { unpack } from './packed.js';
+import { loadParcels } from './parcel-loader.js';
+import { compactShapes } from './packed.js';
 import * as THREE from 'three';
+import { gpuOnly } from './gpu-only.js';
 import { ground, onGround } from './ground.js';
 
-const LINE_STEP = 12; // metres: lot lines are split this finely so they follow the hills
+const LINE_STEP = 20; // metres: lot lines are split this finely so they follow the hills (the ground's own grid step)
 export const onLot = (x, z) => ground.heightAt(x, z) + 0.3;
 
 const CELL = 500; // decimetres (50 m) per index cell
@@ -19,11 +20,23 @@ export class ParcelLayer {
   }
 
   async load(url) {
-    const res = await fetchOnce(url);
-    if (!res.ok) throw new Error(`Property data not found (${res.status})`);
-    const data = unpack(await res.json());
+    const {data:raw,...report}=await loadParcels(url);
+    this.downloadReport=report;
+    const data=compactShapes(raw,['parcels']);
     this.data = data;
-    const pos = [];
+    // straight into a typed array of exactly the right size (counted first): growing one, or a
+    // plain array, held two or three copies at once, enough to tip an iPhone over
+    const stepsOf = (ax, az, bx, bz) => (ground.ready ? Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / LINE_STEP)) : 1);
+    let total = 0;
+    for (const p of data.parcels) {
+      const pts = p.p; const n = pts.length / 2;
+      for (let k = 0; k < n; k++) {
+        const j = (k + 1) % n;
+        total += stepsOf(pts[k * 2] / 10, -pts[k * 2 + 1] / 10, pts[j * 2] / 10, -pts[j * 2 + 1] / 10);
+      }
+    }
+    let pos = new Float32Array(total * 6);
+    let n6 = 0;
     data.parcels.forEach((p, i) => {
       const pts = p.p;
       let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
@@ -33,12 +46,12 @@ export class ParcelLayer {
         const j = (k + 1) % n;
         const ax = x / 10; const az = -y / 10;
         const bx = pts[j * 2] / 10; const bz = -pts[j * 2 + 1] / 10;
-        const steps = ground.ready ? Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / LINE_STEP)) : 1;
+        const steps = stepsOf(ax, az, bx, bz);
         let px = ax; let pz = az; let py = onLot(ax, az);
         for (let s = 1; s <= steps; s++) {
           const qx = ax + ((bx - ax) * s) / steps; const qz = az + ((bz - az) * s) / steps;
           const qy = onLot(qx, qz);
-          pos.push(px, py, pz, qx, qy, qz);
+          pos[n6++] = px; pos[n6++] = py; pos[n6++] = pz; pos[n6++] = qx; pos[n6++] = qy; pos[n6++] = qz;
           px = qx; pz = qz; py = qy;
         }
         if (x < minX) minX = x; if (x > maxX) maxX = x;
@@ -59,8 +72,9 @@ export class ParcelLayer {
       this.unitGrid.get(k).push(u);
     }
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    this.lines = new THREE.LineSegments(geo, onGround(new THREE.LineBasicMaterial({ color: 0xfff3c4 })));
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    pos = null;
+    this.lines = new THREE.LineSegments(gpuOnly(geo), onGround(new THREE.LineBasicMaterial({ color: 0xfff3c4 })));
     this.lines.visible = this.visible;
     this.scene.add(this.lines);
 
@@ -114,7 +128,7 @@ export class ParcelLayer {
     lotFill(shape, pos);
     const fill = new THREE.BufferGeometry();
     fill.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    this.highlight.add(new THREE.Mesh(fill, onGround(new THREE.MeshBasicMaterial({
+    this.highlight.add(new THREE.Mesh(fill, onGround(new THREE.MeshBasicMaterial({ toneMapped: false,
       color: 0xff2bd6, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
     }))));
     this.lot = new Sparkle(this.highlight, shape, onLot);
@@ -205,7 +219,7 @@ export class Sparkle {
     }
     this.shape = shape;
     this.glowWidth = 0; // rebuilt for the current zoom in update()
-    this.glow = new THREE.Mesh(new THREE.BufferGeometry(), onGround(new THREE.MeshBasicMaterial({
+    this.glow = new THREE.Mesh(new THREE.BufferGeometry(), onGround(new THREE.MeshBasicMaterial({ toneMapped: false,
       vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
     })));
     group.add(this.glow);
@@ -230,7 +244,7 @@ export class Sparkle {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(count * 3), 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(count * 4), 4));
-    this.points = new THREE.Points(geo, new THREE.PointsMaterial({
+    this.points = new THREE.Points(geo, new THREE.PointsMaterial({ toneMapped: false,
       map: sparkTexture(), size: 2, sizeAttenuation: true, vertexColors: true, transparent: true,
       depthWrite: false, blending: THREE.AdditiveBlending,
     }));

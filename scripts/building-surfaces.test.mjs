@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ShaderLib, RGFormat } from 'three';
+import { T, windowTile, makeTextureData, kitMaterial } from '../src/building-kit.js';
+import { daylight } from '../src/fundy.js';
+
+test('surface maps are deterministic, aligned and distinguish glazing from trim', () => {
+  const maps = makeTextureData();
+  assert.deepEqual(makeTextureData(), maps);
+  const { surface, colour, size } = maps;
+  assert.equal(surface.length, Object.keys(T).length * size * size * 2);
+  assert.equal(surface.length * 2, colour.length);
+  assert.ok(surface.byteLength * 4 / 3 < 0.55 * 1024 ** 2);
+  // Probe the same normalized points regardless of texture resolution.
+  const texel = n => Math.floor((n+0.5)*size/128);
+  const at = (tile, x, y) => (tile * size * size + texel(y) * size + texel(x)) * 2;
+  const pane = at(T.brick, 55, 45);
+  assert.equal(surface[pane], 255);
+  assert.equal(surface[at(T.brick, 64, 45)], 0);
+  assert.equal(surface[at(T.brick, 55, 23)], 0);
+  assert.ok(surface[at(T.brick, 55, 29) + 1] < surface[pane + 1]);
+  for (const tile of [T.flat, T.ribs, T.shingle, T.metal]) {
+    for (let i = at(tile, 0, 0); i < at(tile + 1, 0, 0); i += 2) assert.equal(surface[i], 0);
+  }
+});
+
+test('close details and buildings share both arrays and the daylight switch', () => {
+  const shaders = [false, true].map(doubleSided => {
+    const { vertexShader, fragmentShader } = ShaderLib.lambert;
+    const shader = { vertexShader, fragmentShader, uniforms: {} };
+    kitMaterial(null, { doubleSided }).onBeforeCompile(shader);
+    assert.equal(shader.uniforms.daylight, daylight);
+    assert.equal(shader.uniforms.kitSurface.value.format, RGFormat);
+    assert.match(shader.fragmentShader, /texture\(kitSurface/);
+    assert.match(shader.fragmentShader, /pane \* surface.g/);
+    return shader;
+  });
+  for (const key of ['kitTex','kitSurface']) assert.equal(shaders[0].uniforms[key].value, shaders[1].uniforms[key].value);
+});
+
+test('night seeds round-trip every wall layer and storefront in one byte', () => {
+  const count = Object.keys(T).length;
+  for (const tile of Object.values(T)) {
+    const patterns = new Set();
+    for (let i = 0; i < 128; i++) {
+      const packed = windowTile(tile,i);
+      assert.ok(packed>=0 && packed<=255);
+      assert.equal(packed % count,tile);
+      patterns.add(Math.floor(packed/count));
+    }
+    assert.equal(patterns.size,Math.floor(256/count));
+  }
+  const {vertexShader,fragmentShader}=ShaderLib.lambert;
+  const shader={vertexShader,fragmentShader,uniforms:{}};
+  kitMaterial(null).onBeforeCompile(shader);
+  assert.ok(shader.vertexShader.includes(`mod(kitTile, ${count}.0)`));
+  assert.ok(shader.vertexShader.includes(`floor(kitTile / ${count}.0)`));
+});
