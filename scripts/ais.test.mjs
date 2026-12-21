@@ -142,3 +142,32 @@ test('week log: the clock can go back to its start, and a day is fetched when th
     assert.equal(fetched.length, 2, 'each day fetched once');
   } finally { globalThis.fetch = realFetch; }
 });
+
+test('aisStays: each time a ship lay still, when it got going again, and if its arrival was heard', async () => {
+  const { aisStays } = await import('../src/ais.js');
+  const M = 60e3;
+  const a = [];
+  // already lying at its berth when the track starts, sails after 2 h, anchors out in the bay for
+  // 3 h (one 0.8 kn GPS wobble in the middle), then heads off
+  for (let t = 0; t <= 120; t += 5) a.push({ t: t * M, x: 0, z: 0, sog: 0 });
+  for (let t = 125; t <= 160; t += 5) a.push({ t: t * M, x: (t - 120) * 40, z: 0, sog: 8 });
+  for (let t = 165; t <= 345; t += 5) a.push({ t: t * M, x: 1600 + (t === 250 ? 8 : 0), z: 0, sog: t === 250 ? 0.8 : 0.1 });
+  for (let t = 350; t <= 380; t += 5) a.push({ t: t * M, x: 1600 + (t - 345) * 40, z: 0, sog: 9 });
+  const s = aisStays(a);
+  assert.equal(s.length, 2);
+  assert.deepEqual([s[0].seen, s[0].left], [false, 125 * M]);
+  assert.deepEqual([s[1].seen, s[1].stopped, s[1].left], [true, 165 * M, 350 * M]);
+  assert.ok(Math.abs(s[1].x - 1600) < 10);
+  // a short stop (under 45 minutes) isn't a stay
+  assert.equal(aisStays(a.slice(0, 5)).length, 0);
+  // the radio quiet for a day at the berth: still one stay, no second arrival
+  const q = [{ t: 0, x: -900, z: 0, sog: 9 }, ...[10, 30, 50, 60 * 26, 60 * 26 + 20, 60 * 26 + 60].map((t) => ({ t: t * M, x: 0, z: 0, sog: 0 })), { t: 60 * 27 * M, x: 500, z: 0, sog: 9 }];
+  const one = aisStays(q);
+  assert.equal(one.length, 1);
+  assert.deepEqual([one[0].seen, one[0].left], [true, 60 * 27 * M]);
+  // swinging at anchor: 300 m from one hour to the next, never under way, is one stay
+  const sw = [{ t: 0, x: -3000, z: 0, sog: 10 }, ...[10, 20, 30, 60].map((t) => ({ t: t * M, x: 0, z: 0, sog: 0.1 })), ...[800, 810, 830, 860].map((t) => ({ t: t * M, x: 280, z: 100, sog: 0.1 })), { t: 900 * M, x: 1500, z: 0, sog: 11 }];
+  const anchored = aisStays(sw);
+  assert.equal(anchored.length, 1);
+  assert.deepEqual([anchored[0].stopped, anchored[0].left], [10 * M, 900 * M]);
+});

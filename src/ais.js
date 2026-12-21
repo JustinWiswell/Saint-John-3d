@@ -330,7 +330,8 @@ export class HarbourAis {
     const f = this.first;
     if (f == null || t < f) return false;
     // further back than the reports loaded so far: fetch those days of the week log
-    if (this.log && t < this.loadedFrom) this.loadLog(t);
+    // (and the day before, so the time ribbon's pins to the left of the clock are there too)
+    if (this.log && t - DAY < this.loadedFrom) this.loadLog(Math.max(t - DAY, this.log.from));
     if (t > Date.now() + 5 * MIN) return false; // the future: no reports yet
     if (t >= Date.now() - 10 * MIN) return this.ok || Date.now() - this.newest() < 15 * MIN;
     return true;
@@ -464,6 +465,58 @@ export function berthStay(a, fromMs, toMs, away = 20) {
     if (off(a[k]) && (!still(a[k]) || off(a[k + 1]))) { left = a[k].t; break; }
   }
   return { stopped: best.t0, left, x: spot.x, z: spot.z };
+}
+
+/**
+ * Every time a boat lay still for a while in its track a (fixes, oldest first): when it stopped,
+ * when it got going again (null if it hasn't yet, or the track ends first), and where. For the
+ * time ribbon's pins from the radio log (Justin, Dec 21: the ships that sailed should be pins too,
+ * anchored ones as well as ones at a berth). A run of still reports (under 0.6 kn, gaps under
+ * 2 hours) of at least minMs; runs at the same spot (within `away` m) are one stay (a moored ship
+ * sometimes reports 0.7 kn of GPS scatter, and the radio can be quiet for hours). seen: false if
+ * nothing was heard of the boat before it lay there (no arrival to pin).
+ */
+const SWING = 500;
+export function aisStays(a, { minMs = 45 * MIN, away = 60 } = {}) {
+  const still = (g) => (g.sog ?? 0) < 0.6;
+  const runs = [];
+  for (let i = 0; i < a.length; i++) {
+    if (!still(a[i])) continue;
+    let j = i;
+    while (j + 1 < a.length && still(a[j + 1]) && a[j + 1].t - a[j].t < 120 * MIN) j++;
+    runs.push({ i, j });
+    i = j;
+  }
+  const spotOf = (r) => restSpot(a, Math.floor((r.i + r.j) / 2));
+  const stays = [];
+  for (const r of runs) {
+    const spot = spotOf(r);
+    const last = stays[stays.length - 1];
+    // the same spot, and nothing heard between that was off it: one stay, however long the radio
+    // was quiet in between (the week's first days have a report every half hour at best)
+    // A ship at anchor swings around it with wind and tide, its radio a few hundred metres from
+    // one hour to the next (GLASGOW EXPRESS off Partridge Island, Dec 20-21: 300 m) without ever
+    // getting under way: within SWING m and nothing faster than 2 kn between is still one stay.
+    const between = last ? a.slice(last.j + 1, r.i) : [];
+    const d = last ? Math.hypot(spot.x - last.x, spot.z - last.z) : Infinity;
+    if ((d <= away && between.every((g) => Math.hypot(g.x - last.x, g.z - last.z) <= away))
+      || (d <= SWING && between.every((g) => (g.sog ?? 0) < 2))) { last.j = r.j; continue; }
+    stays.push({ i: r.i, j: r.j, x: spot.x, z: spot.z });
+  }
+  const out = [];
+  for (const st of stays) {
+    if (a[st.j].t - a[st.i].t < minMs) continue;
+    let left = null;
+    for (let k = st.j + 1; k < a.length; k++) {
+      // moving and off the spot, or (a report or two then gone) further off than it could swing
+      const dist = Math.hypot(a[k].x - st.x, a[k].z - st.z);
+      if ((dist > away && !still(a[k])) || dist > SWING) { left = a[k].t; break; }
+    }
+    // its arrival was heard if a report before it was somewhere else
+    const seen = a.slice(0, st.i).some((g) => Math.hypot(g.x - st.x, g.z - st.z) > away);
+    out.push({ stopped: a[st.i].t, left, x: st.x, z: st.z, seen });
+  }
+  return out;
 }
 
 /** Names as the schedules write them: "CMA CGM SURABAYA" vs "CGM SURABAYA 0MX4N". */

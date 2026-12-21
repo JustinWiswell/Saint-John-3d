@@ -6,7 +6,7 @@
 import { fetchOnce } from './prefetch.js';
 import { shipFacts, kindLabel, shipSize, flagOf, portName } from './ship-info.js';
 import { liveUrls, fetchFirst } from './live-data.js';
-import { HarbourAis, aisKind, sameName, berthStay, STATION_PAGE } from './ais.js';
+import { HarbourAis, aisKind, sameName, berthStay, aisStays, STATION_PAGE } from './ais.js';
 import * as THREE from 'three';
 import {
   carGeometry, shipGeometry, glowMaterial, flatQuad, ribbon, pulse, ZERO,
@@ -1152,6 +1152,58 @@ export class TrafficLayer {
       }
     }
     if (changed) { this.terminal?.layoutCache?.clear(); this.heardMemo?.clear(); }
+  }
+
+  /**
+   * Ship pins for the time ribbon from what the radio heard, not the schedules: a ship that has
+   * sailed drops off the port's lists, so before these its visit had no pin (Justin, Dec 21).
+   * For every ship of 50 m or more (not tugs, boats or the Digby ferry): each time it lay still,
+   * at a berth "docks"/"sails", out at anchor "anchors"/"weighs". A berth = land within 300 m of
+   * where its radio lay (the potash and Courtenay Bay piers aren't in the ground model, so ships
+   * there lie 120-140 m from it); the anchorages are kilometres out in the Bay (Dec 21 log:
+   * GLASGOW EXPRESS, ELANDRA BAY, IVER PROSPERITY ~10-12 km from land).
+   * -> [{ ms, verb, name, mmsi }]
+   */
+  aisShipEvents() {
+    if (!this.ais) return [];
+    const out = [];
+    const memo = (this.stayMemo ||= new Map());
+    for (const v of this.ais.vessels.values()) {
+      const k = aisKind(v.type).kind;
+      if (!v.name || !(v.length >= 50) || k === 'tug' || k === 'boat' || (k === 'ferry' && v.length < 160)) continue;
+      const key = `${v.fixes.length}|${v.fixes[0]?.t}|${v.fixes.at(-1)?.t}`;
+      let ev = memo.get(v.mmsi);
+      if (!ev || ev.key !== key) {
+        ev = { key, list: [] };
+        const stays = aisStays(v.fixes);
+        stays.forEach((st, i) => {
+          const berth = this.landNear(st.x, st.z, 300);
+          // a shift of under half an hour (CMA CGM ARISTOTE Berth 8 to 7, Dec 20; ELANDRA BAY
+          // re-anchoring, Dec 17) is no new visit: no pins for it
+          const prev = stays[i - 1]; const next = stays[i + 1];
+          const shiftedIn = prev?.left && st.stopped - prev.left < 30 * 60e3;
+          const shiftsOut = st.left && next && next.stopped - st.left < 30 * 60e3;
+          if (st.seen && !shiftedIn) ev.list.push({ ms: st.stopped, verb: berth ? 'docks' : 'anchors', name: v.name, mmsi: v.mmsi });
+          if (st.left && !shiftsOut) ev.list.push({ ms: st.left, verb: berth ? 'sails' : 'weighs', name: v.name, mmsi: v.mmsi });
+        });
+        memo.set(v.mmsi, ev);
+      }
+      out.push(...ev.list);
+    }
+    return out;
+  }
+
+  /** True if there's land (a quay, a pier, the shore) within r m of x, z. */
+  landNear(x, z, r) {
+    const sea = this.seaY || 0;
+    const high = Math.max(sea + 0.4, 1);
+    for (let d = 20; d <= r; d += 20) {
+      for (let k = 0; k < 32; k++) {
+        const a = (k / 32) * Math.PI * 2;
+        if (ground.heightAt(x + Math.cos(a) * d, z + Math.sin(a) * d) > high) return true;
+      }
+    }
+    return false;
   }
 
   /** Start drawing the real boats the harbour AIS receiver hears (origin: map.json origin). */

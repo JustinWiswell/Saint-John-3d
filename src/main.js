@@ -14,6 +14,7 @@ import { TrafficLayer } from './traffic.js';
 import { Tides } from './tides.js';
 import { createTimeRibbon } from './time-ribbon.js';
 import { localSeconds } from './traffic-sim.js';
+import { sameName } from './ais.js';
 import { NeighbourhoodLabels } from './labels.js';
 import { Gulls } from './gulls.js';
 import { Ugwug } from './ugwug.js';
@@ -348,12 +349,14 @@ const ribbon = createTimeRibbon($('time-ribbon'), {
   setSpeed: (x) => { if (x !== traffic.speed) traffic.setSpeed(x); },
   range: () => traffic.range,
   tideAt: (ms) => (tides.info(ms) ? tides.levelAt(ms) : null),
-  events: () => shipEvents.map((e) => ({ ms: traffic.localToMs(e.t), name: shortShip(e.c.ship), arrive: e.verb === 'docks', tap: () => hopTo(e) })),
+  events: () => shipEvents.map((e) => ({ ms: traffic.localToMs(e.t), name: shortShip(e.c?.ship || e.name), arrive: ARRIVES.has(e.verb), anchor: e.verb === 'anchors' || e.verb === 'weighs', tap: () => hopTo(e) })),
   onActive: (on) => { scrub = on; lastClock = ''; },
 });
 // Ship hops, like chapter skips on a video: jump to a real ship arrival or departure, from the
 // port's schedules and live AIS, and follow that ship.
-const HOP_LEAD = { docks: 20 * 60, sails: 5 * 60 }; // land a little before, to watch it happen
+// (anchors / weighs: a ship that lay at anchor, from the radio log; see traffic.aisShipEvents)
+const HOP_LEAD = { docks: 20 * 60, sails: 5 * 60, anchors: 20 * 60, weighs: 5 * 60 }; // land a little before, to watch it happen
+const ARRIVES = new Set(['docks', 'anchors']);
 const hopAt = (e) => e.t - HOP_LEAD[e.verb];
 function buildShipEvents() {
   shipEvents = [];
@@ -362,6 +365,13 @@ function buildShipEvents() {
     // ships the harbour receiver hasn't heard yet aren't drawn, so there's nothing to hop to
     if (traffic.wouldShow(c, c.arrive + 1800)) shipEvents.push({ t: c.arrive, verb: 'docks', c });
     if (!c.open && traffic.wouldShow(c, c.depart)) shipEvents.push({ t: c.depart, verb: 'sails', c });
+  }
+  // ships that have sailed are off the schedules: their visits from what the radio heard (Justin,
+  // Dec 21), unless a schedule pin already marks the same move of the same ship
+  for (const a of traffic.aisShipEvents()) {
+    const t = localSeconds(a.ms);
+    const dup = shipEvents.some((e) => ARRIVES.has(e.verb) === ARRIVES.has(a.verb) && Math.abs(e.t - t) < 3 * 3600 && e.c && sameName(e.c.ship, a.name));
+    if (!dup) shipEvents.push({ t, verb: a.verb, name: a.name, mmsi: a.mmsi });
   }
   // only events the clock can reach: inside the span of the real ship data
   const rg = traffic.range;
@@ -381,7 +391,7 @@ function hopTo(e) {
   traffic.jumpTo(hopAt(e));
   traffic.update();
   ribbon.playOn();
-  const ship = traffic.vehicles.find((v) => v.state?.c === e.c);
+  const ship = e.c ? traffic.vehicles.find((v) => v.state?.c === e.c) : traffic.aisShips?.get(e.mmsi);
   if (ship) follow(ship, true);
   lastClock = '';
   updateTrafficClock();

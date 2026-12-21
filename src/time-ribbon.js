@@ -58,7 +58,7 @@ const NIGHT = [22, 35, 58];
 /**
  * Builds the ribbon in `host`.
  * opts: now() sim ms, setTime(ms), setSpeed(x), range() {min,max,tideEnd?,tideStart?} | null,
- *   tideAt(ms) water level in m (or null), events() [{ ms, name, arrive, tap() }],
+ *   tideAt(ms) water level in m (or null), events() [{ ms, name, arrive, anchor, tap() }],
  *   onActive(on) while it's moving fast (dragging, coasting, or playing above 1x).
  */
 export function createTimeRibbon(host, opts) {
@@ -194,7 +194,9 @@ export function createTimeRibbon(host, opts) {
       const x = X(e.ms);
       if (x < -80 || x > w + 4) continue;
       if (b && (e.ms > b.hi || e.ms < b.lo)) continue; // past the ends of the data
-      ctx.fillStyle = '#ffd166';
+      // a ship at a berth: yellow; one that lay at anchor (from the radio log): pale blue
+      const col = e.anchor ? '#9fd3ff' : '#ffd166';
+      ctx.fillStyle = col;
       ctx.fillRect(x - 1, 16, 2, h - 16);
       ctx.beginPath(); // arrival: points down onto the berth; sailing: points up and away
       if (e.arrive) { ctx.moveTo(x - 5, h - 9); ctx.lineTo(x + 5, h - 9); ctx.lineTo(x, h - 2); } else { ctx.moveTo(x - 5, h - 2); ctx.lineTo(x + 5, h - 2); ctx.lineTo(x, h - 9); }
@@ -203,9 +205,9 @@ export function createTimeRibbon(host, opts) {
       ctx.font = '800 10px -apple-system, system-ui, sans-serif';
       const lw = ctx.measureText(label).width + 10;
       if (x + 3 > lastRight + 4 && x + 3 + lw < w) {
-        ctx.fillStyle = '#ffd166';
+        ctx.fillStyle = col;
         roundRect(x + 2, 15, lw, 14, 7); ctx.fill();
-        ctx.fillStyle = '#2a1d00'; ctx.fillText(label, x + 7, 25.5);
+        ctx.fillStyle = e.anchor ? '#0b2236' : '#2a1d00'; ctx.fillText(label, x + 7, 25.5);
         lastRight = x + 2 + lw;
       }
       pins.push({ x, e });
