@@ -18,7 +18,11 @@
 // Open Waters for the week before (newest first, as far back as it keeps tracks), so the log
 // doesn't start empty.
 //
-// Usage: node scripts/ais-log.mjs out/ais.json <previous log dir> <output log dir>
+// Ships that came and went between runs aren't on the area list any more (only boats whose newest
+// report is in the harbour are), so the snapshot also carries the ships the pilot board moved
+// (ais-snapshot.mjs leftShips), and the week from before that is filled in once (leftFilled).
+//
+// Usage: node scripts/ais-log.mjs out/ais.json <previous log dir> <output log dir> [previous ships.json]
 // Day file: { day, credit, licence, vessels: [{ mmsi, source, name, type, length, beam, to_bow,
 //   to_stern, to_port, to_starboard, fixes: [[seconds after 00:00 UTC, lon, lat, sog, cog, heading], ...] }] }
 // index.json: { days: [...oldest first], from, to (ms), credit, licence }
@@ -77,6 +81,13 @@ export function reports(snapshot) {
     const b = boat(m, { ...d, ...p, source });
     const [lon, lat] = f.geometry?.coordinates || [];
     add(b, Date.parse(p.seen), lon, lat, p.sog, p.cog, p.heading);
+  }
+  // ships that sailed off the area list (scripts/ais-snapshot.mjs leftShips): their tracks are
+  // already cut to what the volunteer receiver heard, and say so in their source
+  for (const [mm, p] of snapshot?.left || []) {
+    const m = String(mm);
+    if (!/^\d{9}$/.test(m) || out.has(m) || !volunteer(p?.source)) continue;
+    boat(m, p);
   }
   for (const [mm, tr] of snapshot?.tracks || []) {
     const m = String(mm);
@@ -230,14 +241,15 @@ ${CREDIT}
 ${LICENCE}
 
 Changes from the source: only boats heard by volunteer receivers inside the harbour area
-(45.15..45.32 N, 66.25..65.95 W); coordinates rounded to 5 decimals; at most one report every
+(45.15..45.32 N, 66.25..65.95 W); for ships that have sailed on, only their reports inside the
+area the Uptown Saint John receiver covers; coordinates rounded to 5 decimals; at most one report every
 10 s per moving boat and one a minute per boat lying still; days older than a week dropped.
 This log is itself available under the ODbL 1.0.
 `;
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const [snapFile, prevDir, outDir] = process.argv.slice(2);
-  if (!snapFile || !outDir) throw new Error('usage: node scripts/ais-log.mjs out/ais.json <previous log dir> <output log dir>');
+  const [snapFile, prevDir, outDir, shipsFile] = process.argv.slice(2);
+  if (!snapFile || !outDir) throw new Error('usage: node scripts/ais-log.mjs out/ais.json <previous log dir> <output log dir> [previous ships.json]');
   const snapshot = JSON.parse(await readFile(snapFile, 'utf8'));
   const at = Date.parse(snapshot.at);
   if (!(at > Date.now() - DAY)) throw new Error('AIS copy missing or more than a day old');
@@ -268,6 +280,29 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       backfillUntil = week.until;
     } catch (err) { console.warn(`AIS log backfill failed (${err.message}); trying again next run`); }
   }
+  // once: ships the pilot board moved this week that sailed before the log could catch them (the
+  // week was first filled from the boats still in the harbour, so only tugs and ships lying here
+  // made it in). A few minutes a run until every name has been looked up.
+  let leftFilled = !!prevIndex?.leftFilled;
+  let leftTried = prevIndex?.leftTried || [];
+  if (!leftFilled && backfilled && shipsFile) {
+    try {
+      const ships = JSON.parse(await readFile(shipsFile, 'utf8'));
+      const { get, leftShips, pilotWindows, norm } = await import('./ais-snapshot.mjs');
+      const inLog = new Set();
+      for (const file of prev.values()) for (const v of file.vessels || []) if (v.name && (v.length || 0) >= 50) inLog.add(norm(v.name));
+      const now = Date.now();
+      const names = pilotWindows(ships, now - KEEP_DAYS * DAY, now);
+      const skip = new Set([...leftTried, ...inLog]);
+      const got = await leftShips(get, names, { interval: 60, skip, budgetMs: 4 * 60e3 });
+      for (const [day, file] of mergeLog(new Map(), { left: got.left, tracks: got.tracks })) {
+        const had = prev.get(day);
+        prev.set(day, had ? writeDay(day, mergeBoats(readDay(had), readDay(file))) : file);
+      }
+      leftTried = [...new Set([...leftTried, ...got.tried])];
+      leftFilled = names.every((w) => skip.has(w.name) || leftTried.includes(w.name));
+    } catch (err) { console.warn(`AIS log: ships that left not filled in (${err.message}); trying again next run`); }
+  }
   const days = mergeLog(prev, snapshot);
   await mkdir(outDir, { recursive: true });
   let bytes = 0;
@@ -276,7 +311,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     bytes += json.length;
     await writeFile(join(outDir, `${day}.json`), json);
   }
-  const index = { ...indexOf(days), backfilled, ...(backfilled ? {} : { backfillUntil }) };
+  const index = { ...indexOf(days), backfilled, ...(backfilled ? {} : { backfillUntil }), leftFilled, ...(leftFilled ? {} : { leftTried }) };
   // while the week is still being filled in, the clock goes back only as far as the filled part
   // (a boat last heard days ago leaves one report there, with nothing around it yet)
   if (!backfilled && backfillUntil > index.from) index.from = Math.min(backfillUntil, index.to);
