@@ -6,6 +6,7 @@ Contains information from the Open Waters AIS volunteer database (https://openwa
 https://opendatacommons.org/licenses/odbl/1-0/
 
 Changes from the source: only boats heard by volunteer receivers inside the harbour area
-(45.15..45.32 N, 66.25..65.95 W); coordinates rounded to 5 decimals; at most one report every
+(45.15..45.32 N, 66.25..65.95 W); for ships that have sailed on, only their reports inside the
+area the Uptown Saint John receiver covers; coordinates rounded to 5 decimals; at most one report every
 10 s per moving boat and one a minute per boat lying still; days older than a week dropped.
 This log is itself available under the ODbL 1.0.
