@@ -45,18 +45,31 @@ export function pickTides(live, bundled, nowMs = Date.now()) {
   return c.sort((a, b) => tideSpan(b).max - tideSpan(a).max)[0];
 }
 
-/** Visual flood (+) / ebb (-) strength, estimated from the predicted height trend.
- * This is not a measured current or a navigational prediction (especially at the falls).
- * The map clock drives the sign; missing predictions leave the tidal pattern stationary.
- */
-export function currentStrengthAt(t, ms) {
-  if (!t || !Number.isFinite(ms) || heightAt(t, ms) == null) return 0;
-  const { min, max } = tideSpan(t);
-  const a = Math.max(min, ms - 300000);
-  const b = Math.min(max, ms + 300000);
-  if (b <= a) return 0;
-  const metresPerHour = (heightAt(t, b) - heightAt(t, a)) * 3600000 / (b - a);
-  return Math.max(-1, Math.min(1, metresPerHour / 2));
+// CHS Sailing Directions ATL 107 §37, ordinary slack at Reversing Falls.
+// Interpolate the effective river stage between the harbour heights at
+// neighbouring slacks. Positive extra head represents increased runoff,
+// in metres above ordinary conditions. No live discharge gauge is assumed.
+export function currentStrengthAt(t, ms, extraHead = 0) {
+  if (!ok(t) || !Number.isFinite(ms) || !Number.isFinite(extraHead)) return 0;
+  const h = heightAt(t, ms);
+  if (!Number.isFinite(h)) return 0;
+  const turns = t.hilo;
+  if (!turns?.length) return 0;
+  const slack = i => (turns[i][0] + (turns[i][2] === 'H' ? 145 : 230) * 60) * 1000;
+  let lo = 0, hi = turns.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (slack(mid) <= ms) lo = mid + 1;
+    else hi = mid;
+  }
+  const a = slack(Math.max(0, lo - 1)), b = slack(Math.min(turns.length - 1, lo));
+  const before = heightAt(t, a), after = heightAt(t, b);
+  if (before == null && after == null) return 0;
+  const f = a === b ? 0 : (ms - a) / (b - a);
+  const river = (before ?? after) + ((after ?? before) - (before ?? after)) * f;
+  const head = h - river - extraHead;
+  // Positive = landward. Smooth through slack, with stronger outward flow.
+  return Number.isFinite(head) ? Math.tanh(head / 1.8) * (head > 0 ? .8 : 1) : 0;
 }
 
 /** Continuous, bounded visual advection phase; independent of clock scrubbing and frame rate. */

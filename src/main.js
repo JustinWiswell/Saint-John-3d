@@ -26,7 +26,7 @@ import { isVacant } from './vacant.js';
 import { BusStopsPanel } from './bus-card.js';
 import { ProjectsLayer } from './projects.js';
 import mapConfig from '../map.config.json';
-import { HAZE, SUN, createSky, lookTime, currentPhase } from './look.js';
+import { HAZE, SUN, createSky, lookTime, currentPhase, currentSpeed } from './look.js';
 import { NightLayer, installNightToneMapping } from './night.js';
 import { Trees } from './trees.js';
 import { Shadows } from './shadows.js';
@@ -1359,7 +1359,10 @@ renderer.setAnimationLoop(() => {
   gulls.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target));
   // the tide at the clock's time (to the centimetre): harbour water, quay walls and ships
   const tideMs = traffic.loaded ? traffic.now() : Date.now();
-  currentPhase.value = advanceCurrentPhase(currentPhase.value, currentStrengthAt(tides.data, tideMs), dt);
+  currentSpeed.value = currentStrengthAt(tides.data, tideMs, mapConfig.tide.extraRiverHeadMetres);
+  // Use elapsed time even at 15 FPS, but skip long pauses after backgrounding.
+  const waterDt = clock.getDelta();
+  currentPhase.value = advanceCurrentPhase(currentPhase.value, currentSpeed.value, waterDt > .5 ? 0 : waterDt);
   const sea = Math.round(tides.levelAt(tideMs) * 100) / 100;
   if (sea !== traffic.seaY) { traffic.seaY = sea; world.setTide(sea); }
   traffic.update(); // always running (does nothing until loaded)
