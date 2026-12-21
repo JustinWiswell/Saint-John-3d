@@ -79,7 +79,7 @@ jobs:
       # (strict work networks); the app reads it from the site's live/ais.json (src/ais.js).
       # Read first: live-ships.mjs also uses its tracks to see which berth each ship lies at.
       - name: Harbour AIS copy
-        run: mkdir -p out && node scripts/ais-snapshot.mjs out/ais.json
+        run: mkdir -p out && node scripts/ais-snapshot.mjs out/ais.json prev.json
         continue-on-error: true
 
       # A week of the receiver's reports, one file per UTC day (scripts/ais-log.mjs), on the site as
@@ -90,7 +90,7 @@ jobs:
           git fetch --depth 1 origin gh-pages
           mkdir -p prevlog
           git archive FETCH_HEAD live/log 2>/dev/null | tar -x -C prevlog || echo "No log yet: starting one"
-          node scripts/ais-log.mjs out/ais.json prevlog/live/log out/log
+          node scripts/ais-log.mjs out/ais.json prevlog/live/log out/log prev.json
         # backfill spends at most 4 minutes a run; never hold up the ships and tides after it
         timeout-minutes: 7
         continue-on-error: true
@@ -130,7 +130,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           mkdir -p live
-          for f in ships.json tides.json ais.json; do [ -f "../out/$f" ] && cp "../out/$f" live/; done
+          for f in ships.json tides.json ais.json ais-left.json; do [ -f "../out/$f" ] && cp "../out/$f" live/; done
           # the week log replaces the old one whole (days older than a week drop out)
           if [ -f ../out/log/index.json ]; then rm -rf live/log && cp -r ../out/log live/log; fi
           git add live
