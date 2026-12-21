@@ -11,6 +11,7 @@
 //
 // CLI: node scripts/tides.mjs <out.json> [previous.json]
 //   Reuses the previous file when it was made less than 20 hours ago and still reaches 45 days ahead.
+import { makeRiver } from './river.mjs';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
@@ -138,6 +139,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     }
   }
   if (tides) {
+    // Refresh gauges on every live run, including when CHS predictions are reused.
+    try { tides.river = await makeRiver(prev?.river, now); }
+    catch (err) { console.warn('River update failed:', err.message); tides.river = prev?.river; }
     await mkdir(dirname(out), { recursive: true });
     await writeFile(out, JSON.stringify(tides));
   }

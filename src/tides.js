@@ -7,6 +7,7 @@
 // Heights in a tides file are centimetres above chart datum (the lowest normal tide, what tide
 // tables and charts use); the map draws mean water level (mwl above chart datum) at 0 m.
 
+import { riverAt } from './river.js';
 import { liveUrls, fetchFirst } from './live-data.js';
 
 export const TIDES_LIVE_URL = liveUrls('tides.json');
@@ -48,7 +49,7 @@ export function pickTides(live, bundled, nowMs = Date.now()) {
 // CHS Sailing Directions ATL 107 §37, ordinary slack at Reversing Falls.
 // Interpolate the effective river stage between the harbour heights at
 // neighbouring slacks. Positive extra head represents increased runoff,
-// in metres above ordinary conditions. No live discharge gauge is assumed.
+// in metres above ordinary conditions. See riverAt for the measured stage anomaly.
 export function currentStrengthAt(t, ms, extraHead = 0) {
   if (!ok(t) || !Number.isFinite(ms) || !Number.isFinite(extraHead)) return 0;
   const h = heightAt(t, ms);
@@ -88,7 +89,21 @@ export class Tides {
     const get = (u) => fetch(u, { cache: 'no-cache', signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     const [live, bundled] = await Promise.all([fetchFirst([].concat(liveUrl)), get(bundledUrl)]);
     this.data = pickTides(live, bundled);
+    // A newer bundled tide horizon may win while only live carries river data.
+    if (this.data && live?.river) this.data = { ...this.data, river: live.river };
     return !!this.data;
+  }
+
+  // The simulation clock can jump. Recalculate once per displayed minute,
+  // including after a data refresh, instead of scanning gauge history per frame.
+  riverAt(ms) {
+    const minute = Math.floor(ms / 60000);
+    if (this.riverMinute !== minute || this.riverData !== this.data?.river) {
+      this.riverMinute = minute;
+      this.riverData = this.data?.river;
+      this.river = riverAt(this.riverData, minute * 60000);
+    }
+    return this.river;
   }
 
   get span() { return this.data ? tideSpan(this.data) : null; }

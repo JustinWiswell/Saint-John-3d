@@ -84,6 +84,14 @@ const tidesLoading = tides.load(`${import.meta.env.BASE_URL}data/tides.json`).th
   if (ok) traffic.limitTo(tides.span); // the clock stays inside the predictions too
   return ok;
 });
+// Long-running map sessions should pick up new gauge observations too.
+setInterval(async () => {
+  if (document.hidden || !tides.data) return;
+  const updated = new Tides();
+  if (await updated.load(`${import.meta.env.BASE_URL}data/tides.json`) && updated.data.river) {
+    tides.data.river = updated.data.river;
+  }
+}, 3600000);
 const gulls = new Gulls(scene);
 const trees = new Trees(scene, world);
 const shadows = new Shadows(scene, world);
@@ -1359,7 +1367,7 @@ renderer.setAnimationLoop(() => {
   gulls.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target));
   // the tide at the clock's time (to the centimetre): harbour water, quay walls and ships
   const tideMs = traffic.loaded ? traffic.now() : Date.now();
-  currentSpeed.value = currentStrengthAt(tides.data, tideMs, mapConfig.tide.extraRiverHeadMetres);
+  currentSpeed.value = currentStrengthAt(tides.data, tideMs, tides.riverAt(tideMs).head + mapConfig.tide.extraRiverHeadMetres);
   // Use elapsed time even at 15 FPS, but skip long pauses after backgrounding.
   const waterDt = clock.getDelta();
   currentPhase.value = advanceCurrentPhase(currentPhase.value, currentSpeed.value, waterDt > .5 ? 0 : waterDt);
