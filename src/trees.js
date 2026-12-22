@@ -12,6 +12,7 @@ import {onPlaza} from './market-plaza.js';
 // are drawn (and the ones near the start view behind the loading screen), so none pop in.
 // Every tree of one kind in one block is one instanced mesh: two draw calls.
 import * as THREE from 'three';
+import { PC } from './pc-look.js';
 import { ground } from './ground.js';
 
 const CELL = 500; // metres per block of trees
@@ -284,11 +285,13 @@ export class Trees {
           dummy.position.set(px, y + 1.2, pz);
           dummy.scale.set(h * 0.3, h, h * 0.3);
           colour.setHSL(0.38 + shade * 0.05, 0.35, 0.14 + shade * 0.06);
+          if (PC.on) colour.setHSL(0, 0, 0.5 + shade * 0.08); // PeopleCity: trees in light grey (planning drawings)
         } else {
           const w = 3.4 + size * 2.6;
           dummy.position.set(px, y + 1.5 + size * 1.5, pz);
           dummy.scale.set(w, w * 0.8, w);
           colour.setHSL(0.24 + shade * 0.1, 0.42, 0.2 + shade * 0.09);
+          if (PC.on) colour.setHSL(0, 0, 0.55 + shade * 0.08);
         }
         dummy.rotation.y = shade * 6.28;
         dummy.updateMatrix();

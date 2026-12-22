@@ -1,5 +1,6 @@
 // A visual model only. No changes to the AIS, schedule, tide or property datasets.
 import { Vector4 } from 'three';
+import { PC } from './pc-look.js';
 
 export const fundy = { value: 1, glsl: 'float' };
 // Shared by the sky, water, building kit and camera. The comparison never changes geometry.
@@ -40,6 +41,8 @@ export function updateWakes(traffic, focus) {
 const classic = { sun: 0xfff1dc, direct: 2.1, sky: 0xdde8f6, fill: 1.85, horizon: 0xd3dee6, zenith: 0x5f93cf };
 const afternoon = { sun: 0xffdbac, direct: 2.65, sky: 0xc9e1ff, fill: 1.54, horizon: 0xe6e0d8, zenith: 0x417fb6 };
 const clear = { sun: 0xfff0db, direct: 2.48, sky: 0xbcd9ff, fill: 1.13, horizon: 0x9fbfd7, zenith: 0x2361a1 };
+// PeopleCity look: white light, stone paper at the horizon, map-water blue overhead, no clouds
+const paper = { sun: 0xffffff, direct: 1.25, sky: 0xffffff, fill: 1.75, horizon: 0xf4f3f1, zenith: 0xd9e3e9 };
 
 // The daytime light the last apply() chose, for night.js to dim from (version bumps on change).
 export const lightState = { day: null, version: 0 };
@@ -49,7 +52,7 @@ export function fundyLayer(scene, sun, sky) {
   let enhanced = true;
   function apply() {
     daylight.value = fundy.value && enhanced ? 1 : 0;
-    const p = !fundy.value ? classic : enhanced ? clear : afternoon;
+    const p = PC.on ? paper : !fundy.value ? classic : enhanced ? clear : afternoon;
     sun.color.set(p.sun);
     sun.intensity = p.direct;
     ambient.color.set(p.sky);
@@ -68,7 +71,7 @@ export function fundyLayer(scene, sun, sky) {
     try { localStorage.setItem('fundy', on ? 'on' : 'off'); } catch { /* private browsing */ }
   }
   const compare = new URLSearchParams(location.search).get('compare') === '1';
-  fundy.value = 1; // always on (an old stored 'off' is ignored)
+  fundy.value = PC.on ? 0 : 1; // always on (an old stored 'off' is ignored); off in the PeopleCity look
   apply();
   return { id: 'fundy', setting: true, label: 'Fundy light', swatch: '#247d85',
     note: () => 'Simulated sky and AIS wakes · tilt up to hide lot lines',
