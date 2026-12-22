@@ -55,6 +55,15 @@ jobs:
           restore-keys: |
             osm-${{ hashFiles('map.config.json', 'city-boundary.json', 'scripts/osm-query.overpassql', 'scripts/geonb-buildings.mjs', 'scripts/parcels.mjs') }}-
 
+      # GeoNB lidar building outlines, cached on their own: an edit to map.config.json must not
+      # force a fresh download (the GeoNB server sometimes fails mid-download).
+      - uses: actions/cache@v4
+        with:
+          path: .geonb-cache
+          key: geonb-${{ hashFiles('scripts/geonb-buildings.mjs') }}-${{ steps.stamp.outputs.month }}
+          restore-keys: |
+            geonb-${{ hashFiles('scripts/geonb-buildings.mjs') }}-
+
       # Railway track and ferry route for the traffic layer, cached separately the same way.
       - uses: actions/cache@v4
         id: traffic-cache

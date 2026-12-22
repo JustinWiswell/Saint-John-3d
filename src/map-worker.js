@@ -3,14 +3,18 @@
 // (World.finishBase) and turns them into meshes. Same code as before (World.computeBase), so the
 // map comes out the same; only where it is made changed.
 import { ground } from './ground.js';
-import { World } from './world.js';
+import { World, sidewalkURL } from './world.js';
 
-self.onmessage = (e) => {
+// the City's sidewalk lines, for the smooth junctions (src/junction-paving.js); the page loads
+// the same file, so it usually comes from the browser's cache
+const walks = fetch(sidewalkURL).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+
+self.onmessage = async (e) => {
   try {
     const t0 = performance.now();
     const { ground: g, data } = e.data;
     Object.assign(ground, g, { ready: true });
-    const base = new World(null).computeBase(data, true, false); // (the page draws the ground blocks)
+    const base = new World(null).computeBase(data, true, await walks); // (the page draws the ground blocks)
     // hand the arrays over instead of copying them
     const moved = new Set();
     const take = (o) => { for (const v of Object.values(o)) if (ArrayBuffer.isView(v)) moved.add(v.buffer); };
