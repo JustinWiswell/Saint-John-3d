@@ -34,6 +34,17 @@
       "every": 12,
       "showFor": 4.5
     },
+    "teeth": {
+      "comment": "Dec 20: Justin: 'We need a seagull with a set of false teeth it found in kings square'. Stands on the ground near 'at' in King's Square (never flies: it won't let go of them), strolls within 'roam' metres, keeps off the bandstand ('avoid'), clacks the teeth, speech bubble like Gary's, in the search list.",
+      "at": [45.273536, -66.058165],
+      "face": [45.273608, -66.058038],
+      "roam": 3,
+      "avoid": { "at": [45.273608, -66.058038], "radius": 10 },
+      "name": "Chompers",
+      "says": "Finderth keeperth!",
+      "every": 11,
+      "showFor": 4
+    },
     "scatter": {
       "comment": "Dec 8: Justin: other areas should have some gulls too, not a whole flock, just a natural smattering. Ones and twos (now and then a small group) on this many flat roofs round the city, waterShare of them within nearWater metres of the shore, plus 'areas' with their own count. Dec 9 (Justin): gulls fly round the harbour, Uptown and the North End: flock gulls tour 1-3 of the circles (circles: optional alt [low, high] in metres), and roamShare of the scattered ones' flights join them.",
       "buildings": 110,

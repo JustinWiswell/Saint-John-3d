@@ -877,7 +877,7 @@ const search = new Search({
   vehicles: () => {
     if (!traffic.loaded) return [];
     const extra = [...(traffic.trucks?.visibleTrucks() || []), ...(traffic.terminal?.tractors?.visibleTrucks() || []), ...(traffic.buses?.visibleBuses() || [])];
-    return [...traffic.vehicles, ...extra, ...(gulls.gary ? [gulls.gary] : []), ...(ugwug.item ? [ugwug.item] : [])].filter((v) => v.visible && v.name && !v.position().offMap);
+    return [...traffic.vehicles, ...extra, ...(gulls.gary ? [gulls.gary] : []), ...(gulls.teethItem ? [gulls.teethItem] : []), ...(ugwug.item ? [ugwug.item] : [])].filter((v) => v.visible && v.name && !v.position().offMap);
   },
   statusOf: (v) => traffic.statusOf(v),
   projects: () => projects.searchItems(),

@@ -164,6 +164,10 @@ export class HarbourAis {
         const s = await fetchFirst(liveUrls('ais.json'), { cache: 'no-cache' }, 15000).catch(() => null);
         for (const [m, t] of s?.tracks || []) if (missed.includes(m)) this.absorbTrack(m, t);
       }
+      // ships that sailed in the last day: Open Waters' area list only has boats whose newest
+      // report is in the harbour, so a ship the tugs turned off its berth this morning isn't on it
+      // (the site keeps them apart from its copy, scripts/ais-snapshot.mjs)
+      this.absorbLeft(await fetchFirst(liveUrls('ais-left.json').slice(0, 1), { cache: 'no-cache' }, 15000).catch(() => null));
       this.tracksLoaded = true;
       this.emit();
     })();
@@ -197,8 +201,23 @@ export class HarbourAis {
   absorbSnapshot(s) {
     for (const f of s.list.features || []) this.absorb(f);
     for (const [m, p] of s.details || []) this.vessel(m, p);
+    for (const [m, p] of s.left || []) this.vessel(m, p);
     for (const [m, t] of s.tracks || []) this.absorbTrack(m, t);
     this.emit();
+  }
+
+  /** Ships in the site's copy that have sailed off Open Waters' area list (scripts/ais-snapshot.mjs). */
+  absorbLeft(s) {
+    const tracks = new Map();
+    for (const [m, t] of s?.tracks || []) tracks.set(m, [...(tracks.get(m) || []), t]);
+    let any = false;
+    for (const [m, p] of s?.left || []) {
+      if (this.vessels.has(m) || !tracks.has(m)) continue;
+      this.vessel(m, p);
+      for (const t of tracks.get(m)) this.absorbTrack(m, t);
+      any = true;
+    }
+    if (any) this.emit();
   }
 
   /**

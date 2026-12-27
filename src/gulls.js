@@ -7,6 +7,7 @@
 // air (a handful) get a new matrix each frame. Far away, nothing is updated or drawn at all.
 import * as THREE from 'three';
 import { pointInPoly, distToPoly } from './world.js';
+import { ground } from './ground.js';
 
 const WHITE = [0.96, 0.96, 0.94];
 const GREY = [0.62, 0.66, 0.7]; // herring gull mantle
@@ -167,6 +168,7 @@ export class Gulls {
     this.world = world;
     if (config.scatter) this.scatter(config.scatter, world, roofs, wind, random);
     if (config.gary) this.commuter = this.pickCommuter(config.gary, origin);
+    if (config.teeth) this.finder = this.addFinder(config.teeth, origin);
 
     const geo = gullGeometry();
     this.wingAttr = new THREE.InstancedBufferAttribute(new Float32Array(this.gulls.length * 2), 2);
@@ -179,6 +181,7 @@ export class Gulls {
     this.gulls.forEach((g, i) => this.place(g, i));
     this.mesh.instanceMatrix.needsUpdate = true;
     if (this.commuter) this.dressCommuter(this.commuter);
+    if (this.finder) this.dressFinder(this.finder);
     this.wingAttr.needsUpdate = true;
   }
 
@@ -379,13 +382,167 @@ export class Gulls {
   }
 
   /**
+   * The gull with the false teeth (Justin, Dec 20: "We need a seagull with a set of false teeth it
+   * found in King's Square"). It stays down on the ground in King's Square (no flying: it is not
+   * letting go of them), strolls about near its spot by the bandstand, and clacks the teeth now and
+   * then. It can be found with 🔍 and followed like Gary.
+   */
+  addFinder(cfg, origin) {
+    const [x, z] = toXZ(cfg.at, origin);
+    const g = this.addGull(x, ground.heightAt(x, z), z, 0, 4, this.random, { walker: true, size: cfg.size || 2 });
+    if (cfg.face) { const [fx, fz] = toXZ(cfg.face, origin); g.homeHeading = g.heading = Math.atan2(fx - x, fz - z); }
+    g.roam = cfg.roam || 5;
+    if (cfg.avoid) { const [ax, az] = toXZ(cfg.avoid.at, origin); g.avoid = { x: ax, z: az, r: cfg.avoid.radius || 7 }; }
+    g.text = cfg.says || 'Finderth keeperth!';
+    g.every = cfg.every || 11;
+    g.showFor = cfg.showFor || 4;
+    g.bite = 0;
+    const name = cfg.name || 'Chompers';
+    this.teethItem = {
+      name,
+      isGull: true,
+      visible: true,
+      position: () => ({ x: g.pos.x, z: g.pos.z }),
+      heading: () => g.heading,
+      height: () => g.pos.y + 0.3 * this.scale.value * g.size,
+      setHighlight() {},
+      status: () => (g.walkTo ? 'Strutting about with his teeth' : 'Showing off his teeth'),
+      details: () => [['Where', cfg.where || "King's Square, by the bandstand"], ['Holding', 'A set of false teeth'], ['Found them', "In King's Square"], ['Giving them back', 'No']],
+    };
+    return g;
+  }
+
+  /** Pink gums and white teeth in the finder's bill (top and bottom plates, the bottom one clacks). */
+  dressFinder(g) {
+    const GUM = [0.86, 0.42, 0.48]; const GUM_DARK = [0.7, 0.3, 0.36];
+    const TOOTH = [0.98, 0.97, 0.9];
+    // a horseshoe plate held crosswise across the bill tip; drawn a bit bigger than life so it shows
+    const plate = (up) => {
+      const pos = []; const col = [];
+      const tri = (a, b, c, color) => { for (const p of [a, b, c]) { pos.push(...p); col.push(...color); } };
+      const N = 7; const W = 0.06; const D = 0.05; const gum = 0.014; const tooth = 0.024;
+      const s = up ? 1 : -1;
+      const arc = (i, r) => { const a = Math.PI * (i / N); return [Math.cos(a) * W * r, 0, Math.sin(a) * D * r]; };
+      for (let i = 0; i < N; i++) {
+        const o0 = arc(i, 1); const o1 = arc(i + 1, 1); const i0 = arc(i, 0.6); const i1 = arc(i + 1, 0.6);
+        const y = (p, h) => [p[0], p[1] + h * s, p[2]];
+        // gum: top of the plate and its outer lip
+        tri(y(o0, gum), y(o1, gum), y(i1, gum), GUM); tri(y(o0, gum), y(i1, gum), y(i0, gum), GUM);
+        tri(o0, o1, y(o1, gum), GUM_DARK); tri(o0, y(o1, gum), y(o0, gum), GUM_DARK);
+        // a tooth on each step of the arc, pointing at the other plate
+        const m = arc(i + 0.5, 0.82); const a0 = arc(i + 0.08, 0.95); const a1 = arc(i + 0.92, 0.95);
+        const b0 = arc(i + 0.08, 0.7); const b1 = arc(i + 0.92, 0.7);
+        const tip = [m[0], -tooth * s, m[2]];
+        tri(a0, a1, tip, TOOTH); tri(a1, b1, tip, TOOTH); tri(b1, b0, tip, TOOTH); tri(b0, a0, tip, TOOTH);
+        tri(a0, a1, [m[0], -tooth * 0.4 * s, m[2] + 0.002], TOOTH);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+      geo.computeVertexNormals();
+      return geo;
+    };
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, flatShading: true });
+    this.teeth = new THREE.Group();
+    this.teeth.matrixAutoUpdate = false;
+    // the plates' open side faces the gull, their front curve sticks out past the bill tip
+    this.upperPlate = new THREE.Mesh(plate(true), mat);
+    this.lowerPlate = new THREE.Mesh(plate(false), mat);
+    for (const m of [this.upperPlate, this.lowerPlate]) { m.position.set(0, 0.25, 0.335); m.frustumCulled = false; this.teeth.add(m); }
+    this.upperPlate.position.y += 0.016;
+    this.lowerPlate.position.y -= 0.016;
+    this.scene.add(this.teeth);
+    this.finderBubble = this.makeBubble(g.text);
+  }
+
+  makeBubble(text) {
+    const el = document.createElement('div');
+    el.className = 'gull-bubble';
+    el.textContent = text;
+    el.hidden = true;
+    document.body.appendChild(el);
+    return el;
+  }
+
+  /** Show a gull's bubble over its head on screen for g.showFor seconds every g.every seconds. */
+  placeBubble(el, g, camera, zoom, s, offset = 0) {
+    let show = this.mesh.visible && zoom < 900 && ((this.time + offset) % g.every) < g.showFor;
+    if (show) {
+      _p.set(g.pos.x, g.pos.y + 0.42 * s, g.pos.z).project(camera);
+      show = _p.z < 1 && Math.abs(_p.x) < 0.95 && Math.abs(_p.y) < 0.95;
+      if (show) {
+        el.style.left = `${((_p.x + 1) / 2) * window.innerWidth}px`;
+        el.style.top = `${((1 - _p.y) / 2) * window.innerHeight}px`;
+      }
+    }
+    if (el.hidden === show) el.hidden = !show;
+  }
+
+  /** The finder strolls a few metres at a time round its spot, pausing to clack its teeth. */
+  walk(g, dt) {
+    const p = g.pos;
+    if (g.walkTo) {
+      const dx = g.walkTo.x - p.x; const dz = g.walkTo.z - p.z;
+      const d = Math.hypot(dx, dz);
+      const want = Math.atan2(dx, dz);
+      g.heading += THREE.MathUtils.clamp(angleDiff(want, g.heading), -4 * dt, 4 * dt);
+      if (Math.abs(angleDiff(want, g.heading)) < 0.4) {
+        const step = Math.min(d, 0.7 * dt);
+        p.x += Math.sin(g.heading) * step; p.z += Math.cos(g.heading) * step;
+      }
+      // a waddle: rock side to side and bob the head with each step
+      const t = this.time * 7;
+      g.roll = Math.sin(t) * 0.07;
+      g.pitch = Math.abs(Math.sin(t)) * 0.05;
+      if (d < 0.05) { g.walkTo = null; g.timer = 3 + this.random() * 6; g.roll = 0; g.pitch = 0; }
+    } else {
+      g.timer -= dt;
+      g.roll *= 0.8; g.pitch *= 0.8;
+      if (g.timer <= 0) {
+        // somewhere new nearby, not up on the bandstand
+        for (let k = 0; k < 10; k++) {
+          const a = this.random() * Math.PI * 2; const r = Math.sqrt(this.random()) * g.roam;
+          const x = g.home.x + Math.cos(a) * r; const z = g.home.z + Math.sin(a) * r;
+          if (g.avoid && Math.hypot(x - g.avoid.x, z - g.avoid.z) < g.avoid.r) continue;
+          g.walkTo = { x, z };
+          break;
+        }
+        if (!g.walkTo) g.timer = 2;
+      }
+    }
+    p.y = ground.heightAt(p.x, p.z);
+    g.fold = 1; g.flap = 0;
+    // clack clack: a quick chatter of the bottom plate every few seconds while standing
+    const c = (this.time + g.random) % 5;
+    g.bite = !g.walkTo && c < 1.2 ? Math.max(0, Math.sin(c * Math.PI * 5)) : 0;
+  }
+
+  updateFinder(camera, zoom) {
+    const g = this.finder;
+    if (!g || !this.teeth) return;
+    const s = this.scale.value * g.size;
+    _e.set(g.pitch, g.heading, g.roll, 'YXZ');
+    _q.setFromEuler(_e);
+    _v.set(s, s, s);
+    this.teeth.matrix.compose(g.pos, _q, _v);
+    this.teeth.matrixWorldNeedsUpdate = true;
+    this.teeth.visible = this.mesh.visible;
+    this.lowerPlate.rotation.x = g.bite * 0.6;
+    this.placeBubble(this.finderBubble, g, camera, zoom, s, 5);
+  }
+
+  /**
    * Move the flock on. dt in seconds; camera to hide the flock when far away; zoom = the map
    * camera's distance to the point it looks at (gulls are drawn bigger when zoomed out).
    */
   update(dt, camera, zoom = 40) {
     if (!this.mesh) return;
     this.mesh.visible = zoom < SHOW_ZOOM;
-    if (!this.mesh.visible) { if (this.tie) { this.tie.visible = false; this.bubble.hidden = true; } return; }
+    if (!this.mesh.visible) {
+      if (this.tie) { this.tie.visible = false; this.bubble.hidden = true; }
+      if (this.teeth) { this.teeth.visible = false; this.finderBubble.hidden = true; }
+      return;
+    }
     // The map never lets the camera nearer than 40 m, where a real-size gull is a few pixels: draw
     // them twice life size up close, growing as you zoom out so the flock still reads as gulls.
     this.scale.value = THREE.MathUtils.clamp(zoom / 40, 2, 6);
@@ -393,6 +550,7 @@ export class Gulls {
     let moved = false;
     for (let i = 0; i < this.gulls.length; i++) {
       const g = this.gulls[i];
+      if (g.walker) { this.walk(g, dt); this.place(g, i); moved = true; continue; }
       g.timer -= dt;
       if (g.state === 'roost') {
         if (g.timer > 0) {
@@ -401,7 +559,7 @@ export class Gulls {
           continue;
         }
         // only a few in the air at once (Gary goes whenever he likes)
-        if (!g.gary && this.gulls.reduce((n, o) => n + (o.state !== 'roost'), 0) >= Math.max(3, this.gulls.length * 0.12)) { g.timer = 10 + this.random() * 30; continue; }
+        if (!g.gary && this.gulls.reduce((n, o) => n + (o.state !== 'roost' && !o.walker), 0) >= Math.max(3, this.gulls.length * 0.12)) { g.timer = 10 + this.random() * 30; continue; }
         this.takeOff(g);
       }
       this.fly(g, dt);
@@ -410,6 +568,7 @@ export class Gulls {
     }
     if (moved) { this.mesh.instanceMatrix.needsUpdate = true; this.wingAttr.needsUpdate = true; }
     this.updateCommuter(camera, zoom);
+    this.updateFinder(camera, zoom);
   }
 
   takeOff(g) {
