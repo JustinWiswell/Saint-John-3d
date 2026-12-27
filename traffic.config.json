@@ -202,7 +202,12 @@
       "NARIE": { "length": 200, "beam": 24 },
       "PL GERMANY": { "length": 280, "beam": 40 },
       "SEOUL EXPRESS": { "length": 294, "beam": 32 },
-      "SUAPE EXPRESS": { "length": 293, "beam": 40 }
+      "SUAPE EXPRESS": { "length": 293, "beam": 40 },
+      "AL MANAMAH": { "length": 307, "beam": 40 },
+      "ARICA EXPRESS": { "length": 260, "beam": 38 },
+      "FUNDY ROSE": { "length": 124, "beam": 19 },
+      "KMARIN RESTRAINT": { "length": 250, "beam": 44 },
+      "SEARHYTHM": { "length": 237, "beam": 44 }
     },
     "pilotBerths": {
       "comment": "Berth text on the Atlantic Pilotage Authority board (regex, case-insensitive) -> our berth id. skip = outside the map. Unrecognised berth numbers are placed by ship type; add them here as we learn them.",
