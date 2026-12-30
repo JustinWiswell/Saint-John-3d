@@ -13,6 +13,13 @@ button.round { width: 44px; height: 44px; padding: 0; border-radius: 50%; font-w
 .card p { line-height: 1.4; }
 .card .small { font-size: 13px; color: #556; }
 .bar { height: 8px; background: #e3e8ef; border-radius: 4px; overflow: hidden; }
+/* the welcome notice: over the loading screen, whose own card stays out of sight until it's closed */
+#welcome { position: fixed; inset: 0; z-index: 30; display: flex; background: rgba(169,200,232,.85); overflow-y: auto; touch-action: pan-y; padding: calc(env(safe-area-inset-top) + 20px) 20px calc(env(safe-area-inset-bottom) + 20px); }
+#welcome:focus { outline: none; }
+#welcome .card { margin: auto; max-width: 400px; }
+#welcome p { margin: 0 0 18px; font-size: 17px; line-height: 1.5; color: #1f2a37; }
+#welcome button { display: block; width: 100%; min-height: 48px; }
+#welcome:not(.hidden) ~ #loading .card { visibility: hidden; }
 /* the loading screen: a ring that fills as the map is made, with what's happening under it */
 .card.loader { text-align: center; max-width: 320px; }
 .loader .ring { position: relative; width: 150px; height: 150px; margin: 14px auto 6px; }
