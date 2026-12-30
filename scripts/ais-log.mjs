@@ -235,7 +235,7 @@ export async function backfill(get, { now = Date.now(), keep = KEEP_DAYS, until 
 
 const README = `A rolling one-week log of the boats the "Uptown Saint John" AIS receiver heard in Saint John
 harbour, one file per UTC day, rewritten every 15 minutes by .github/workflows/live-ships.yml
-(scripts/ais-log.mjs) for the Your Street Explorer's time ribbon. Not for navigation.
+(scripts/ais-log.mjs) for the Explore your city map's time ribbon. Not for navigation.
 
 ${CREDIT}
 ${LICENCE}
