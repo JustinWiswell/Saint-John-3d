@@ -6,16 +6,28 @@
     <meta name="theme-color" content="#a9c8e8" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
-    <title>Saint John Digital Twin</title>
-    <script type="module" crossorigin src="./assets/index-Dne2mVsF.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-7VpXQpM8.css">
+    <title>Your Street Explorer</title>
+    <script type="module" crossorigin src="./assets/index-wEQsNAZA.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CZNlJtlR.css">
   </head>
   <body>
     <canvas id="view"></canvas>
 
+    <!-- Shown every time the page opens. The map loads behind it, so reading it costs no waiting.
+         The button is wired up right here so it works before the app's code has downloaded. -->
+    <div id="welcome" role="dialog" aria-modal="true" aria-label="Welcome" aria-describedby="welcome-text" tabindex="-1" autofocus>
+      <div class="card">
+        <p id="welcome-text"><b>Welcome to Your Street Explorer</b>, a free community map built by local volunteers. It uses public data from the City of Saint John and the Government of New Brunswick, but it isn't an official service of either one. Some details may be approximate, out of date or wrong. Before you rely on anything here, check it with the official source.</p>
+        <button id="btn-welcome" class="primary" type="button">Explore the map</button>
+      </div>
+    </div>
+    <script>
+      document.getElementById('btn-welcome').addEventListener('click', () => document.getElementById('welcome').classList.add('hidden'));
+    </script>
+
     <div id="loading">
       <div class="card loader">
-        <h1>Saint John Digital Twin</h1>
+        <h1>Your Street Explorer</h1>
         <div class="ring">
           <svg viewBox="0 0 120 120" aria-hidden="true">
             <circle class="track" cx="60" cy="60" r="52" />
@@ -29,7 +41,7 @@
 
     <div id="map-ui" class="hidden">
       <div class="topbar">
-        <span class="title"><span>Saint John Digital Twin</span><button id="traffic-time" class="hidden" aria-label="Back to now">--:--</button></span>
+        <span class="title"><span>Your Street Explorer</span><button id="traffic-time" class="hidden" aria-label="Back to now">--:--</button></span>
         <button id="btn-info" class="round" aria-label="About">i</button>
       </div>
       <div class="toprow">
@@ -117,7 +129,7 @@
     <div id="info" class="hidden" role="dialog" aria-modal="true" aria-labelledby="info-title">
       <div class="sheet">
         <div class="sheet-head">
-          <h2 id="info-title">Saint John Digital Twin</h2>
+          <h2 id="info-title">Your Street Explorer</h2>
           <button id="btn-info-close" class="round" aria-label="Close">✕</button>
         </div>
         <div class="sheet-body">
