@@ -8,6 +8,7 @@
 // the official rates (see that file); accounts it can't work out are left out of the split.
 import { fetchOnce } from './prefetch.js';
 import * as THREE from 'three';
+import { PC } from './pc-look.js';
 import { onLot, lotShape, pointIn } from './parcels.js';
 
 const UNIT_CLUSTER = 60; // decimetres: condo units this close together are one building
@@ -249,7 +250,10 @@ export class TaxLayer {
 // year, coloured pale blush (low) -> red -> deep red (high) by that height, like a heat-map bar chart.
 export const HEAT_METRES_PER_DOLLAR = 1;
 const HEAT_FULL = 150; // $/m² at which the colour reaches the deepest red
-const HEAT_STOPS = [new THREE.Color(0xf2d8cc), new THREE.Color(0xe0786a), new THREE.Color(0xc8202a), new THREE.Color(0x7d0a12)];
+// PeopleCity look: the standard's one-hue scale, pale red > red > deep red (second stop halfway)
+const HEAT_STOPS = PC.on
+  ? [new THREE.Color(0xfce3df), new THREE.Color(0xfce3df).lerp(new THREE.Color(0xd63f28), 0.5), new THREE.Color(0xd63f28), new THREE.Color(0x8a2414)]
+  : [new THREE.Color(0xf2d8cc), new THREE.Color(0xe0786a), new THREE.Color(0xc8202a), new THREE.Color(0x7d0a12)];
 export function heatColour(perM2, out = new THREE.Color()) {
   const x = Math.min(0.9999, Math.sqrt(Math.max(0, perM2) / HEAT_FULL)) * (HEAT_STOPS.length - 1);
   const i = Math.floor(x);

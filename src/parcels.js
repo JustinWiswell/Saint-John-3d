@@ -2,6 +2,7 @@
 import { loadParcels } from './parcel-loader.js';
 import { compactShapes } from './packed.js';
 import * as THREE from 'three';
+import { PC } from './pc-look.js';
 import { gpuOnly } from './gpu-only.js';
 import { ground, onGround } from './ground.js';
 
@@ -74,7 +75,7 @@ export class ParcelLayer {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     pos = null;
-    this.lines = new THREE.LineSegments(gpuOnly(geo), onGround(new THREE.LineBasicMaterial({ color: 0xfff3c4 })));
+    this.lines = new THREE.LineSegments(gpuOnly(geo), onGround(new THREE.LineBasicMaterial({ color: PC.on ? 0xababab : 0xfff3c4 })));
     this.lines.visible = this.visible;
     this.scene.add(this.lines);
 
@@ -129,7 +130,7 @@ export class ParcelLayer {
     const fill = new THREE.BufferGeometry();
     fill.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     this.highlight.add(new THREE.Mesh(fill, onGround(new THREE.MeshBasicMaterial({ toneMapped: false,
-      color: 0xff2bd6, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
+      color: PC.on ? 0xd63f28 : 0xff2bd6, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
     }))));
     this.lot = new Sparkle(this.highlight, shape, onLot);
     this.highlight.visible = true;
@@ -220,7 +221,7 @@ export class Sparkle {
     this.shape = shape;
     this.glowWidth = 0; // rebuilt for the current zoom in update()
     this.glow = new THREE.Mesh(new THREE.BufferGeometry(), onGround(new THREE.MeshBasicMaterial({ toneMapped: false,
-      vertexColors: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      vertexColors: true, transparent: true, depthWrite: false, blending: PC.on ? THREE.NormalBlending : THREE.AdditiveBlending, side: THREE.DoubleSide,
     })));
     group.add(this.glow);
 
@@ -246,7 +247,7 @@ export class Sparkle {
     geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(count * 4), 4));
     this.points = new THREE.Points(geo, new THREE.PointsMaterial({ toneMapped: false,
       map: sparkTexture(), size: 2, sizeAttenuation: true, vertexColors: true, transparent: true,
-      depthWrite: false, blending: THREE.AdditiveBlending,
+      depthWrite: false, blending: PC.on ? THREE.NormalBlending : THREE.AdditiveBlending,
     }));
     this.points.frustumCulled = false;
     group.add(this.points);
@@ -286,7 +287,9 @@ export class Sparkle {
       pos[i * 3 + 1] = base + 0.2 + p.life * rise;
       pos[i * 3 + 2] = a.y + (b.y - a.y) * t + p.jz * w * 0.4;
       const fade = Math.sin(Math.PI * p.life); // fade in, then out
-      col[i * 4] = 1; col[i * 4 + 1] = 0.45 - p.life * 0.35; col[i * 4 + 2] = 0.9 - p.life * 0.1; col[i * 4 + 3] = fade;
+      if (PC.on) { col[i * 4] = 0.84; col[i * 4 + 1] = 0.25 - p.life * 0.1; col[i * 4 + 2] = 0.16 - p.life * 0.08; } // PeopleCity red
+      else { col[i * 4] = 1; col[i * 4 + 1] = 0.45 - p.life * 0.35; col[i * 4 + 2] = 0.9 - p.life * 0.1; }
+      col[i * 4 + 3] = fade;
     });
     pts.geometry.attributes.position.needsUpdate = true;
     pts.geometry.attributes.color.needsUpdate = true;
@@ -309,7 +312,7 @@ function sparkTexture() {
   const g = c.getContext('2d');
   const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
   grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(0.25, 'rgba(255,150,235,0.8)');
+  grad.addColorStop(0.25, PC.on ? 'rgba(255,200,190,0.8)' : 'rgba(255,150,235,0.8)');
   grad.addColorStop(1, 'rgba(255,30,210,0)');
   g.fillStyle = grad;
   g.fillRect(0, 0, 64, 64);
@@ -326,8 +329,8 @@ function glowBand(ring, w, yv) {
   const pos = [];
   const col = [];
   const idx = [];
-  const glow = new THREE.Color(0xff1fcf);
-  const core = new THREE.Color(0xffd6f6);
+  const glow = new THREE.Color(PC.on ? 0xd63f28 : 0xff1fcf); // PeopleCity: red, the one highlight
+  const core = new THREE.Color(PC.on ? 0xd63f28 : 0xffd6f6); // (PeopleCity: drawn over, not added, so red stays red on the pale map)
   for (let i = 0; i < n; i++) {
     const p = ring[i];
     const a = ring[(i + n - 1) % n];
