@@ -239,7 +239,6 @@ async function load() {
   try { scene.add(buildLandmarkBridges(mapConfig.landmarkBridges?.list, data.origin, 'road')); } catch (err) { console.warn('No bridge steelwork', err); }
   setLook(localStorage.getItem('look') === 'basic' ? 'basic' : 'detailed');
   if (data.generated) $('data-date').textContent = `Data from ${data.generated.slice(0, 10)}.`;
-  if (data.name) document.title = `${data.name} Digital Twin`;
 
   const [sx, sy] = data.start || [0, 0];
   const start = new THREE.Vector3(sx / 10, 0, -sy / 10);
@@ -633,7 +632,10 @@ async function startProperty() {
   layers.start();
   perfStartup.propertyReadyMs = Math.round(performance.now());
   hint.textContent = 'Tap a building or lot for its tax info, or a ship, train or bus to follow it';
-  showHint(mode === 'map');
+  // still reading the welcome notice: the tip waits behind it, and starts its few seconds once it's closed
+  const reading = !$('welcome').classList.contains('hidden');
+  showHint(mode === 'map', reading);
+  if (reading) $('btn-welcome').addEventListener('click', () => showHint(mode === 'map'), { once: true });
 }
 let propertyFrame=null;
 let propertyFocusDistance=85;
