@@ -15,8 +15,8 @@ import {grade} from './street-fit.js';
 // World axes: x = east, z = south (so north is -z), y = up. Units are metres.
 // The ground has real heights (see ground.js); water lies flat at its own level (the sea at 0).
 import * as THREE from 'three';
-import { pavement, finishPaving } from './sidewalks.js';
-const sidewalkURL = new URL('./sidewalk-data.json', import.meta.url);
+import { pavement, finishPaving, CURB_PROFILED } from './sidewalks.js';
+export const sidewalkURL = new URL('./sidewalk-data.json', import.meta.url);
 import { smoothRun, waterRuns } from './wharf.js';
 import { gpuOnly, uploadNow } from './gpu-only.js';
 import { pairsOf } from './packed.js';
@@ -30,6 +30,7 @@ import { addHouseDetails } from './building-details.js';
 import { elevationPlan } from './uptown.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
 import mapConfig from '../map.config.json';
+import { junctionBoxes, inBox, outsideRuns, smoothBox, triangles, coverAt, INSET } from './junction-paving.js';
 
 import { staticBatchKey, staticBatchVisible, staticBatchFor } from './static-batch.js';
 
@@ -51,7 +52,14 @@ const LAYERS = {
   wood: { order: -7, color: 0x6f9a5c },
   scrub: { order: -7, color: 0x93a970 },
   pitch: { order: -7, color: 0x7fb46a },
+  // one smooth road surface where several streets meet (src/junction-paving.js): under the
+  // sidewalks, which draw over it
+  pave: { order: -5.8, color: ASPHALT },
+  // Harbour Passage: the red asphalt trail along the waterfront
+  trail: { order: -5.7, color: 0x9b4a3d },
   sidewalk: { order: -5.5, color: 0xffffff },
+  // red brick sidewalks round a smoothed junction, over the City's sidewalk lines
+  curbwalk: { order: -5.4, color: 0xffffff },
   path: { order: -6, color: 0xb9b2a3 },
   // one asphalt for every street, main road, ramp and bridge deck, so they meet with no seam
   road: { order: -5, color: ASPHALT },
@@ -63,7 +71,7 @@ const LAYERS = {
   barrier: { order: -1, color: 0xffffff }, // bridge sides and safety barriers (vertex colours)
 };
 // how far each layer sits above the ground (metres)
-const LIFT = { water: 0.3, tide: 0.3, land: 0.3, park: 0.3, wood: 0.3, scrub: 0.3, pitch: 0.3, path: 0.12, road: 0.15, major: 0.15, marking: 0.2, bridge: 0 };
+const LIFT = { water: 0.3, tide: 0.3, land: 0.3, park: 0.3, wood: 0.3, scrub: 0.3, pitch: 0.3, path: 0.12, trail: 0.13, road: 0.15, major: 0.15, pave: 0.15, marking: 0.2, bridge: 0 };
 // longest edge of a draped piece (metres): short enough to follow the ground's shape, long
 // enough to stay cheap on a phone. Roads follow it closely; woods and parks (huge areas) more
 // loosely, sitting a little higher and pulled further towards the camera to make up for it.
@@ -89,7 +97,7 @@ const DETAIL_NEAR = 1800;
 const DETAIL_DROP = 3200; // past shadows.js DROP, so a block's shadows are always gone first
 const PAINTED = { wood: lin(0x6f9a5c), scrub: lin(0x93a970) };
 // draped layers kept at least this far (m) above the ground everywhere (see raiseAbove)
-const RAISE = { sidewalk: 0.04, bridge: 0.08, road: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
+const RAISE = { sidewalk: 0.04, curbwalk: 0.04, trail: 0.06, bridge: 0.08, road: 0.08, pave: 0.08, major: 0.08, path: 0.06, marking: 0.12, park: 0.03, wood: 0.03, scrub: 0.03, pitch: 0.03, land: 0.03 };
 
 const MAJOR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'motorway_link', 'trunk_link', 'primary_link']);
 const CENTER_LINE = new Set(['trunk', 'primary', 'secondary', 'tertiary', 'unclassified', 'residential', 'trunk_link', 'primary_link', 'secondary_link', 'tertiary_link']);
@@ -821,7 +829,7 @@ export class World {
       if (layer === 'terrain') m.color.set(0xffffff).multiplyScalar(1.25);
       this.materials[layer] = layer === 'terrain' || layer === 'ground' ? m : onGround(m, layer === 'tide' ? 0.0003 : layer === 'bridge' || layer === 'barrier' || layer === 'deckmark' ? 0.001 : AREA.has(layer) ? 0.008 : 0.0025);
       // the natural look (src/look.js): grain on grass and ground, treetops in the woods, moving water
-      if (layer === 'sidewalk') finishPaving(this.materials[layer]);
+      if (layer === 'sidewalk' || layer === 'curbwalk') finishPaving(this.materials[layer]);
       if (layer === 'terrain' || layer === 'land' || layer === 'park' || layer === 'scrub' || layer === 'pitch') groundGrain(this.materials[layer], layer === 'pitch' ? 0.5 : 1, layer === 'land' || layer === 'terrain');
       else if (layer === 'wood') canopyGrain(this.materials[layer]);
       else if (layer === 'water' || layer === 'tide') waterLook(this.materials[layer], layer === 'tide');
@@ -856,7 +864,7 @@ export class World {
     const source = this.chunk(x, z, global);
     const key = staticBatchKey(x, z, layer, global);
     const c = key === null ? source : staticBatchFor(this.staticBatches, key, source, layer);
-    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings' || layer === 'sidewalk', layer === 'buildings');
+    if (!c.builders[layer]) c.builders[layer] = new GeoBuilder(layer !== 'ground', layer === 'buildings' || layer === 'sidewalk' || layer === 'curbwalk', layer === 'buildings');
     return c.builders[layer];
   }
 
@@ -885,6 +893,7 @@ export class World {
     // processor core, while this page raises the buildings (streamBuildings) at the same time;
     // finishBase() then takes them in. The worker gets the ground before it is levelled below,
     // and levels its copy the same way.
+    this.junctionBoxes = junctionBoxes(mapConfig.smoothJunctions?.list, data.origin);
     this.baseJob = this.startBase(data);
     // level paved areas (the container terminal deck) flatten the ground before it is drawn
     const levels = ground.ready && data.origin ? ground.addLevelAreas(levelAreas(mapConfig.levelAreas, data.origin)) : [];
@@ -913,6 +922,7 @@ export class World {
     // The sidewalks now: the buildings' porches and steps keep clear of them (walkClearance). They
     // lie over the roads, which come later from the worker, so they are set aside until then.
     const inventory = await walks;
+    this.walksData = inventory; // (for the smooth junctions, if there is no map worker)
     if (inventory) pavement(this, inventory, ground, densify, ribbon, rgb8,
       (x,z)=>coreAt(x,-z,this.coreAreas)==='brick');
     for (const c of [...this.chunks.values(), ...this.staticBatches.values()]) {
@@ -930,7 +940,7 @@ export class World {
   /** What the map worker needs: the ground as loaded, and the map's water, roads and woods. */
   baseInput(data) {
     return {
-      rect: data.rect, origin: data.origin, roads: data.roads, water: data.water, land: data.land, decks: data.decks,
+      rect: data.rect, origin: data.origin, roads: data.roads, water: data.water, land: data.land, decks: data.decks, names: data.names,
     };
   }
 
@@ -962,7 +972,7 @@ export class World {
    * worker's copy of the ground; the page's own was done in build()). The ground blocks are left
    * to the page (build), which makes them while the worker makes the roads.
    */
-  computeBase(data, levelGround = false) {
+  computeBase(data, levelGround = false, walks = null) {
     this.data = data;
     const r = data.rect;
     this.rect = { minX: r.minX / 10, maxX: r.maxX / 10, minZ: -r.maxY / 10, maxZ: -r.minY / 10 };
@@ -973,7 +983,16 @@ export class World {
     for (const w of data.water || []) this.addArea(w.t ? 'tide' : 'water', w);
     for (const w of data.land || []) this.addArea('land', w);
     this.bridgeRoads = [];
-    for (const road of joinBridgeWays(data.roads || [])) this.addRoad(road);
+    const roads = joinBridgeWays(data.roads || []);
+    // Harbour Passage joined up where OSM leaves a gap (map.config.json trailLinks)
+    const o = data.origin;
+    if (o) {
+      for (const t of mapConfig.trailLinks?.list || []) {
+        roads.push({ k: 'trail', w: t.width || 3.5, f: 8, p: t.line.flatMap(([lat, lon]) => [Math.round((lon - o.lon) * o.mLon * 10), Math.round((lat - o.lat) * o.mLat * 10)]) });
+      }
+    }
+    this.addSmoothJunctions(data, roads, walks);
+    for (const road of roads) this.addRoad(road);
     if (ground.ready) this.addBridgeBarriers();
     // lift draped layers clear of the ground here too (the same as flushChunk would)
     const out = (builders) => {
@@ -990,7 +1009,7 @@ export class World {
     const chunks = [...this.chunks].map(([key, c]) => ({ key, layers: out(c.builders) }));
     const batches = [...this.staticBatches].map(([key, c]) => ({ key, layer: c.layer, cells: [...c.cells].map((x) => keyOf.get(x)), layers: out(c.builders) }));
     this.roadGrid = new Map(); // (the page has its own)
-    return { chunks, batches, bridgeRoads: this.bridgeRoads, barrierLog: this.barrierLog ?? null };
+    return { chunks, batches, bridgeRoads: this.bridgeRoads, barrierLog: this.barrierLog ?? null, covers: (this.smoothJunctions || []).map((j) => j.cover) };
   }
 
   /** The chunk filed under key (chunkKey or 'global'). */
@@ -1006,7 +1025,7 @@ export class World {
    */
   async finishBase() {
     await this.baseReady;
-    if (!this.baseTaken) this.takeBase(new World(null).computeBase(this.baseInputData)); // no worker
+    if (!this.baseTaken) this.takeBase(new World(null).computeBase(this.baseInputData, false, this.walksData)); // no worker
     this.baseInputData = null;
   }
 
@@ -1032,8 +1051,11 @@ export class World {
     this.bridgeRoads = base.bridgeRoads;
     this.barrierLog = base.barrierLog;
     const all = [...this.chunks.values(), ...this.staticBatches.values()];
+    // the City's sidewalk panels stop at the smooth junctions' curbs and brick (no panel out in the road)
+    const covers = base.covers || [];
     for (const c of all) {
       if (!c.early) continue;
+      if (covers.length && c.early.sidewalk) dropCovered(c.early.sidewalk, covers);
       for (const [layer, b] of Object.entries(c.early)) {
         if (c.builders[layer]) c.builders[layer].append(b);
         else { c.builders[layer] = b; mine.add(b); }
@@ -1278,6 +1300,69 @@ export class World {
         if (m === ab) { const mx = (ax + bx) / 2; const mz = (az + bz) / 2; stack.push(ax, az, mx, mz, cx, cz, mx, mz, bx, bz, cx, cz); }
         else if (m === bc) { const mx = (bx + cx) / 2; const mz = (bz + cz) / 2; stack.push(ax, az, bx, bz, mx, mz, ax, az, mx, mz, cx, cz); }
         else { const mx = (cx + ax) / 2; const mz = (cz + az) / 2; stack.push(ax, az, bx, bz, mx, mz, mx, mz, bx, bz, cx, cz); }
+      }
+    }
+  }
+
+  /**
+   * Where several streets meet in a smoothJunctions box (map.config.json), draw them as one
+   * smooth surface with curb returns, with red brick sidewalks along the curbs (src/junction-paving.js).
+   * addRoadPiece then draws only the parts of those streets outside the box.
+   */
+  addSmoothJunctions(data, roads, walks) {
+    this.smoothJunctions = [];
+    const boxes = junctionBoxes(mapConfig.smoothJunctions?.list, data.origin);
+    if (!ground.ready || !boxes.length) return;
+    const o = data.origin;
+    const same = walks?.origin && ['lat', 'lon', 'mLat', 'mLon'].every((k) => Math.abs(o[k] - walks.origin[k]) < 1e-5);
+    // (King and Germain are paved out to their sidewalks by sidewalks.js: CURB_PROFILED)
+    const lines = roads.filter((r) => !((r.f || 0) & 10)).map((r) => ({ pts: toXZ(r.p), hw: r.w / 2, k: r.k, wide: CURB_PROFILED.has(data.names?.[r.n]) }));
+    const walkLines = same ? walks.rows.map(([, , width, , p]) => {
+      const pts = [];
+      for (let i = 0; i < p.length; i += 2) pts.push([p[i] / 10, p[i + 1] / 10]);
+      return { pts, w: width || 2.5 };
+    }) : [];
+    const brick = rgb8(0x9c5046);
+    for (const box of boxes) {
+      const res = smoothBox(box, lines, walkLines);
+      this.smoothJunctions.push({ box, quiet: res.quiet, cover: res.cover });
+      const cx = (box.minX + box.maxX) / 2; const cz = (box.minZ + box.maxZ) / 2;
+      // the road: one draped surface, corners shared
+      const b = this.builder(cx, cz, 'pave');
+      const seen = new Map();
+      const v = (x, z) => {
+        const k = `${Math.round(x * 100)},${Math.round(z * 100)}`;
+        let i = seen.get(k);
+        if (i == null) { i = this.pavedVertex(b, x, z, LIFT.pave); seen.set(k, i); }
+        return i;
+      };
+      for (const [ax, az, bx, bz, qx, qz] of triangles(res.road, 6)) b.tri(v(ax, az), v(bx, bz), v(qx, qz));
+      // the red brick sidewalks along every curb (pavers in metres, as the City's sidewalks), and
+      // the curb face down to the road
+      const w = this.builder(cx, cz, 'curbwalk');
+      const top = (x, z) => grade(ground, x, z) + 0.27;
+      const tint = (x, z) => { const s = ground.shadeAt(x, z) / 1.25; return brick.map((c) => Math.min(255, Math.round(c * s))); };
+      const bv = (x, z) => w.vert(x, top(x, z), z, tint(x, z), x, z, 2);
+      for (const [ax, az, bx, bz, qx, qz] of triangles(res.walk, 4)) {
+        const i = bv(ax, az); bv(bx, bz); bv(qx, qz);
+        w.tri(i, i + 1, i + 2);
+      }
+      for (const { outer, holes } of res.walk) {
+        for (const ring of [outer, ...holes]) {
+          for (let k = 0; k < ring.length; k++) {
+            const [ax, az] = ring[k]; const [bx, bz] = ring[(k + 1) % ring.length];
+            const l = Math.hypot(bx - ax, bz - az);
+            if (l < 1e-3) continue;
+            const mx = (ax + bx) / 2; const mz = (az + bz) / 2; const nx = -(bz - az) / l * 0.35; const nz = (bx - ax) / l * 0.35;
+            if (res.onRoad(mx + nx, mz + nz) === res.onRoad(mx - nx, mz - nz)) continue;
+            const ya = top(ax, az); const yb = top(bx, bz);
+            const i = w.vert(ax, ya, az, [135, 129, 117]);
+            w.vert(ax, ya - 0.28, az, [38, 36, 34]);
+            w.vert(bx, yb, bz, [135, 129, 117]);
+            w.vert(bx, yb - 0.28, bz, [38, 36, 34]);
+            w.tri(i, i + 1, i + 3); w.tri(i, i + 3, i + 2);
+          }
+        }
       }
     }
   }
@@ -1538,7 +1623,7 @@ export class World {
     const drivable = !(f & 8);
     // a bridge deck runs straight between its ends (see ground.addDecks), drawn solid
     const bridge = ground.ready && f & 2;
-    const layer = bridge ? 'bridge' : !drivable ? 'path' : MAJOR.has(road.k) ? 'major' : 'road';
+    const layer = bridge ? 'bridge' : road.k === 'trail' ? 'trail' : !drivable ? 'path' : MAJOR.has(road.k) ? 'major' : 'road';
     const hw = road.w / 2;
     const mid = pts[Math.floor(pts.length / 2)];
     const b = this.builder(mid[0], mid[1], layer);
@@ -1549,21 +1634,44 @@ export class World {
     const lit = ys && deckShades(pts, ys);
     const put = (bb, x, z, i, up) => (ys ? bb.vert(x, ys[i] + up, z, lit[i]) : drivable ? this.pavedVertex(bb,x,z,lift+up) : this.gv(bb, x, z, lift + up));
     const wide = ys ? wideIn ?? this.bridgeWidths(pts, hw).wide : null;
-    ribbon(b, pts, hw, put, wide);
-    // round-ish caps so joins and intersections look filled
+    // inside a smooth junction box the street is part of one shape (addSmoothJunctions): only
+    // the parts outside it are drawn here, overlapping it by INSET
+    const boxes = drivable && !bridge ? (this.smoothJunctions || []).filter((j) => pts.some(([x, z]) => inBox(j.box, x, z, -hw - 1))) : [];
     const hwAt = (i) => (baseIn ? baseIn[i] : hw);
-    if (first) disc(b, pts, 0, hwAt(0), put);
-    if (last) disc(b, pts, pts.length - 1, hwAt(pts.length - 1), put);
-    for (let i = 1; i < pts.length - 1; i++) {
-      if (turnAngle(pts[i - 1], pts[i], pts[i + 1]) > 0.5) disc(b, pts, i, hwAt(i), put);
+    if (!boxes.length) {
+      ribbon(b, pts, hw, put, wide);
+      // round-ish caps so joins and intersections look filled
+      if (first) disc(b, pts, 0, hwAt(0), put);
+      if (last) disc(b, pts, pts.length - 1, hwAt(pts.length - 1), put);
+      for (let i = 1; i < pts.length - 1; i++) {
+        if (turnAngle(pts[i - 1], pts[i], pts[i + 1]) > 0.5) disc(b, pts, i, hwAt(i), put);
+      }
+    } else {
+      let runs = [pts];
+      for (const j of boxes) runs = runs.flatMap((r) => outsideRuns(r, j.box));
+      const inner = (p) => boxes.some((j) => inBox(j.box, p[0], p[1], INSET));
+      for (const r of runs) {
+        // (put's i indexes heights only on bridges, which never come here)
+        ribbon(b, r, hw, put);
+        if (first && r[0] === pts[0] && !inner(r[0])) disc(b, r, 0, hwAt(0), put);
+        if (last && r[r.length - 1] === pts[pts.length - 1] && !inner(r[r.length - 1])) disc(b, r, r.length - 1, hwAt(pts.length - 1), put);
+        for (let i = 1; i < r.length - 1; i++) {
+          if (turnAngle(r[i - 1], r[i], r[i + 1]) > 0.5) disc(b, r, i, hw, put);
+        }
+      }
     }
     if (drivable && CENTER_LINE.has(road.k) && !(f & 1) && road.w >= 6) {
       const solid = MAJOR.has(road.k);
       const m = this.builder(mid[0], mid[1], bridge ? 'deckmark' : 'marking');
       const up = LIFT.marking - lift;
       const putM = (bb, x, z, i) => put(bb, x, z, i, up);
-      if (solid) ribbon(m, pts, 0.12, putM);
-      else dashes(m, pts, 0.1, 3, 6, putM);
+      // no centre line across a smoothed junction (as on a real street)
+      const quiet = boxes.flatMap((j) => j.quiet);
+      const lines = quiet.length ? clearOf(densify(pts, 1), quiet) : [pts];
+      for (const l of lines) {
+        if (solid) ribbon(m, l, 0.12, putM);
+        else dashes(m, l, 0.1, 3, 6, putM);
+      }
     }
   }
 
@@ -2054,6 +2162,31 @@ function densify(pts, maxLen) {
     out.push(pts[i]);
   }
   return out;
+}
+
+/** Drop a builder's triangles whose middle lies on a smooth junction's road or brick. */
+function dropCovered(b, covers) {
+  const P = b.pos; const I = b.idx;
+  let n = 0;
+  for (let t = 0; t < b.ni; t += 3) {
+    const a = I[t] * 3; const c = I[t + 1] * 3; const d = I[t + 2] * 3;
+    const x = (P[a] + P[c] + P[d]) / 3; const z = (P[a + 2] + P[c + 2] + P[d + 2]) / 3;
+    if (covers.some((cv) => coverAt(cv, x, z))) continue;
+    I[n++] = I[t]; I[n++] = I[t + 1]; I[n++] = I[t + 2];
+  }
+  b.ni = n;
+}
+
+/** The runs of a (dense) line outside every disc { x, z, r }. */
+function clearOf(pts, discs) {
+  const runs = [];
+  let run = [];
+  for (const p of pts) {
+    if (discs.some((d) => (p[0] - d.x) ** 2 + (p[1] - d.z) ** 2 < d.r * d.r)) { if (run.length >= 2) runs.push(run); run = []; }
+    else run.push(p);
+  }
+  if (run.length >= 2) runs.push(run);
+  return runs;
 }
 
 function turnAngle(a, b, c) {

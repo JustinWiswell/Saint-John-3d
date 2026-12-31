@@ -1,6 +1,7 @@
 node_modules/
 dist/
 .osm-cache/
+.geonb-cache/
 public/data/
 .env
 .env.*

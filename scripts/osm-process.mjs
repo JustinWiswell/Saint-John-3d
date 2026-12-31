@@ -11,6 +11,10 @@ export const DRIVABLE = new Set([
 ]);
 
 const DRAWN_ONLY = new Set(['pedestrian', 'track', 'busway']);
+// Harbour Passage (Justin, Dec 20: "has the same red paths", meeting the red sidewalks at Market
+// Slip): OSM footways/cycleways/paths by that name come in as kind 'trail'
+export const HARBOUR_PASSAGE = /harbou?r\s*passage/i;
+const TRAIL_WAYS = new Set(['footway', 'cycleway', 'path', 'pedestrian']);
 
 const ROAD_WIDTH = {
   motorway: 14, trunk: 12, primary: 11, secondary: 10, tertiary: 9,
@@ -454,6 +458,15 @@ export function processOverpass(raw, config) {
           if (!DRIVABLE.has(t.highway)) f |= 8;
           if (t.oneway === '-1') { road.p = flat(piece.pts.slice().reverse()); f |= 1; }
           if (f) road.f = f;
+          roads.push(road);
+        }
+      } else if (HARBOUR_PASSAGE.test(t.name || '') && TRAIL_WAYS.has(t.highway) && t.area !== 'yes') {
+        // Harbour Passage, the red waterfront trail (drawn red, on the ground, not driven)
+        for (const piece of clipPolyline(toXY(ll), r)) {
+          if (piece.pts.length < 2) continue;
+          const road = { k: 'trail', w: Math.round((parseMetres(t.width) || 3.5) * 10) / 10, p: flat(piece.pts), f: 8 };
+          const n = nameId(t.name);
+          if (n >= 0) road.n = n;
           roads.push(road);
         }
       } else if (t.building && t.building !== 'no') {
