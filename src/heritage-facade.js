@@ -1,17 +1,11 @@
 import {signs} from './heritage-trim.js';
-import {glass} from './water-street.js';
+import {agedWall,pane} from './heritage-materials.js';
+import {glass,address} from './water-street.js';
 import {iron} from './site-mesh.js';
 
-import {panes,paneUV} from './heritage-glass.js';
+import {panes} from './heritage-glass.js';
 import {rgb} from './landmark-mesh.js';
-import {T,windowTile,AGED_BRICK} from './building-kit.js';
-
-function pane(b,w,l,r,y,h,depth,seed,cell,tint){
-  const n=b.nv;
-  for(const [u,v] of [[0,1],[1,1],[1,0],[0,0]])
-    b.vert(...w.at(u?r:l,depth,v?y:h),rgb(tint),...paneUV(cell,u,v),windowTile(T.plain,1+seed%14));
-  b.tri(n,n+1,n+2); b.tri(n,n+2,n+3);
-}
+import {T,windowTile} from './building-kit.js';
 
 // Painted lettering, relief and worn finishes stay in the building batch.
 function detail(b,w,l,r,y,h,depth,col,[u,v,a,d]){
@@ -24,42 +18,22 @@ function detail(b,w,l,r,y,h,depth,col,[u,v,a,d]){
 const stone=0xcab89a,shadow=0x4f2b27;
 const colour=hex=>parseInt(hex,16);
 
-// Split the wall behind projecting sills so each storey can start at a
-// different point in the running bond without skewing vertical streaks.
-function agedWall(b,w,floor,top,step,rows,brick,seed){
-  const base=rgb(brick),count=Math.ceil(w.length/1.24);
-  const sill=k=>floor+k*step+.53-.26;
-  for(let k=-1;k<rows;k++){
-    const bottom=k<0 ? floor-.08 : sill(k);
-    const cap=k===rows-1 ? top : sill(k+1);
-    const phase=seed*.137+k*.382;
-    const start=b.nv;
-    for(let i=0;i<=count;i++){
-      const u=w.length*i/count;
-      const tint=i===0||i===count ? .59 : .96+.18*Math.sin(i*3.7+seed)+.12*Math.cos(u*.79);
-      const wet=Math.max(0,Math.sin(4.1*i+seed+k*.6))**4;
-      for(const y of [bottom,cap]){
-        const shade=tint*(y===cap ? .87-.37*wet : 1-.11*wet);
-        const c=base.map(v=>Math.min(255,Math.round(v*shade)));
-        b.vert(...w.at(u,-.32,y),c,u/4.1+phase,(cap-y)/step,AGED_BRICK);
-      }
-      if(i){
-        const n=start+2*i;
-        b.tri(n-2,n,n+1); b.tri(n-2,n+1,n-1);
-      }
-    }
-  }
-}
-
 // A profile describes one street elevation. Windows use normalized units
 // (0–200) per floor. Never rescale the surveyed wall to fit a photograph.
 export function heritageFacade(b,w,base,floor,top,p){
   const {length:L,plane,box,panel}=w;
   const brick=colour(p.colour),trim=colour(p.trim),paint=colour(p.paint);
-  const shopTop=floor+(top-floor)*.29,step=(top-shopTop-.72)/p.rows.length;
+  const shopTop=floor+(p.number!==undefined?Math.min(6.3,(top-floor)*.32):(top-floor)*.29),step=(top-shopTop-.72)/p.rows.length;
   plane(0,L,-.31,base,floor,0x756356);
   const seed=parseInt(p.address,10);
-  agedWall(b,w,shopTop,top,step,p.rows.length,brick,seed);
+  if(p.ashlar){
+    w.masonry(-.32,shopTop-.08,top,brick,true);
+    for(let t=shopTop+.4;t<top-.6;t+=.61)plane(0,L,-.31,t,t+.032,0x8c7867);
+    for(let j=0;j<=p.shop.length;j++){
+      const x=.24+(L-.48)*j/p.shop.length;
+      box(x-.18,x+.18,-.32,-.115,shopTop,top-.7,trim);
+    }
+  }else agedWall(b,w,shopTop,top,step,p.rows.length,brick,seed);
   plane(0,L,-.78,floor,shopTop,iron);
   panel([[0,-.78,floor],[0,0,floor],[L,0,floor],[L,-.78,floor]],stone);
   const unit=L/p.shop.length;
@@ -69,8 +43,15 @@ export function heritageFacade(b,w,base,floor,top,p){
     const l=i*unit+.1,r=(i+1)*unit-.1,x=(l+r)/2,door=p.shop[i]==='D';
     const transom=shopTop-1.45;
     if(door){
-      w.door(x,floor,Math.min(.93,(r-l)*.49),2.7,-.68,paint);
-      glass(b,w,l,r,-.53,floor+2.72,transom,i+2);
+      const height=Math.min(2.7,transom-floor-.32);
+      w.door(x,floor,Math.min(.93,(r-l)*.49),height,-.68,paint);
+      glass(b,w,l,r,-.53,floor+height+.02,transom,i+2);
+      if(p.portal){
+        const radius=Math.min(1.13,(r-l)/2-.15);
+        w.arch(x,radius,transom-.36,.76,-.14,trim,iron,8);
+        for(const u of [x-radius,x+radius])box(u-.12,u+.12,-.55,-.1,floor,transom-.31,trim);
+      }
+      if(p.number&&i===p.shop.indexOf('D'))address(plane,x,shopTop-.31,p.address,0xf5d59a);
     }else{
       const display=panes[displays[windowIndex++%displays.length]];
       pane(b,w,l,r,floor+.61,transom,-.43,seed+i,display,paint);
@@ -132,7 +113,16 @@ export function heritageFacade(b,w,base,floor,top,p){
     }
   }
   p.rows.forEach(([head,xs],k)=>{
-    const y=shopTop+step*k+.53,h=shopTop+step*(k+1)-.58;
+    const y=shopTop+step*k+.53;
+    const h=p.id ? y+Math.min(step-1.11,4.1-k*.36) : shopTop+step*(k+1)-.58;
+    if(p.dormers&&k===p.rows.length-1){
+      plane(0,L,-.108,y-.26,top-.68,0x38514b);
+    }
+    if(p.id&&step>5.3){
+      const band=h+.46;
+      plane(0,L,-.22,band,band+.15,p.ashlar?stone:trim);
+      if(k===p.rows.length-1||p.id===9304||p.id===7520)relief(band+.17,.28,trim);
+    }
     const flat=head==='flat',paired=head==='paired';
     for(let j=0;j<xs.length;j+=2){
       const l=xs[j]*L/200,r=xs[j+1]*L/200,x=(l+r)/2,rad=(r-l)/2;
@@ -145,7 +135,11 @@ export function heritageFacade(b,w,base,floor,top,p){
       const key=seed+k*7+j/2;
       const treatment=key%5===0?panes.blind:key%5===3?panes.curtain:panes.sash;
       pane(b,w,l,r,y,t,-.284,key,treatment,head==='stone'?0xddd3be:0x443633);
-      if(flat)plane(l-.14,r+.14,-.102,t,t+.23,trim);
+      if(p.dormers&&k===p.rows.length-1){
+        plane(l-.21,r+.21,-.097,y-.16,t+.15,paint);
+        pane(b,w,l,r,y,t,-.088,key,treatment,trim);
+        panel([[l-.26,-.08,t],[r+.26,-.08,t],[x,-.08,t+.47]],paint);
+      }else if(flat)plane(l-.14,r+.14,-.102,t,t+.23,trim);
       else{
         const at=(f,s)=>[x+(rad+s)*Math.cos(f*Math.PI),-.135,t+(rise+s)*Math.sin(f*Math.PI)];
         const segments=head==='round'?6:3;
@@ -157,10 +151,21 @@ export function heritageFacade(b,w,base,floor,top,p){
         }
       }
 
+      if(p.id===7520||p.id===9304||p.id===7563){
+        const a=h+.6,d=shopTop+step*(k+1)-.45;
+        if(d>a+.22){
+          plane(l,r,-.24,a,d,trim);
+          plane(l+.095,r-.095,-.21,a+.09,d-.09,brick);
+          if(p.id===7520)panel([[x-.23,-.19,(a+d)/2],[x,-.19,a+.08],[x+.23,-.19,(a+d)/2],[x,-.19,d-.08]],stone);
+        }
+      }
       if(head==='stone'||head==='segment'&&k===0){
         const crown=head==='stone' ? 0xe2d4b7 : 0xb07554;
         panel([[x-.075,-.095,h-.065],[x+.075,-.095,h-.065],
           [x+.135,-.095,h+.23],[x-.135,-.095,h+.23]],crown);
+      }
+      if(p.id===9304||p.id===12201||p.id===12203){
+        for(const u of [l,r])plane(u-.075,u+.075,-.104,y,t,trim);
       }
       if(paired&&r-l>1.6)plane(x-.063,x+.063,-.104,y,t+.12,iron);
       if(head==='stone'||k===0&&paired)plane(l-.08,r+.08,-.1,y-.14,y,stone);
@@ -172,7 +177,7 @@ export function heritageFacade(b,w,base,floor,top,p){
     panel([[0,-.07,y],[L,-.07,y],[L,-.32,y],[0,-.32,y]],head==='stone'?stone:0xae795b);
     plane(0,L,-.298,y-.33,y-.21,0x422626);
     if(head==='round'||head==='stone'||flat&&k===1)relief(y-.32,.22,head==='stone'?stone:brick);
-    if(flat&&k===0)for(let j=1;j<=4;j++)plane(0,L,-.295,y+j*.54,y+j*.54+.075,shadow);
+    if(flat&&k===0&&!p.ashlar)for(let j=1;j<=4;j++)plane(0,L,-.295,y+j*.54,y+j*.54+.075,shadow);
   });
   plane(0,L,-.31,top-.9,top-.74,shadow);
   plane(0,L,-.21,top-.75,top-.06,shadow);

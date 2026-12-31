@@ -1,3 +1,4 @@
+import {princeWalls} from './uptown-blocks.js';
 import {resolveCampuses} from './site-profiles.js';
 import {siteProfile,institution} from './institutions.js';
 import {marketArch,marketLane,marketBuildings,civicSite,civicBuilding,clubGrounds,clubGarden} from './civic-landmarks.js';
@@ -1662,7 +1663,7 @@ export class World {
       : landmark==='bandstand' ? bandstand(b,pre,ground)
       : landmark==='market' ? market(b,pre)
       : landmark==='stage' ? stage(b,pre,ground)
-      : addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift, roofBase: pre.roofBase });
+      : addKitBuilding(b, outer, holes, { facade, replaceWall:princeWalls(b,pre,(x,z)=>ground.heightAt(x,z)), bottom, top, base, style, hash, roof: item.r, rise: item.q != null ? item.q / 10 : null, roofColour: item.c, houses: pre.houses, houseRoofs: item.hr, lift, roofBase: pre.roofBase });
     if(civic?.id==='cityMarket'){
       marketLane(b,ground);
       marketArch(b,ground);
