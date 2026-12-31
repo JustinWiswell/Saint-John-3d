@@ -514,7 +514,7 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: shape, rise, roofColour, wallColour, wallTexture, houses, houseRoofs, lift = 0, roofBase = base }) {
+export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: shape, rise, roofColour, wallColour, wallTexture, replaceWall, houses, houseRoofs, lift = 0, roofBase = base }) {
   let st = STYLES[style] || STYLES.c;
   if (st.variants) {
     // pick a wall covering (brick veneer only on one-storey houses)
@@ -611,6 +611,7 @@ export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, sty
       // whole windows along each straight stretch of wall, never across a corner; a stretch too
       // short for a whole window shows one squeezed in the middle, or plain wall
       const wallTop = top - (cornice?.[1] || 0);
+      if (replaceWall && ring0 === outer && replaceWall(run,wallTop)) continue;
       const band = plan && ring0 === outer && !ridge && !parts
         ? streetBand(run, plan, bottom, wallTop, facade.nearest, facade.terrain) : null;
       const fronts = band && sections(plan,band.bays);
@@ -692,7 +693,7 @@ export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, sty
       }
     }
   } else if (ridge) addPitchedRoof(b, outer, ridge, roof, roofTile);
-  else if (cornice) addRoofBlock(b, outer, holes, { top, cornice, st, th: hash, roof, style, plan });
+  else if (cornice) addRoofBlock(b, outer, holes, { top, cornice, st, th: hash, roof, style, plan, recessed: !!replaceWall });
   else addFlatRoof(b, outer, holes, { top, roof, st, style });
 
   return { eave, floorH, wall, wallHex };
@@ -758,7 +759,7 @@ export function addPartyWall(b, p, q, own, other, rgb, tile) {
 // a flat roof with a cornice (or a commercial parapet) is one block: the roof slab sits on the
 // walls, a little wider than them, its sides painted as the fascia. Nothing to line up between a
 // border and the roof, so no seams.
-function addRoofBlock(b, outer, holes, { top, cornice, st, th, roof, style, plan }) {
+function addRoofBlock(b, outer, holes, { top, cornice, st, th, roof, style, plan, recessed }) {
   const [out, h] = cornice;
   const trim = toRGB(pick(st.trim, th >>> 4));
   const trimDark = toRGB(pick(st.trim, th >>> 4), 0.55);
@@ -804,7 +805,12 @@ function addRoofBlock(b, outer, holes, { top, cornice, st, th, roof, style, plan
     s = b.nv; // underside of the overhang
     b.vert(p[0], y0, p[1], trimDark, 0, 0, T.plain); b.vert(q[0], y0, q[1], trimDark, u, 0, T.plain);
     b.vert(Q[0], y0, Q[1], trimDark, u, 1, T.plain); b.vert(P[0], y0, P[1], trimDark, 0, 1, T.plain);
-    b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2);
+    // The recessed street elevations expose the underside from below.
+    if (recessed) {
+      b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
+    } else {
+      b.tri(s, s + 2, s + 1); b.tri(s, s + 3, s + 2);
+    }
   }
   if (seat) {
     addFlatRoof(b, outer, holes, { top: deck, roof, st, style });

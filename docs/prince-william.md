@@ -46,3 +46,34 @@ The optional `sign` field must match a label in `src/heritage-trim.js`. The pilo
 The wall mesh splits behind the sill bands. Each floor offsets a shared brick pattern horizontally, keeping the runoff vertical. Bright salt patches, mortar joints and dark streaks are procedural. The upper and lower bounds of each strip follow the existing elevation, with a final strip reaching the roof.
 
 The material reserves seed 14 of the flat roof tile for aged masonry. Its unused green surface channel stores the weathering pattern. Ordinary roofs use the original colour texture and ignore that channel. Keep the flat roof free of glass coverage and use the unseeded tile for roof geometry.
+
+## Prince William and Water Street extension
+
+The expansion uses the same opening coordinates, weathering, glass and geometry batch as the five-building pilot. These profiles are hand readings of archive photographs and parcel boundaries. They are separate from the five auto-extracted profiles, so rerunning the pilot extractor leaves them intact.
+
+### Reference register
+
+The links below are to Canadian Register of Historic Places image sets. The image files are not shipped with the app.
+
+| Side | Address or building | Details taken from the reference |
+| --- | --- | --- |
+| Prince William | [76–78](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=12201) | Tall light storefront and paired outer openings |
+| Prince William | [80–82](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=6160) | Wide lower bays, larger central window and smaller attic openings |
+| Prince William | [86–88](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=7245) | Two shops and grouped arched windows |
+| Prince William | [92–96](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=9304) | Central arch, five bays, seven attic openings |
+| Prince William | [102–108](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=12203) | Five entrances and a bracketed upper band |
+| Prince William | [115](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=9300) | Stone palette and upper arch treatment, simplified roof |
+| Prince William | [122–124](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=8387) | Paired entrances, light stone and three dormers |
+| Prince William | [126–140](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=7377) | Postal Station A, sandstone piers, arched lower lights and lower annex cornice |
+| Prince William | [154–158](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=7563) | Five arched bays, alternating doors |
+| Prince William | [160](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=7520) | Contrasting panels and decorative brick bands |
+| Water | [Smalley's](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=9303) | Solid brick service level with side door, three windows under a hood |
+| Water | [Dearborn](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=9305) | Five columns of openings over the centre door |
+| Water | [Hall and Fairweather](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=9299) | Paired outside lights, short upper windows and green coping |
+| Water | [E. Leonard](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=11897) | Three segmental arches, southern entrance and high sills |
+
+### Limits and checks
+
+The designs at 85, 111, 120, 127, 162 and 177 Prince William are estimates. The gap between 96 and 102 uses an unnumbered infill design keyed internally as 98. The split within the combined 80–88 parcel and the setbacks above shorter street walls are visual estimates. The joined lidar outlines determine the overall heights. Shop displays, paint, doors and weathering are illustrative. The work does not establish current occupants or survey-grade dimensions.
+
+The two east-side records match bounds and vertex count, then select west-facing edges. Unmatched walls continue through the normal building renderer. The original roofs, holes, picking and driving outlines remain in use. Recheck the edge indices and parcel widths after a map refresh. Run the full test suite against the published map to exercise the footprint and budget checks. The east-side test counts the new elevations separately from the existing roof and remaining walls.
