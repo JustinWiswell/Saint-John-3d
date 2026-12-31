@@ -1,3 +1,4 @@
+import {AGED_BRICK} from '../src/building-kit.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {compileFacade} from './extract-facades.mjs';
@@ -37,4 +38,21 @@ test('Prince William elevations fit the mapped width and retain floor-specific o
     heritageFacade(b,elevation(b,[0,0],[width,0]),0,1,20,p);
   }
   assert.deepEqual(profiles[9299].review,[{row:0,borrowedFrom:1}]);
+});
+
+test('runoff starts at each sill with distinct offsets and vertical alignment',()=>{
+  for(const p of Object.values(profiles)){
+    const starts=new Set(),columns=new Map();
+    const b={nv:0,vert(x,y,z,c,u,v,tile){
+      if(tile===AGED_BRICK){
+        assert.ok(Number.isFinite(u+v));
+        if(x===0&&v===0)starts.add((u%1).toFixed(4));
+        columns.set(u,(columns.get(u)||0)+1);
+      }
+      return this.nv++;
+    },tri(){}};
+    heritageFacade(b,elevation(b,[0,0],[8,0]),0,1,20,p);
+    assert.equal(starts.size,p.rows.length+1);
+    assert.ok([...columns.values()].every(n=>n===2));
+  }
 });

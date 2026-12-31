@@ -3,7 +3,7 @@ import { paneUV } from '../src/heritage-glass.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ShaderLib, RGFormat } from 'three';
-import { T, windowTile, makeTextureData, kitMaterial } from '../src/building-kit.js';
+import { T, AGED_BRICK, windowTile, makeTextureData, kitMaterial } from '../src/building-kit.js';
 import { daylight } from '../src/fundy.js';
 
 test('surface maps are deterministic, aligned and distinguish glazing from trim', () => {
@@ -101,4 +101,23 @@ test('lettering has both pigment and backing, with no glass reflection or overla
     }
     assert.deepEqual(alpha,new Set([0,255]),label);
   }
+});
+
+test('weathered masonry has a sheltered dark edge and patchy deposits with no roof glazing',()=>{
+  const {size,surface}=makeTextureData();
+  assert.notEqual(AGED_BRICK,T.flat);
+  assert.equal(AGED_BRICK%Object.keys(T).length,T.flat);
+  const edge=[],middle=[],base=[];
+  for(let j=0;j<size;j++)for(let i=0;i<size;i++){
+    const at=((T.flat*size+j)*size+i)*2;
+    assert.equal(surface[at],0);
+    const value=surface[at+1];
+    if(j<size*.05)edge.push(value);
+    if(j>size*.35&&j<size*.65)middle.push(value);
+    if(j>size*.75)base.push(value);
+  }
+  const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
+  assert.ok(mean(edge)<.75*mean(middle));
+  assert.ok(mean(base)>mean(middle));
+  assert.ok(Math.max(...base)-Math.min(...base)>130);
 });

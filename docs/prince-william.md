@@ -40,3 +40,9 @@ Six cells share the existing plain paint layer. Reserve nonzero seeds of that la
 The Dearborn plaque position, stone window heads at 91, panelled cornice at 97 and brick bands follow the reference photographs. The gold lettering uses historic identities and an abbreviated Railway label as interpretive signage. It does not reproduce a particular year of business signage. Salt staining and runoff are procedural, with the street number providing a stable seed.
 
 The optional `sign` field must match a label in `src/heritage-trim.js`. The pilot packs glyphs, corbels and glass into the existing 112 × 112 paint layer. The lettering area is already nearly full. For larger batches, reuse address numerals or a shared glyph layout instead of adding a texture per property. Check the atlas bounds and the full merchant block triangle count after changes.
+
+### Weathered brick
+
+The wall mesh splits behind the sill bands. Each floor offsets a shared brick pattern horizontally, keeping the runoff vertical. Bright salt patches, mortar joints and dark streaks are procedural. The upper and lower bounds of each strip follow the existing elevation, with a final strip reaching the roof.
+
+The material reserves seed 14 of the flat roof tile for aged masonry. Its unused green surface channel stores the weathering pattern. Ordinary roofs use the original colour texture and ignore that channel. Keep the flat roof free of glass coverage and use the unseeded tile for roof geometry.

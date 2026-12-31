@@ -19,8 +19,8 @@ const profiles={
 
 // Bake runoff, bleached courses and shadow below the cornice into the
 // vertex colours. Sample a windowless strip of the shared running bond.
-export function brickwork(b,w,floor,top,col,seed,aged=false){
-  const count=Math.ceil(w.length/(aged ? .92 : 1.24)),base=rgb(col);
+export function brickwork(b,w,floor,top,col,seed){
+  const count=Math.ceil(w.length/1.24),base=rgb(col);
   const bands=[[floor,.55],[floor+.85,.92],[top-2.3,1],[top-.85,.75],[top,.37]];
   const start=b.nv;
   for(let i=0;i<=count;i++){
@@ -29,11 +29,8 @@ export function brickwork(b,w,floor,top,col,seed,aged=false){
     for(let j=0;j<bands.length;j++){
       const [y,m]=bands[j];
       const shade=m*(i===0||i===count ? .57:stain);
-      // Salt bloom at the fascia and patchy runoff below the coping.
-      const wet=aged?Math.max(0,Math.sin(4.1*i+seed))**4*[.12,.21,.39,.51,.22][j]:0;
-      const salt=aged?Math.max(0,Math.cos(2.4*i-seed))*[.3,1,.08,.23,0][j]:0;
-      const c=base.map((v,k)=>Math.min(255,Math.round(v*shade*(1-wet)+(j===1?7-k:0)+salt*(19-k*2))));
-      b.vert(...w.at(u,-.32,y),c,i%2 ? (aged ? .21 : .275):.025,y/4.7,T.brick);
+      const c=base.map((v,k)=>Math.min(255,Math.round(v*shade+(j===1?7-k:0))));
+      b.vert(...w.at(u,-.32,y),c,i%2 ? .275:.025,y/4.7,T.brick);
       if(i&&j){
         const q=start+i*bands.length+j,a=q-bands.length;
         b.tri(a-1,q-1,q);b.tri(a-1,q,a);

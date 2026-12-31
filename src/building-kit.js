@@ -1,3 +1,4 @@
+import {brickPatina} from './brick-patina.js';
 import {glassHeight,paintTrim} from './heritage-trim.js';
 import {paintGlazing} from './heritage-glass.js';
 import { sections, upperStoreys, parapet } from './upper-storeys.js';
@@ -28,6 +29,9 @@ export function windowTile(tile, seed) {
   return tile + N_LAYERS * (seed % Math.floor(256 / N_LAYERS));
 }
 // Keep both arrays within the existing mobile texture budget across 17 layers.
+// The flat roof never samples relief. Its spare channel holds masonry
+// for exactly one reserved variant, leaving ordinary roof colours intact.
+export const AGED_BRICK = windowTile(T.flat,14);
 const S = 112; // texels per side
 
 /**
@@ -205,7 +209,7 @@ export function makeTextureData() {
     const n = noise[j * S + i];
     const patch = ((Math.floor(u * 3) + Math.floor(v * 3)) % 2) * 0.04;
     const s = 0.9 + 0.18 * n * n + patch;
-    return [s, s, s, 1];
+    return [s, s, s, 1, 0, brickPatina(u,v,noise,S)];
   });
 
   // shingles: rows down the slope, staggered tabs
@@ -296,7 +300,7 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
       sharedDouble = kitMaterial(renderer).clone();
       sharedDouble.side = THREE.DoubleSide;
       sharedDouble.onBeforeCompile = shared.onBeforeCompile;
-      sharedDouble.customProgramCacheKey = () => 'building-kit-4-double';
+      sharedDouble.customProgramCacheKey = () => 'building-kit-5-double';
     }
     return sharedDouble;
   }
@@ -325,7 +329,7 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 kitUv;\nattribute float kitTile;\nvarying vec2 vKitUv;\nflat varying float vKitTile;\nflat varying float vKitSeed;')
       // Match windowTile's stride, including storefront glass.
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvKitUv = kitUv;\nvKitTile = mod(kitTile, ${N_LAYERS}.0);\nvKitSeed = floor(kitTile / ${N_LAYERS}.0) * 131.0 + foot * 0.1;\nif (kitTile == ${T.plain}.0 || kitTile == ${LAMP_TILE}.0) vKitUv = vec2(0.0);\nif (kitTile == ${LAMP_TILE}.0) { vKitTile = ${T.plain}.0; vKitSeed = -10000.; }`);
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvKitUv = kitUv;\nvKitTile = mod(kitTile, ${N_LAYERS}.0);\nvKitSeed = floor(kitTile / ${N_LAYERS}.0) * 131.0 + foot * 0.1;\nif (kitTile == ${AGED_BRICK}.0) vKitSeed = -20000.;\nif (kitTile == ${T.plain}.0 || kitTile == ${LAMP_TILE}.0) vKitUv = vec2(0.0);\nif (kitTile == ${LAMP_TILE}.0) { vKitTile = ${T.plain}.0; vKitSeed = -10000.; }`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray kitTex, kitSurface;\nvarying vec2 vKitUv;\nflat varying float vKitTile;\nflat varying float vKitSeed;\nuniform float lightsOn, litHome, litWork, glowSat;\nuniform vec3 glowGain;\n${glowGLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -335,6 +339,11 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
         float kitFw = 0.;
         if (lightsOn > 0.001) kitFw = max(fwidth(vKitUv.x), fwidth(vKitUv.y)); // (same for every pixel: derivatives are fine here)
         if (daylight > 0.5 || lightsOn > 0.001) surface = texture(kitSurface, uvKit).rg;
+        if (vKitSeed == -20000.) {
+          float age = (daylight > 0.5 || lightsOn > 0.001) ? surface.g : 0.55;
+          kit.rgb = vec3(0.15 + 1.48 * age);
+          diffuseColor.rgb += vec3(0.105,0.092,0.074) * smoothstep(0.72,1.0,age);
+        }
         if (daylight > 0.5) {
           if (vKitTile == ${T.brick}.0) kit.rgb = mix(kit.rgb, vec3(surface.g), kit.a);
           // Suppress chalk-white trim while keeping glass distinct from paint.
@@ -368,7 +377,7 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
         }
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'building-kit-4';
+  mat.customProgramCacheKey = () => 'building-kit-5';
   buildingLook(mat); // softer colours, shade at the wall foot (src/look.js)
   shared = mat;
   return mat;

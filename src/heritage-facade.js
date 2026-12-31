@@ -1,10 +1,10 @@
 import {signs} from './heritage-trim.js';
-import {brickwork,glass} from './water-street.js';
+import {glass} from './water-street.js';
 import {iron} from './site-mesh.js';
 
 import {panes,paneUV} from './heritage-glass.js';
 import {rgb} from './landmark-mesh.js';
-import {T,windowTile} from './building-kit.js';
+import {T,windowTile,AGED_BRICK} from './building-kit.js';
 
 function pane(b,w,l,r,y,h,depth,seed,cell,tint){
   const n=b.nv;
@@ -24,6 +24,33 @@ function detail(b,w,l,r,y,h,depth,col,[u,v,a,d]){
 const stone=0xcab89a,shadow=0x4f2b27;
 const colour=hex=>parseInt(hex,16);
 
+// Split the wall behind projecting sills so each storey can start at a
+// different point in the running bond without skewing vertical streaks.
+function agedWall(b,w,floor,top,step,rows,brick,seed){
+  const base=rgb(brick),count=Math.ceil(w.length/1.24);
+  const sill=k=>floor+k*step+.53-.26;
+  for(let k=-1;k<rows;k++){
+    const bottom=k<0 ? floor-.08 : sill(k);
+    const cap=k===rows-1 ? top : sill(k+1);
+    const phase=seed*.137+k*.382;
+    const start=b.nv;
+    for(let i=0;i<=count;i++){
+      const u=w.length*i/count;
+      const tint=i===0||i===count ? .59 : .96+.18*Math.sin(i*3.7+seed)+.12*Math.cos(u*.79);
+      const wet=Math.max(0,Math.sin(4.1*i+seed+k*.6))**4;
+      for(const y of [bottom,cap]){
+        const shade=tint*(y===cap ? .87-.37*wet : 1-.11*wet);
+        const c=base.map(v=>Math.min(255,Math.round(v*shade)));
+        b.vert(...w.at(u,-.32,y),c,u/4.1+phase,(cap-y)/step,AGED_BRICK);
+      }
+      if(i){
+        const n=start+2*i;
+        b.tri(n-2,n,n+1); b.tri(n-2,n+1,n-1);
+      }
+    }
+  }
+}
+
 // A profile describes one street elevation. Windows use normalized units
 // (0–200) per floor. Never rescale the surveyed wall to fit a photograph.
 export function heritageFacade(b,w,base,floor,top,p){
@@ -31,11 +58,11 @@ export function heritageFacade(b,w,base,floor,top,p){
   const brick=colour(p.colour),trim=colour(p.trim),paint=colour(p.paint);
   const shopTop=floor+(top-floor)*.29,step=(top-shopTop-.72)/p.rows.length;
   plane(0,L,-.31,base,floor,0x756356);
-  brickwork(b,w,shopTop-.08,top,brick,parseInt(p.address,10),true);
+  const seed=parseInt(p.address,10);
+  agedWall(b,w,shopTop,top,step,p.rows.length,brick,seed);
   plane(0,L,-.78,floor,shopTop,iron);
   panel([[0,-.78,floor],[0,0,floor],[L,0,floor],[L,-.78,floor]],stone);
   const unit=L/p.shop.length;
-  const seed=parseInt(p.address,10);
   const displays=p.displays||['gallery','lights','shelves'];
   let windowIndex=0;
   for(let i=0;i<p.shop.length;i++){
