@@ -1,5 +1,7 @@
 // Local axes follow the street grid. Divide connected lidar records on the
 // parcel lines without modifying collision or selection geometry.
+import profiles from './prince-william.json' with {type:'json'};
+import {heritageFacade} from './heritage-facade.js';
 import {waterFront} from './water-street.js';
 import {T} from './building-kit.js';
 import {elevation,eachWall,lid,trim,iron,slate} from './site-mesh.js';
@@ -181,18 +183,28 @@ export function uptownBlock(b,pre,kind){
     portico(front,base+7.42);
   }else if(kind==='merchants'){
     const breaks=[-61,-43.3,-37.4,-27.7,-20.3,-12.6,-4.8,3.5];
+    const refs=[null,9303,9305,9548,12093,9299,null];
+    // Opposite ends of these through-lots differ. Interpolate party walls
+    // between both surveyed frontages, keeping the Water Street breaks.
+    const east=[-61,-42.7,-36.6,-27.7,-20.3,-12.8,-5.3,3.5];
+    const boundary=(p,i)=>local(p)-breaks[i]-(east[i]-breaks[i])*across(p)/27.6;
     const names=['north','smalley','dearborn','water38','water42','hall','princess'];
     const colours=[0x9b4836,0xb96b49,0x844435,0xbe674a,0xa94d34,0xb56747,0x984736];
     for(let i=0;i<7;i++){
-      const a=breaks[i],d=breaks[i+1],h=top-[1.3,0,1,2.8,2.8,.35,1.65][i];
-      const ring=cut(cut(cut(outer,p=>local(p)-a),p=>d-local(p)),p=>across(p)-.14);
+      const h=top-[1.3,0,1,2.8,2.8,.35,1.65][i];
+      const row=cut(cut(outer,p=>across(p)-.14),p=>27.6-across(p));
+      const ring=cut(cut(row,p=>boundary(p,i)),p=>-boundary(p,i+1));
       mass(ring,base,h,colours[i],T.brick,(w,x)=>{
         if(x<.19){
           waterFront(b,w,base,base+.16+i*.135,h,5,colours[i],names[i]);
           return true;
         }
         if(x<27||w.length<3)return false;
-        const floor=base+4.6;
+        const floor=base+3.82+i*.22;
+        if(refs[i]){
+          heritageFacade(b,w,base,floor,h,profiles[refs[i]]);
+          return true;
+        }
         w.plane(0,w.length,-.13,base,floor-.5,colours[i]);
         merchant(w,floor,h,Math.round(w.length/3),4,colours[i],i);
         return true;

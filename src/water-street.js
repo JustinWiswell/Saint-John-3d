@@ -19,7 +19,7 @@ const profiles={
 
 // Bake runoff, bleached courses and shadow below the cornice into the
 // vertex colours. Sample a windowless strip of the shared running bond.
-function brickwork(b,w,floor,top,col,seed){
+export function brickwork(b,w,floor,top,col,seed){
   const count=Math.ceil(w.length/1.24),base=rgb(col);
   const bands=[[floor,.55],[floor+.85,.92],[top-2.3,1],[top-.85,.75],[top,.37]];
   const start=b.nv;
@@ -40,7 +40,7 @@ function brickwork(b,w,floor,top,col,seed){
 }
 
 // A cropped shop pane keeps the kit's reflections and individual night lights.
-function glass(b,w,l,r,v,y,h,seed){
+export function glass(b,w,l,r,v,y,h,seed){
   const n=b.nv;
   for(const [x,t,u,k] of [[l,y,.12,.8],[r,y,.44,.8],[r,h,.44,.4],[l,h,.12,.4]])
     b.vert(...w.at(x,v,t),rgb(0xffffff),u,k,windowTile(T.frontage,seed));

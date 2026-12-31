@@ -1,0 +1,7 @@
+[
+  {"id":9303,"address":"91","name":"Smalley's Jewellery","crop":[0.105,0.86,0.02,0.95],"rows":[[0.52,0.61,3,"stone"],[0.30,0.39,3,"stone"],[0.14,0.21,3,"stone"]],"shop":"DWW","paint":"456862","awning":"split","trim":"cbbca6","parapet":"metal"},
+  {"id":9305,"address":"93–95","name":"Dearborn","crop":[0.13,0.82,0.07,0.93],"rows":[[0.51,0.62,5,"segment"],[0.30,0.38,5,"segment"],[0.14,0.21,5,"segment"]],"shop":"DWWWD","paint":"322d2d","awning":"full","trim":"703830","parapet":"dentil"},
+  {"id":9548,"address":"97","name":"Intercolonial Railway Ticket Office","crop":[0.16,0.83,0.06,0.95],"rows":[[0.56,0.65,3,"segment"],[0.35,0.42,3,"segment"],[0.17,0.23,5,"round"]],"shop":"DWWW","paint":"3f837e","trim":"71352d","parapet":"panel"},
+  {"id":12093,"address":"99–103","name":"Major","crop":[0.17,0.76,0.10,0.80],"rows":[[0.52,0.61,3,"flat"],[0.315,0.40,3,"flat"],[0.17,0.215,5,"round"]],"shop":"DWDW","paint":"447773","trim":"583833","parapet":"dentil"},
+  {"id":9299,"borrow":{"0":1},"address":"105–107","name":"Hall and Fairweather","crop":[0.04,0.81,0.00,0.87],"rows":[[0.45,0.53,3,"paired"],[0.29,0.35,3,"paired"],[0.155,0.20,3,"paired"]],"shop":"DWWD","paint":"345267","trim":"744036","parapet":"corbel"}
+]
