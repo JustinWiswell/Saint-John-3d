@@ -1,7 +1,9 @@
+import { signs, glassHeight } from '../src/heritage-trim.js';
+import { paneUV } from '../src/heritage-glass.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ShaderLib, RGFormat } from 'three';
-import { T, windowTile, makeTextureData, kitMaterial } from '../src/building-kit.js';
+import { T, AGED_BRICK, windowTile, makeTextureData, kitMaterial } from '../src/building-kit.js';
 import { daylight } from '../src/fundy.js';
 
 test('surface maps are deterministic, aligned and distinguish glazing from trim', () => {
@@ -55,4 +57,67 @@ test('night seeds round-trip every wall layer and storefront in one byte', () =>
   kitMaterial(null).onBeforeCompile(shader);
   assert.ok(shader.vertexShader.includes(`mod(kitTile, ${count}.0)`));
   assert.ok(shader.vertexShader.includes(`floor(kitTile / ${count}.0)`));
+});
+
+test('heritage glass shares the trim layer without reflecting on lamps or cornices',()=>{
+  const {surface,colour,size}=makeTextureData();
+  for(const x of [0,size-1])for(const y of [0,size-1]){
+    const i=(T.plain*size+y)*size+x;
+    assert.deepEqual([...surface.slice(i*2,i*2+2)],[0,255]);
+    assert.deepEqual([...colour.slice(i*4,i*4+4)],[251,251,251,255]);
+  }
+  const {vertexShader,fragmentShader}=ShaderLib.lambert;
+  const shader={vertexShader,fragmentShader,uniforms:{}};
+  kitMaterial(null).onBeforeCompile(shader);
+  assert.ok(shader.vertexShader.includes(`if (kitTile == ${T.plain}.0 || kitTile == 255.0) vKitUv = vec2(0.0)`));
+  const cells=new Set();
+  for(let n=0;n<6;n++){
+    const samples=[];
+    let reflective=false;
+    for(let y=1;y<10;y++)for(let x=1;x<10;x++){
+      const [u,v]=paneUV(n,x/10,y/10);
+      const i=(T.plain*size+Math.floor(v*size))*size+Math.floor(u*size);
+      samples.push(colour[i*4]);
+      reflective ||= surface[i*2]>0;
+    }
+    assert.ok(reflective);
+    cells.add(samples.join(','));
+  }
+  assert.equal(cells.size,6);
+});
+
+test('lettering has both pigment and backing, with no glass reflection or overlapping labels',()=>{
+  const {surface,colour,size}=makeTextureData();
+  const used=new Set();
+  for(const [label,[l,t,r,b]] of signs){
+    assert.ok(l>=0&&r<=size&&t>glassHeight&&b<=size,label);
+    const alpha=new Set();
+    for(let x=l;x<r;x++)for(let y=t;y<b;y++){
+      const i=(T.plain*size+y)*size+x;
+      assert.ok(!used.has(i),label);
+      used.add(i);
+      assert.equal(surface[i*2],0,label);
+      alpha.add(colour[i*4+3]);
+    }
+    assert.deepEqual(alpha,new Set([0,255]),label);
+  }
+});
+
+test('weathered masonry has a sheltered dark edge and patchy deposits with no roof glazing',()=>{
+  const {size,surface}=makeTextureData();
+  assert.notEqual(AGED_BRICK,T.flat);
+  assert.equal(AGED_BRICK%Object.keys(T).length,T.flat);
+  const edge=[],middle=[],base=[];
+  for(let j=0;j<size;j++)for(let i=0;i<size;i++){
+    const at=((T.flat*size+j)*size+i)*2;
+    assert.equal(surface[at],0);
+    const value=surface[at+1];
+    if(j<size*.05)edge.push(value);
+    if(j>size*.35&&j<size*.65)middle.push(value);
+    if(j>size*.75)base.push(value);
+  }
+  const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
+  assert.ok(mean(edge)<.75*mean(middle));
+  assert.ok(mean(base)>mean(middle));
+  assert.ok(Math.max(...base)-Math.min(...base)>130);
 });
