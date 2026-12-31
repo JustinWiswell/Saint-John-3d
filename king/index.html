@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>King Street at dusk · test</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#1a1722;font:15px/1.4 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;color:#fff;overscroll-behavior:none;-webkit-user-select:none;user-select:none}
+#view{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+.top{position:fixed;left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));text-shadow:0 1px 4px #000a;pointer-events:none}
+.top b{display:block;font-size:17px}.top span{opacity:.85;font-size:13px}
+.bar{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));display:flex;gap:8px;justify-content:flex-end}
+.bar.second{bottom:auto;top:max(12px,env(safe-area-inset-top))}
+.bar button,.bar a,#about button{font:inherit;font-size:14px;color:#fff;background:#14141ccc;border:1px solid #ffffff38;border-radius:999px;min-height:44px;padding:0 13px;display:inline-flex;align-items:center;text-decoration:none;cursor:pointer}
+.bar button[aria-pressed=true]{background:#f3e3c4;color:#241a10}
+#pad{position:fixed;left:max(18px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));width:96px;height:96px;border-radius:50%;background:#14141c66;border:1px solid #ffffff45;touch-action:none;display:grid;place-items:center}
+#pad i{width:42px;height:42px;border-radius:50%;background:#ffffffb0;display:block}
+#loading{position:fixed;inset:0;background:linear-gradient(#20233d,#6d4a55 70%,#d07b4a);display:grid;place-content:center;text-align:center;gap:14px;transition:opacity .6s;padding:24px}
+#loading.gone{opacity:0;pointer-events:none}
+#loading h1{font-size:24px;margin:0}#loading p{margin:0;min-height:1.4em}
+#track{height:6px;width:min(260px,70vw);margin:auto;background:#0004;border-radius:9px;overflow:hidden}#bar{height:100%;width:0;background:#ffe2ad;transition:width .25s}
+#about{color:#fff;background:#17171f;border:1px solid #ffffff30;border-radius:16px;max-width:min(520px,92vw);max-height:84vh;overflow:auto;padding:20px}#about::backdrop{background:#0009}#about a{color:#ffd79a}#about h2{margin:0 0 8px;font-size:19px}#about p{margin:0 0 12px}
+</style>
+</head>
+<body>
+<canvas id="view" aria-label="3D view of King Street at dusk. Drag to look around."></canvas>
+<div class="top"><b>King Street at dusk</b><span id="fps">Test page</span></div>
+<div id="pad" role="application" aria-label="Walk: drag in the direction you want to go"><i></i></div>
+<nav class="bar">
+  <button data-view="street" aria-pressed="true">Street</button><button data-view="walk" aria-pressed="false">Sidewalk</button><button data-view="above" aria-pressed="false">Above</button>
+</nav>
+<nav class="bar second"><a href="../?view=king">Today’s map</a><button id="info">About</button></nav>
+<div id="loading"><h1>King Street at dusk</h1><p id="word">Loading…</p><div id="track"><div id="bar"></div></div></div>
+<dialog id="about">
+  <h2>What’s real here</h2>
+  <p>The street’s slope and width, the building footprints and the skyline come from open map data. Storeys, stonework, arches and columns on the heritage fronts follow the Canadian Register of Historic Places.</p>
+  <p>Shop displays, colours, window counts, trees, lamps, cars and people are illustrative.</p>
+  <h2>Credits</h2>
+  <p>Car bodies from <a href="https://github.com/johnfewell/slop-toronto">Slop Toronto</a> (MIT, © Mr.doob, John Fewell). People from <a href="https://github.com/microsoft/Microsoft-Rocketbox">Microsoft Rocketbox</a> (MIT, © Microsoft). Trees made with <a href="https://github.com/dgreenheck/ez-tree">EZ-Tree</a> (MIT, © Daniel Greenheck). Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, GeoNB, NRCan and the City of Saint John. <a href="./CREDITS.md">Licences</a>.</p>
+  <button id="close">Close</button>
+</dialog>
+<script type="module">
+import '../src/king-test/main.js';
+import { VIEWS } from '../src/king-test/walk.js';
+const about = document.getElementById('about');
+document.getElementById('info').onclick = () => about.showModal(); document.getElementById('close').onclick = () => about.close();
+const buttons = [...document.querySelectorAll('[data-view]')];
+buttons.forEach((b) => { b.onclick = () => { const w = window.__king?.walk; if (!w || !VIEWS[b.dataset.view]) return; w.go(b.dataset.view); buttons.forEach((o) => o.setAttribute('aria-pressed', String(o === b))); }; });
+</script>
+</body>
+</html>

@@ -1,0 +1,121 @@
+// Cars: bodies from Slop Toronto (MIT; public/king/CREDITS.md), paint, glass and lamps drawn here.
+import * as THREE from 'three';
+import { COMMON, shared } from './shade.js';
+import { height, curb, rng } from './layout.js';
+
+const VERT = /* glsl */`
+attribute vec4 skin4; attribute vec3 paint; attribute vec4 state; // state: lamps, brakes, wheel turn, seed
+varying vec3 vP,vN,vO,vM; varying vec3 vPaint; flat varying float vPart; varying vec4 vS;
+void main(){ vO=position; vM=skin4.xyz; vPart=floor(skin4.w*127.+.5); vPaint=paint; vS=state;
+  vec4 p=instanceMatrix*vec4(position,1.); vP=p.xyz; vN=mat3(instanceMatrix)*skin4.xyz; gl_Position=projectionMatrix*viewMatrix*p; }`;
+const FRAG = /* glsl */`
+${COMMON}
+varying vec3 vP,vN,vO,vM; varying vec3 vPaint; flat varying float vPart; varying vec4 vS;
+uniform vec3 uSide[5],uFront[4],uRear[4]; uniform vec2 uPillar,uWheel,uEnds,uPlates,uHandles; uniform vec3 uDoors; uniform vec4 uBelt,uHead,uTail; uniform vec3 uGrille,uIntake; uniform float uClad;
+float box(vec2 p,vec2 h,float r){vec2 q=abs(p)-h+r;return length(max(q,0.))+min(max(q.x,q.y),0.)-r;}
+float cov(float d,float w){return clamp(.5-d/w,0.,1.);}
+void main(){
+  vec3 n=normalize(vN),v=normalize(cameraPosition-vP),m=normalize(vM),p=vO; float ax=abs(p.x);
+  vec3 w=max(fwidth(p),vec3(.0006)); float wy=w.y+w.z*.3, wz=w.z, wx=w.x;
+  vec3 c=vec3(.02),glow=vec3(0.); float shine=.05,rough=.25,coat=0.;
+  float side=smoothstep(.45,.7,abs(m.x)); bool front=p.z>0.;
+  vec2 wheel=vec2(abs(p.z)-uWheel.x,p.y-uWheel.y); float wd=length(wheel);
+  if(vPart<.5||vPart>4.5&&vPart<5.5){
+    c=vPaint*(.72+.28*smoothstep(.25,.6,p.y)); coat=1.; rough=.10;
+    if(uClad>0.)c=mix(c,vec3(.016),max(smoothstep(uClad+.01,uClad-.01,p.y),smoothstep(uWheel.y+.115,uWheel.y+.1,wd)));
+    if(vPart<.5){
+      float seam=0.; for(int i=0;i<3;i++)seam=max(seam,cov(abs(p.z-uDoors[i])-.003,wz));
+      float belt=mix(uBelt.y,uBelt.x,clamp((p.z-uBelt.w)/(uBelt.z-uBelt.w),0.,1.));
+      seam*=side*step(p.y,belt-.01)*step(.36,p.y); c*=1.-.65*seam;
+      float hd=min(abs(p.z-uHandles.x),abs(p.z-uHandles.y)); c=mix(c,vPaint*1.5+.03,side*cov(box(vec2(hd,p.y-belt+.095),vec2(.066,.009),.005),wy));
+      if(front&&p.z>uEnds.x-.58){
+        float f=smoothstep(.12,.35,m.z);
+        float g=cov(box(vec2(p.x,p.y-uGrille.x),uGrille.yz,.015),wy)*f, gi=cov(box(vec2(p.x,p.y-uIntake.x),uIntake.yz,.03),wy)*f;
+        c=mix(c,vec3(.012)+.02*step(.5,fract(p.y*34.)),max(g,gi)); if(max(g,gi)>.5)coat=.2;
+        c=mix(c,vec3(.42),cov(abs(box(vec2(p.x,p.y-uGrille.x),uGrille.yz,.015)-.006)-.005,wy)*f);
+        c=mix(c,vec3(.62,.63,.60),cov(box(vec2(p.x,p.y-uPlates.x),vec2(.155,.055),.008),wy)*f);
+        vec2 q=vec2(ax-uHead.x,p.y-uHead.y-(ax-uHead.x)*.03); float h=cov(box(q,uHead.zw,.015),wy)*smoothstep(.02,.25,m.z);
+        c=mix(c,vec3(.05,.055,.06),h); float lens=h*max(cov(box(q,uHead.zw*vec2(.62,.5),.02),wy),cov(abs(q.y+uHead.w*.62)-.006,wy));
+        c=mix(c,vec3(.6),lens); glow+=vS.x*lens*vec3(15.,14.,11.5);
+      }else if(!front&&p.z<uEnds.y+.58){
+        float f=smoothstep(.12,.35,-m.z); c*=1.-.5*cov(abs(p.y-uPlates.y+.12)-.003,wy)*f;
+        c=mix(c,vec3(.62,.63,.60),cov(box(vec2(p.x,p.y-uPlates.y),vec2(.155,.06),.008),wy)*f);
+        vec2 q=vec2(ax-uTail.x,p.y-uTail.y); float t=cov(box(q,uTail.zw*vec2(1.04,1.2),.018),wy)*smoothstep(.02,.25,-m.z);
+        c=mix(c,vec3(.16,.008,.010),t); float bar=t*max(cov(abs(q.y-uTail.w*.4)-.011,wy),.18);
+        glow+=vec3(5.5,.22,.12)*(bar*vS.x*(.8+vS.y*2.4)); c=mix(c,vec3(.02),f*smoothstep(.40,.34,p.y));
+      }
+      if(m.y<-.4){c=vec3(.008);coat=0.;}
+    }
+  }else if(vPart<1.5){ // glasshouse
+    float ds=-9.,df=-9.,dr=-9.; for(int i=0;i<5;i++)ds=max(ds,dot(uSide[i].xy,p.zy)-uSide[i].z);
+    for(int i=0;i<4;i++){df=max(df,dot(uFront[i].xy,vec2(ax,p.z))-uFront[i].z);dr=max(dr,dot(uRear[i].xy,vec2(ax,p.z))-uRear[i].z);}
+    ds=max(ds,.038-abs(p.z-uPillar.x)); ds=max(ds,.03-abs(p.z-uPillar.y)); if(side<.4)ds=9.; else {df=9.;dr=9.;}
+    float d=min(ds,min(df,dr)), g=cov(d,wy); float seal=cov(d-.018,wy);
+    c=mix(vPaint*.95,vec3(.012),seal); coat=mix(1.,.35,seal);
+    if(g>.01){ // dark cabin with seat backs, dash glow when the lamps are on
+      vec3 cabin=vec3(.012,.013,.016); float seat=smoothstep(.02,-.02,box(vec2(abs(p.z+.1-.35)-.45,p.y-.98),vec2(.12,.2),.08))*side; cabin+=.018*seat; cabin+=vS.x*vec3(.035,.045,.06)*step(.4,p.z);
+      c=mix(c,cabin,g); shine=mix(shine,.09,g); coat=mix(coat,1.,g); rough=mix(rough,.03,g);
+    }
+  }else if(vPart<3.5){ // wheels
+    bool rim=vPart>2.5; float r=wd/uWheel.y, a=atan(wheel.y,wheel.x)+vS.z*sign(p.x);
+    if(rim){ float sp=smoothstep(.5,.66,abs(cos(a*2.5))); float metal=max(sp*step(r,.63),max(smoothstep(.57,.6,r),smoothstep(.2,.17,r))); c=mix(vec3(.012),vec3(.30,.31,.33),metal); coat=metal*.6; rough=.3; }
+    else c=vec3(.013+.006*smoothstep(.02,.0,abs(r-.82))); }
+  else c=vec3(.018);
+  vec3 sum,dir; float sky; lamps(vP+n*.3,sum,dir,sky);
+  float ao=smoothstep(-.1,.5,p.y)*.75+.25;
+  vec3 e=skyLight(n)*sky*ao+sum*max(0.,.2+.8*dot(n,dir))*ao; vec3 col=c*e;
+  float f=pow(clamp(1.-max(dot(n,v),0.),0.,1.),5.); vec3 r=reflect(-v,n);
+  col+=streetMirror(vP,r,rough)*mix(shine,.055+.95*f,coat)*(.25+.75*coat)*mix(.35,1.,ao);
+  vec3 h=normalize(v+normalize(dir+1e-4)); col+=sum*pow(max(dot(n,h),0.),220.)*2.2*coat*length(dir);
+  gl_FragColor=vec4(haze(col,vP)+glow,1.);
+}`;
+
+const PAINT = [0x0f1216, 0xb9bcbf, 0x3b4046, 0xd6d4cd, 0x5c1216, 0x14294a, 0x20302a, 0x6f7276, 0x7a3a14, 0x101214].map((h) => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; });
+
+export async function loadCars(base) {
+  const [list, bin] = await Promise.all([fetch(base + 'cars.json').then((r) => r.json()), fetch(base + 'cars.bin').then((r) => r.arrayBuffer())]);
+  const r = rng(21), kinds = Object.keys(list), cars = [];
+  const add = (o) => { const c = { seed: r(), paint: PAINT[Math.floor(r() * PAINT.length)], brake: 0, turn: 0, ...o }; c.kind ??= kinds[Math.floor(r() * 3.4)]; cars.push(c); return c; };
+  // parked: nose downhill on the north side, uphill on the south
+  for (const [a, b] of [[16, 50], [82, 123]]) for (const s of [-1, 1]) for (let u = a + 3.3; u < b; u += 6.6) if (r() < .78) add({ u: u + (r() - .5) * .7, n: s * (6.05 + (r() - .5) * .12), dir: s, lamps: 0 });
+  for (const u of [-52, -44, -30, 160, 171, 183]) for (const s of [-1, 1]) if (r() < .6) add({ u, n: s * 6.05, dir: s, lamps: 0 });
+  // moving, right-hand traffic: downhill on the north side of the line
+  const LOOP = 330;
+  for (let i = 0; i < 4; i++) { add({ at: 62 + i * 83 + r() * 14, n: 2.35, dir: 1, lamps: 1, v: 7.2 }); add({ at: 38 + i * 83 + r() * 16, n: -2.35, dir: -1, lamps: 1, v: 6.4 }); }
+  add({ kind: 'suv', paint: PAINT[5], at: 292, n: -2.35, dir: -1, lamps: 1, v: 6.4 });
+  const meshes = [];
+  for (const k of kinds) {
+    const s = list[k], mine = cars.filter((c) => c.kind === k); if (!mine.length) continue;
+    const g = new THREE.BufferGeometry(); const pos = new Int16Array(bin, s.pos, s.vertices * 3), P = new Float32Array(pos.length); for (let i = 0; i < pos.length; i++) P[i] = pos[i] / 1000;
+    g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('skin4', new THREE.BufferAttribute(new Int8Array(bin, s.nor, s.vertices * 4), 4, true)); g.setIndex(new THREE.BufferAttribute(new Uint16Array(bin, s.idx, s.indices), 1));
+    g.setAttribute('paint', new THREE.InstancedBufferAttribute(new Float32Array(mine.flatMap((c) => c.paint)), 3)); const st = new THREE.InstancedBufferAttribute(new Float32Array(mine.length * 4), 4).setUsage(THREE.DynamicDrawUsage); g.setAttribute('state', st);
+    const v3 = (a) => a.map((q) => new THREE.Vector3(...q)), v2 = (a) => new THREE.Vector2(...a), v4 = (a) => new THREE.Vector4(...a), V = (a) => new THREE.Vector3(...a);
+    const mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { ...shared, uSide: { value: v3(s.side) }, uFront: { value: v3(s.front) }, uRear: { value: v3(s.rear) }, uPillar: { value: v2(s.pillars) }, uWheel: { value: v2(s.wheel) }, uEnds: { value: v2(s.ends) }, uPlates: { value: v2(s.plates) }, uHandles: { value: v2(s.handles) }, uDoors: { value: V(s.doors) }, uBelt: { value: v4(s.belt) }, uHead: { value: v4(s.head) }, uTail: { value: v4(s.tail) }, uGrille: { value: V(s.grille) }, uIntake: { value: V(s.intake) }, uClad: { value: s.cladding } } });
+    const mesh = new THREE.InstancedMesh(g, mat, mine.length); mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; mine.forEach((c, i) => { c.mesh = mesh; c.i = i; c.st = st; c.spec = s; }); meshes.push(mesh);
+  }
+  // soft shadow under every car, headlight pools ahead of the moving ones
+  const quad = new THREE.PlaneGeometry(1, 1, 1, 6).rotateX(-Math.PI / 2);
+  const decal = (n, frag, extra) => { const x = new THREE.InstancedMesh(quad, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, vertexShader: 'varying vec2 vU; varying vec3 vP; void main(){vU=uv;vec4 p=instanceMatrix*vec4(position,1.);vP=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}', fragmentShader: frag, ...extra }), n); x.frustumCulled = false; x.instanceMatrix.setUsage(THREE.DynamicDrawUsage); return x; };
+  const shadow = decal(cars.length, 'varying vec2 vU; varying vec3 vP; void main(){vec2 p=abs(vU-.5)*2.;float a=(1.-smoothstep(.62,1.,p.x))*(1.-smoothstep(.80,1.,p.y));gl_FragColor=vec4(0.,0.,0.,a*.86);}', {}); shadow.renderOrder = 2;
+  const moving = cars.filter((c) => c.v);
+  const beam = decal(moving.length, `varying vec2 vU; varying vec3 vP; uniform sampler2D uMap; void main(){ float y=vU.y, x=(vU.x-.5)*7.; float d=y*15.+.6;
+    float a=0.; for(int i=-1;i<2;i+=2){float o=x-float(i)*.62; float w=.42+d*.115; a+=exp(-o*o/(w*w))*smoothstep(.0,.10,y)*exp(-y*3.1)*smoothstep(1.,.8,y);} a+=.5*exp(-pow((x)/1.6,2.))*exp(-pow((y-.22)*7.,2.));
+    a*=smoothstep(3.5,2.3,abs(x)); vec3 t=texture2D(uMap,vec2(vP.x,-vP.z)/4.).rgb; gl_FragColor=vec4(vec3(1.,.93,.78)*a*t*2.9,1.);}`, { blending: THREE.AdditiveBlending, uniforms: { uMap: { value: null } } }); beam.renderOrder = 3;
+  const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), P = new THREE.Vector3(), S = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+  const glows = moving.length * 4; const lampPos = new Float32Array(glows * 3);
+  function place(c) {
+    const h = height(c.u), pitch = Math.atan((height(c.u + 1.5) - height(c.u - 1.5)) / 3) * c.dir; const lift = .1 * Math.max(0, 1 - (c.n / 7.4) ** 2);
+    e.set(-pitch, c.dir > 0 ? Math.PI / 2 : -Math.PI / 2, 0); e.order = 'YXZ'; q.setFromEuler(e); P.set(c.u, h + lift, c.n); M.compose(P, q, one); c.mesh.setMatrixAt(c.i, M); c.st.setXYZW(c.i, c.lamps, c.brake, c.turn, c.seed); c.mesh.instanceMatrix.needsUpdate = true; c.st.needsUpdate = true; c.m4 = M.clone();
+    P.y += .025; S.set(2.35, 1, c.spec.ends[0] - c.spec.ends[1] + .5); shadow.setMatrixAt(cars.indexOf(c), M.compose(P, q, S)); shadow.instanceMatrix.needsUpdate = true;
+  }
+  const v = new THREE.Vector3();
+  function update(t) {
+    moving.forEach((c, i) => {
+      const s = ((c.at + c.v * t) % LOOP + LOOP) % LOOP; c.u = c.dir > 0 ? -72 + s : 258 - s; c.turn = -s / .35; c.brake = c.dir > 0 && c.u > 100 && c.u < 138 ? 1 : 0; place(c);
+      const d = 15, f = c.dir * (c.spec.ends[0] - .1), mid = c.u + f + c.dir * d / 2, sl = Math.atan((height(mid + d / 2) - height(mid - d / 2)) / d) * c.dir; e.set(-sl, c.dir > 0 ? -Math.PI / 2 : Math.PI / 2, 0); e.x = sl; q.setFromEuler(e); P.set(mid, (height(mid - d / 2) + height(mid + d / 2)) / 2 + .13, c.n); S.set(7, 1, d); beam.setMatrixAt(i, M.compose(P, q, S));
+      const L = c.spec; [[L.head[0], L.head[1], L.ends[0]], [-L.head[0], L.head[1], L.ends[0]], [L.tail[0], L.tail[1], L.ends[1]], [-L.tail[0], L.tail[1], L.ends[1]]].forEach((a, j) => { v.set(...a).applyMatrix4(c.m4); lampPos.set([v.x, v.y, v.z], (i * 4 + j) * 3); });
+    }); beam.instanceMatrix.needsUpdate = true;
+  }
+  cars.forEach((c) => { if (!c.v) place(c); }); update(0);
+  return { group: [...meshes, shadow, beam], update, beam, lampPos, moving, cars };
+}
