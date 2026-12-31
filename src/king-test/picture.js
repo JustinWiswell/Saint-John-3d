@@ -21,8 +21,14 @@ export class Picture {
   }
   resize(w, h) {
     this.w = w; this.h = h; const r = this.r; if (this.own) { r.setPixelRatio(this.max); r.setSize(w, h, false); } const W = Math.round(w * this.ratio), H = Math.round(h * this.ratio); this.W = W; this.H = H; this.pixels.value = H;
-    this.main?.dispose(); this.chain?.forEach((t) => t.dispose()); const opt = { type: THREE.HalfFloatType, depthBuffer: false };
+    this.free(); const opt = { type: THREE.HalfFloatType, depthBuffer: false };
     this.main = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: this.samples, ...(this.depth ? { depthTexture: this.depth } : {}) }); this.chain = []; let a = W, b = H; for (let i = 0; i < 6; i++) { a = Math.max(4, a >> 1); b = Math.max(4, b >> 1); this.chain.push(new THREE.WebGLRenderTarget(a, b, opt)); }
+  }
+  /** Hands the picture's memory back (resize makes it again). The depth image starts from scratch each time: three.js
+   *  otherwise skips making room for its new size, and everything the street or the map draws comes out black. */
+  free() {
+    this.main?.dispose(); this.chain?.forEach((t) => t.dispose()); this.main = this.chain = null;
+    if (this.depth) { this.depth.dispose(); this.depth.source = new THREE.TextureSource({ width: 4, height: 4, depth: 1 }); }
   }
   sharper(d) { const n = Math.max(this.min, Math.min(this.max, this.ratio + d * .25)); if (d > 0 && n >= (this.ceiling ?? 9)) return; if (d < 0 && n !== this.ratio) this.ceiling = this.ratio; if (n !== this.ratio) { this.ratio = n; this.resize(this.w, this.h); } }
   /** Called about once a second. A steady 30 is often the phone's own limit (Low Power Mode), where a blurrier

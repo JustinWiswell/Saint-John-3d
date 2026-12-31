@@ -94,7 +94,7 @@ export class KingStreet {
     shared.uShadow.value = t.depthTexture; shared.uShadowM.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
   }
 
-  fit() { const c = this.renderer.domElement; if (this.picture.w !== c.clientWidth || this.picture.h !== c.clientHeight) this.picture.resize(c.clientWidth, c.clientHeight); }
+  fit() { const c = this.renderer.domElement; if (!this.picture.main || this.picture.w !== c.clientWidth || this.picture.h !== c.clientHeight) this.picture.resize(c.clientWidth, c.clientHeight); }
 
   /** The map's camera, seen from the street's axes. */
   track() {
@@ -115,7 +115,7 @@ export class KingStreet {
     // sharpness follows the phone's speed, counted only while the map runs at full rate
     if (idle) this.frames = this.spent = 0; else if (++this.frames && (this.spent += dt) > 1) { this.picture.tune(this.frames / this.spent); this.frames = this.spent = 0; }
   }
-  hide() { this.showing = false; this.picture.main.dispose(); this.picture.chain.forEach((t) => t.dispose()); // the picture's memory goes back until you return
+  hide() { this.showing = false; this.picture.free(); // its memory goes back until you return
     cut.kingOn.value.x = 0; this.sky.visible = true; this.restore?.(); }
 
   /** Draws the frame, street and map together. False when the street isn't showing (the map draws as usual). */
