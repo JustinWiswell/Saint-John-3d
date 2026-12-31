@@ -19,7 +19,7 @@ import {grade} from './street-fit.js';
 import * as THREE from 'three';
 import { pavement, finishPaving } from './sidewalks.js';
 const sidewalkURL = new URL('./sidewalk-data.json', import.meta.url);
-import { smoothRun, waterRuns } from './wharf.js';
+import { fitMarketBend, smoothRun, waterRuns } from './wharf.js';
 import { gpuOnly, uploadNow } from './gpu-only.js';
 import { pairsOf } from './packed.js';
 import { ground, onGround, decksFromData, onOtherLine, shadeSlope } from './ground.js';
@@ -403,7 +403,7 @@ export class World {
    * down from its edges so the two never leave a gap where they meet.
    */
   addTerrain() {
-    this.addTerrainMeshes(this.terrainParts());
+    this.addTerrainMeshes(this.terrainParts().map(part=>fitMarketBend(part,ground.levels)));
   }
 
   /** The ground blocks as plain arrays (no meshes, so the map worker can make them). */

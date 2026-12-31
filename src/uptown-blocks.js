@@ -1,5 +1,6 @@
 // Local axes follow the street grid. Divide connected lidar records on the
 // parcel lines without modifying collision or selection geometry.
+import {waterFront} from './water-street.js';
 import {T} from './building-kit.js';
 import {elevation,eachWall,lid,trim,iron,slate} from './site-mesh.js';
 const cream=0xeee2cc,stone=0xb9a78e,glass=0x475e70,brick=0x9c4c37;
@@ -160,33 +161,40 @@ export function uptownBlock(b,pre,kind){
     mass([at(14,43),at(30,43),at(30,18),at(14,18)],top-2.1,top,glass);
   }else if(kind==='bank'){
     // Higher Prince William pavement, lower brick Water Street elevation.
-    const west=(ring,h,col,levels,style)=>mass(ring,base,h,col,T.brick,(w,x)=>{
-      if(x>1||w.length<2.1)return false;
-      const floor=base+(style===1?1:.45);
-      w.plane(0,w.length,-.13,base,floor-.5,col);
-      merchant(w,floor,h,Math.max(1,Math.round(w.length/3)),levels,col,style);
-      return true;
-    });
-    west(cut(outer,p=>13-local(p)),top,0x955340,7,1);
+    // Clipping behind the recess makes one shop per address even when
+    // the lidar traced several small steps around its entrance.
+    const west=(ring,h,col,levels,name,lo,hi,floor)=>{
+      const inset=name==='leonard'?0:.25;
+      const shell=cut(ring,p=>across(p)-inset);
+      mass(shell,base,h,col,T.brick,(w,x)=>x<inset+.04);
+      waterFront(b,wall(inset,lo,inset,hi),base,base+floor,h,levels,col,name);
+    };
+    west(cut(outer,p=>13-local(p)),top,0x955340,7,'office',0,13,1);
     const south=cut(outer,p=>local(p)-13);
     const bank=cut(south,p=>36-local(p));
     mass(cut(cut(bank,p=>across(p)-13.8),p=>25.55-across(p)),base,base+19,stone);
-    west(cut(cut(bank,p=>13.8-across(p)),p=>31.8-local(p)),base+18.3,brick,4,2);
-    west(cut(cut(south,p=>13.65-across(p)),p=>local(p)-31.8),base+9.6,0xbc674a,2,3);
+    west(cut(cut(bank,p=>13.8-across(p)),p=>31.8-local(p)),base+18.3,brick,4,'bank',13,31.8,.45);
+    west(cut(cut(south,p=>13.65-across(p)),p=>local(p)-31.8),base+9.6,0xbc674a,2,'leonard',31.8,38.5,.22);
     mass(cut(cut(outer,p=>local(p)-36),p=>across(p)-13.65),base,base+19.3,brick,T.brick);
     const front=wall(28,35.7,28,13.55);
     front.box(0,front.length,-2.6,-2.2,base,base+18.5,stone);
     portico(front,base+7.42);
   }else if(kind==='merchants'){
-    const breaks=[-61,-44.5,-38.6,-29.5,-22.1,-14.8,-7.3,3.5];
-    const colours=[0x9b4836,0xb96b49,0x844435,0xb9a27d,0xa94d34,0xb56747,0x984736];
+    const breaks=[-61,-43.3,-37.4,-27.7,-20.3,-12.6,-4.8,3.5];
+    const names=['north','smalley','dearborn','water38','water42','hall','princess'];
+    const colours=[0x9b4836,0xb96b49,0x844435,0xbe674a,0xa94d34,0xb56747,0x984736];
     for(let i=0;i<7;i++){
       const a=breaks[i],d=breaks[i+1],h=top-[1.3,0,1,2.8,2.8,.35,1.65][i];
-      mass(cut(cut(outer,p=>local(p)-a),p=>d-local(p)),base,h,colours[i],T.brick,(w,x)=>{
-        if((x>1&&x<27)||w.length<3)return false;
-        const floor=base+(x<1?1:4.6);
+      const ring=cut(cut(cut(outer,p=>local(p)-a),p=>d-local(p)),p=>across(p)-.14);
+      mass(ring,base,h,colours[i],T.brick,(w,x)=>{
+        if(x<.19){
+          waterFront(b,w,base,base+.16+i*.135,h,5,colours[i],names[i]);
+          return true;
+        }
+        if(x<27||w.length<3)return false;
+        const floor=base+4.6;
         w.plane(0,w.length,-.13,base,floor-.5,colours[i]);
-        merchant(w,floor,h,Math.round(w.length/3),x<1?5:4,colours[i],i);
+        merchant(w,floor,h,Math.round(w.length/3),4,colours[i],i);
         return true;
       });
     }
@@ -196,7 +204,7 @@ export function uptownBlock(b,pre,kind){
       if(w.length<8)return false;
       const n=Math.round(w.length/3.6);
       if(stoneOffice)offices(w,base,top,kind==='canada'?6:8,n);
-      else merchant(w,base+.4,top,n,kind==='low'?2:4,brick,2);
+      else waterFront(b,w,base,base+.4,top,kind==='low'?2:4,brick,'south');
       return true;
     });
   }
