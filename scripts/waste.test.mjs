@@ -54,3 +54,7 @@ test('days are counted from today, never "every second Monday"', () => {
   const html = pickupDetails({ today: t, home: true, garbage: { d: 1, w: 2, next: D('2027-01-04') }, recycling: { d: 4, w: 2, next: D('2026-12-31') } });
   assert.match(html, /Garbage and compost: in 5 days/); assert.match(html, /Recycling: tomorrow/); assert.doesNotMatch(html, /every|one after/i);
 });
+test('recycling weeks match the start dates in the Circular Materials guide', () => {
+  assert.equal(iso(nextPickup({ d: 3, w: 1 }, RECYCLING_WEEK1, D('2024-04-29'))), '2024-05-01');
+  assert.equal(iso(nextPickup({ d: 1, w: 2 }, RECYCLING_WEEK1, D('2024-04-29'))), '2024-05-06');
+});

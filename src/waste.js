@@ -4,9 +4,10 @@
 // Christmas notices, which name the areas whose pickup fell on December 25: Week 2 areas on
 // Monday Dec 25 2023 and Friday Dec 25 2026 (an even number of weeks apart), so the week of
 // Monday Dec 28 2026 is a Week 1.
-// Recycling: Circular Materials' map says Week 1 or Week 2 but prints no dates. Justin (Dec 30
-// 2026): garbage goes out the week after recycling. Most lots have the same week number on both
-// maps, so recycling's Week 1 is the City's Week 2.
+// Recycling: Circular Materials' April 2024 guide says "Week 1 collection starts Wednesday, May 1.
+// Week 2 collection starts Monday, May 6" (2024). Every second week from there makes the week of
+// Monday Jan 4 2027 a Week 1, which is the City's Week 2: as Justin says, garbage goes out the
+// week after recycling wherever both maps give the lot the same week number.
 import { fetchOnce } from './prefetch.js';
 import { isVacant } from './vacant.js';
 import { useOf } from './building-style.js';
