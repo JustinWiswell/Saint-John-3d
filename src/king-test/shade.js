@@ -170,7 +170,7 @@ export function glassMaterial() {
         return mix(back*1.25,col,up*step(.055,f.y));
       }
       void main(){
-        vec3 n=normalize(vN), v=normalize(vP-cameraPosition), t=normalize(vec3(n.z,0.,-n.x));
+        vec3 n=normalize(vN), v=normalize(vP-cameraPosition), t=normalize(vec3(n.z,0.,-n.x)+1e-5);
         vec3 d=vec3(dot(v,t),v.y,-dot(v,n)); d.z=max(d.z,.02);
         float s=vK.y, W=vR.z, H=vR.w, D=vK.z; bool shop=vK.x>.5;
         vec3 o=vec3(vR.xy,0.);
@@ -237,7 +237,7 @@ export function glassMaterial() {
 // ---- the sky ------------------------------------------------------------------------------------
 export const SKY = /* glsl */`
 vec3 skyDome(vec3 d){
-  float y=max(d.y,0.), w=dot(normalize(vec2(d.x,d.z)+1e-5),vec2(1.,.06))*.5+.5;
+  float y=max(d.y,0.), w=clamp(dot(normalize(vec2(d.x,d.z)+1e-5),vec2(1.,.06))*.5+.5,0.,1.); // below 0, pow() gives NaN on iPhones: black sky, and black in everything that reflects it
   vec3 top=mix(vec3(.058,.082,.20),vec3(.075,.105,.225),w);
   vec3 mid=mix(vec3(.12,.125,.235),vec3(.30,.225,.31),w*w);
   vec3 low=mix(vec3(.17,.14,.235),vec3(1.02,.345,.115),pow(w,2.8));

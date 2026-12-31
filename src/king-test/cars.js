@@ -107,7 +107,7 @@ export async function loadCars(base) {
   const shadow = decal(cars.length, 'varying vec2 vU; varying vec3 vP; void main(){vec2 p=abs(vU-.5)*2.;float a=(1.-smoothstep(.62,1.,p.x))*(1.-smoothstep(.80,1.,p.y));gl_FragColor=vec4(0.,0.,0.,a*.86);}', {}); shadow.renderOrder = 2;
   const moving = cars.filter((c) => c.v);
   const beam = decal(moving.length, `varying vec2 vU; varying vec3 vP; uniform sampler2D uMap; void main(){ float y=vU.y, x=(vU.x-.5)*7.; float d=y*15.+.6;
-    float a=0.; for(int i=-1;i<2;i+=2){float o=x-float(i)*.62; float w=.42+d*.115; a+=exp(-o*o/(w*w))*smoothstep(.0,.10,y)*exp(-y*3.1)*smoothstep(1.,.8,y);} a+=.5*exp(-pow((x)/1.6,2.))*exp(-pow((y-.22)*7.,2.));
+    float a=0.; for(int i=-1;i<2;i+=2){float o=x-float(i)*.62; float w=.42+d*.115; a+=exp(-o*o/(w*w))*smoothstep(.0,.10,y)*exp(-y*3.1)*smoothstep(1.,.8,y);} a+=.5*exp(-x*x/2.56-(y-.22)*(y-.22)*49.);
     a*=smoothstep(3.5,2.3,abs(x)); vec3 t=texture2D(uMap,vec2(vP.x,-vP.z)/4.).rgb; gl_FragColor=vec4(vec3(1.,.93,.78)*a*t*2.9,1.);}`, { blending: THREE.AdditiveBlending, uniforms: { uMap: { value: null }, uGround: shared.uGround }, vertexShader: 'uniform sampler2D uGround; varying vec2 vU; varying vec3 vP; void main(){vU=uv;vec4 p=instanceMatrix*vec4(position,1.);p.y=texture2D(uGround,vec2(((p.x+320.)/660.*255.+.5)/256.,.5)).r+.13;vP=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}' }); // lies on the hill, bends and all
   beam.renderOrder = 3;
   const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), P = new THREE.Vector3(), S = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
