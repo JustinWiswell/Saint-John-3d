@@ -9,7 +9,7 @@
 // Monday Jan 4 2027 a Week 1, which is the City's Week 2: as Justin says, garbage goes out the
 // week after recycling wherever both maps give the lot the same week number.
 import { fetchOnce } from './prefetch.js';
-import { isSmallHome } from './homes.js';
+import { isSmallHome, isLikelyHome } from './homes.js';
 
 const DAY = 86400000;
 export const GARBAGE_WEEK1 = Date.UTC(2026, 11, 28); // a Monday
@@ -77,10 +77,10 @@ export class WasteDays {
     }
   }
 
-  /** Pickup days of a tapped lot (x, z in map metres), or null when there is nothing to say. */
-  forLot(parcel, condos, x, z, now = new Date()) {
+  /** Pickup days of a tapped lot (x, z in map metres; provShare from tax.json), or null when there is nothing to say. */
+  forLot(parcel, condos, x, z, provShare, now = new Date()) {
     // homes with fewer than five units only (Justin, Dec 31: not schools, nursing homes, businesses)
-    if (!this.data || !isSmallHome(parcel.d, condos)) return null;
+    if (!this.data || !(isSmallHome(parcel.d, condos) || isLikelyHome(parcel.d, provShare, parcel.v, condos))) return null;
     const [px, py] = lotPoint(parcel.p, [x * 10, -z * 10]);
     const garbage = zoneAt(this.data.routes, px, py);
     const recycling = zoneAt(this.data.recycling, px, py);

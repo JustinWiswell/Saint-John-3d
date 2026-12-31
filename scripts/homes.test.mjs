@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isSmallHome, unitCount } from '../src/homes.js';
+import { isSmallHome, isLikelyHome, unitCount } from '../src/homes.js';
 
 // real descriptions from the Saint John tax roll
 test('homes with fewer than five units', () => {
@@ -13,4 +13,15 @@ test('care homes, schools, businesses, big or uncounted apartments, empty lots',
     'TWO STOREY 5 UNIT BLD\'G', '2 - 12 UNIT APTS & LOT', '24 TOWNHOUSES & LAND', '2 STY TOWNHOUSES & LOTS', 'MOBILE HOME PARK', 'APT BLDG & LOT', 'RES BUILDING LOT', 'VACANT LOT', '', null]) assert.ok(!isSmallHome(d), String(d));
   assert.ok(!isSmallHome('RESIDENCE & LOT', 6));
   assert.equal(unitCount('5 APT BLDGS  (47 UNITS)'), 47);
+});
+test('"building & lot" counts only at home tax rates and under $500,000', () => {
+  for (const d of ['BUILDING & LOT', 'Lot & Building', 'BLDGS + LAND']) assert.ok(isLikelyHome(d, 0.2909, 200000), d);
+  assert.ok(isLikelyHome('BUILDING & LOT', 0.0125, 200000));
+  assert.ok(!isLikelyHome('BUILDING & LOT', 0.4182, 200000)); // business
+  assert.ok(!isLikelyHome('BUILDING & LOT', 0.407, 200000)); // residential other
+  assert.ok(!isLikelyHome('BUILDING & LOT', undefined, 200000));
+  assert.ok(!isLikelyHome('BUILDING & LOT', 0.2909, 9700000));
+  assert.ok(!isLikelyHome('BUILDING & LOT', 0.2909, 200000, 5));
+  assert.ok(!isLikelyHome('BLDG LOT', 0.2909, 200000));
+  assert.ok(!isLikelyHome('OFFICE BUILDING & LOT', 0.2909, 200000));
 });

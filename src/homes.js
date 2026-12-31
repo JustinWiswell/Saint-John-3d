@@ -55,3 +55,16 @@ export function isSmallHome(descript, condos = 0) {
   if (FLATS.test(d)) return /\b(RESID\w*|HOUSE|DWELLING|DWG|SPLIT ENTRY) ?[,/&]? ?((LOT|GARAGE) ?[&/] ?)?(APT|APART|APARTMENT)\b/.test(d);
   return home;
 }
+
+// "BUILDING & LOT" says nothing about use. Joined words only: "BLDG LOT" may be an empty building lot.
+const BUILDING_AND_LOT = /^(?:(?:BUILDINGS?|BLDGS?) ?(?:&|AND|\+) ?(?:LOTS?|LAND)|(?:LOTS?|LAND) ?(?:&|AND|\+) ?(?:BUILDINGS?|BLDGS?))$/;
+const HOME_SHARE = 0.2935; // province's share of the bill: ~0.0125 owner-occupied, ~0.291 other homes; more = vacant or business
+const HOME_VALUE = 500000;
+
+/**
+ * A "BUILDING & LOT" that looks like a home (Justin, Dec 31): taxed only at home rates and assessed under $500,000.
+ * provShare = the province's share of its tax bill; unknown means no.
+ */
+export function isLikelyHome(descript, provShare, value, condos = 0) {
+  return BUILDING_AND_LOT.test(plain(descript)) && condos < 5 && provShare != null && provShare < HOME_SHARE && value < HOME_VALUE;
+}
