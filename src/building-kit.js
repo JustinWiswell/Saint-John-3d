@@ -1,3 +1,4 @@
+import {glassHeight,paintTrim} from './heritage-trim.js';
 import {paintGlazing} from './heritage-glass.js';
 import { sections, upperStoreys, parapet } from './upper-storeys.js';
 import { shopfronts, roofPlant, roofSeat } from './shopfront.js';
@@ -227,7 +228,7 @@ export function makeTextureData() {
   // unused seeded variants of this layer can address six glass cells.
   paint(data, T.plain, (u,v,i,j) => {
     if ((i<2||i>=S-2)&&(j<2||j>=S-2))return [.985,.985,.985,1];
-    return paintGlazing(u,v);
+    return j<glassHeight ? paintGlazing(u,v*S/glassHeight) : paintTrim(i,j);
   });
   // cedar shakes: short staggered shingles in rows, weathered unevenly; window with white trim
   paint(data, T.shake, (u, v, i, j) => {

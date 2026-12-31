@@ -1,14 +1,15 @@
+import {glassHeight} from './heritage-trim.js';
 // Six recessed glazing treatments in one shared tile. Channels are linear
 // RGB, paint tint, reflection coverage and ambient visibility. Each cell
-// has a two-texel inset to prevent neighbouring panes bleeding at the edges.
+// has a padded inset to prevent neighbouring panes bleeding at the edges.
 export const panes={sash:0,blind:1,curtain:2,gallery:3,shelves:4,lights:5};
 export function paneUV(cell,u,v){
-  return [(cell%3+.055+.89*u)/3,(Math.floor(cell/3)+.04+.92*v)/2];
+  return [(cell%3+.055+.89*u)/3,(Math.floor(cell/3)+.06+.88*v)*glassHeight/224];
 }
 
 export function paintGlazing(u,v){
   const cell=Math.floor(u*3)+3*Math.floor(v*2);
-  const x=(u*3%1-.055)/.89,y=(v*2%1-.04)/.92;
+  const x=(u*3%1-.055)/.89,y=(v*2%1-.06)/.88;
   const edge=Math.min(x,1-x),shop=cell>=3;
   const solid=(r,g,b)=>[r,g,b,0,0,1];
   const wood=(n)=>[n,n,n,1,0,1];

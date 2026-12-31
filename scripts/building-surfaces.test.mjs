@@ -1,3 +1,4 @@
+import { signs, glassHeight } from '../src/heritage-trim.js';
 import { paneUV } from '../src/heritage-glass.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -83,4 +84,21 @@ test('heritage glass shares the trim layer without reflecting on lamps or cornic
     cells.add(samples.join(','));
   }
   assert.equal(cells.size,6);
+});
+
+test('lettering has both pigment and backing, with no glass reflection or overlapping labels',()=>{
+  const {surface,colour,size}=makeTextureData();
+  const used=new Set();
+  for(const [label,[l,t,r,b]] of signs){
+    assert.ok(l>=0&&r<=size&&t>glassHeight&&b<=size,label);
+    const alpha=new Set();
+    for(let x=l;x<r;x++)for(let y=t;y<b;y++){
+      const i=(T.plain*size+y)*size+x;
+      assert.ok(!used.has(i),label);
+      used.add(i);
+      assert.equal(surface[i*2],0,label);
+      alpha.add(colour[i*4+3]);
+    }
+    assert.deepEqual(alpha,new Set([0,255]),label);
+  }
 });

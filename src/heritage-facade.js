@@ -1,3 +1,4 @@
+import {signs} from './heritage-trim.js';
 import {brickwork,glass} from './water-street.js';
 import {iron} from './site-mesh.js';
 
@@ -12,6 +13,14 @@ function pane(b,w,l,r,y,h,depth,seed,cell,tint){
   b.tri(n,n+1,n+2); b.tri(n,n+2,n+3);
 }
 
+// Painted lettering, relief and worn finishes stay in the building batch.
+function detail(b,w,l,r,y,h,depth,col,[u,v,a,d]){
+  const n=b.nv;
+  for(const [x,k,i,j] of [[l,y,u,d],[r,y,a,d],[r,h,a,v],[l,h,u,v]])
+    b.vert(...w.at(x,depth,k),rgb(col),i/112,j/112,windowTile(T.plain,1));
+  b.tri(n,n+1,n+2); b.tri(n,n+2,n+3);
+}
+
 const stone=0xcab89a,shadow=0x4f2b27;
 const colour=hex=>parseInt(hex,16);
 
@@ -22,7 +31,7 @@ export function heritageFacade(b,w,base,floor,top,p){
   const brick=colour(p.colour),trim=colour(p.trim),paint=colour(p.paint);
   const shopTop=floor+(top-floor)*.29,step=(top-shopTop-.72)/p.rows.length;
   plane(0,L,-.31,base,floor,0x756356);
-  brickwork(b,w,shopTop-.08,top,brick,p.shop.length);
+  brickwork(b,w,shopTop-.08,top,brick,parseInt(p.address,10),true);
   plane(0,L,-.78,floor,shopTop,iron);
   panel([[0,-.78,floor],[0,0,floor],[L,0,floor],[L,-.78,floor]],stone);
   const unit=L/p.shop.length;
@@ -76,6 +85,25 @@ export function heritageFacade(b,w,base,floor,top,p){
   }
   box(0,L,-.79,-.065,shopTop-.49,shopTop,paint);
   plane(0,L,-.04,shopTop-.13,shopTop-.07,trim);
+  const relief=(y,height,col)=>detail(b,w,.05,L-.05,y,y+height,-.084,col,[0,69,108,76]);
+  function inscription(name,x,y,height,depth,col){
+    const rect=signs.get(name),half=Math.min(L*.44,height*(rect[2]-rect[0])/18);
+    detail(b,w,x-half,x+half,y,y+height,depth,col,rect);
+  }
+  if(p.sign){
+    if(p.sign==='DEARBORN'){
+      const y=shopTop+2*step-.215;
+      plane(L*.34,L*.66,-.17,y-.03,y+.51,stone);
+      inscription(p.sign,L/2,y,.48,-.15,0x483329);
+    }else if(p.awning){
+      inscription(p.sign,L/2,shopTop-.465,.36,-.027,paint);
+    }else{
+      plane(0,L,-.052,shopTop-.71,shopTop-.09,iron);
+      inscription(p.sign,L/2,shopTop-.67,.54,-.04,paint);
+      plane(0,L,-.035,shopTop-.73,shopTop-.68,0xd1ae72);
+      if(p.sign==='RAILWAY')inscription('97',unit/2,floor+2.76,.36,-.49,iron);
+    }
+  }
   p.rows.forEach(([head,xs],k)=>{
     const y=shopTop+step*k+.53,h=shopTop+step*(k+1)-.58;
     const flat=head==='flat',paired=head==='paired';
@@ -94,13 +122,19 @@ export function heritageFacade(b,w,base,floor,top,p){
       else{
         const at=(f,s)=>[x+(rad+s)*Math.cos(f*Math.PI),-.135,t+(rise+s)*Math.sin(f*Math.PI)];
         const segments=head==='round'?6:3;
+        panel(Array.from({length:segments+1},(_,i)=>at(i/segments,0)),0x42505a);
         for(let i=0;i<segments;i++){
           const a=i/segments,d=(i+1)/segments;
-          panel([[x,-.135,t],at(a,0),at(d,0)],0x42505a);
+
           panel([at(a,0),at(a,.18),at(d,.18),at(d,0)],i%2?trim:head==='stone'?stone:brick);
         }
       }
 
+      if(head==='stone'||head==='segment'&&k===0){
+        const crown=head==='stone' ? 0xe2d4b7 : 0xb07554;
+        panel([[x-.075,-.095,h-.065],[x+.075,-.095,h-.065],
+          [x+.135,-.095,h+.23],[x-.135,-.095,h+.23]],crown);
+      }
       if(paired&&r-l>1.6)plane(x-.063,x+.063,-.104,y,t+.12,iron);
       if(head==='stone'||k===0&&paired)plane(l-.08,r+.08,-.1,y-.14,y,stone);
       if(k<2&&head==='segment'&&xs.length===6)
@@ -110,15 +144,25 @@ export function heritageFacade(b,w,base,floor,top,p){
     plane(0,L,-.07,y-.21,y,sill);
     panel([[0,-.07,y],[L,-.07,y],[L,-.32,y],[0,-.32,y]],head==='stone'?stone:0xae795b);
     plane(0,L,-.298,y-.33,y-.21,0x422626);
+    if(head==='round'||head==='stone'||flat&&k===1)relief(y-.32,.22,head==='stone'?stone:brick);
     if(flat&&k===0)for(let j=1;j<=4;j++)plane(0,L,-.295,y+j*.54,y+j*.54+.075,shadow);
   });
   plane(0,L,-.31,top-.9,top-.74,shadow);
   plane(0,L,-.21,top-.75,top-.06,shadow);
-  const n=Math.round(L/(p.parapet==='panel' ? .9 : .52));
-  for(let i=0;i<n;i++){
-    const l=L*i/n+.04,r=L*(i+1)/n-.04;
-    plane(l,r,-.14,top-.66,top-.21,p.parapet==='metal'?paint:brick);
-    if(p.parapet==='panel')plane(l+.13,r-.13,-.12,top-.6,top-.34,trim);
-  }
+  if(p.parapet==='panel'){
+    const n=Math.round(L/.9);
+    for(let i=0;i<n;i++){
+      const l=L*i/n+.04,r=L*(i+1)/n-.04,x=(l+r)/2;
+      plane(l,r,-.14,top-.66,top-.21,brick);
+      panel([[l+.07,-.12,top-.44],[x,-.12,top-.63],[r-.07,-.12,top-.44],[x,-.12,top-.25]],trim);
+    }
+  }else if(p.parapet==='metal'){
+    plane(0,L,-.14,top-.66,top-.21,paint);
+    for(let i=0;i<=3;i++){
+      const x=.12+i*(L-.24)/3;
+      plane(x-.08,x+.08,-.08,top-.68,top-.22,stone);
+    }
+  }else relief(top-.68,p.parapet==='corbel' ? .46 : .32,brick);
+  for(const x of [.17,L-.17])box(x-.125,x+.125,-.31,-.032,top-.84,top-.22,trim);
   box(0,L,-.32,-.02,top-.23,top,p.parapet==='metal'?paint:trim);
 }

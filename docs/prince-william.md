@@ -34,3 +34,9 @@ The image pass finds low-chroma openings against red masonry, estimates widths a
 The optional `displays` list cycles through the W bays only, skipping doors. Choose `gallery`, `shelves` or `lights`. These are illustrative interiors. The upper sash, blind and curtain choices are deterministic variations by address, floor and opening. Reflected shapes are painted into the glass and the shared shader adds a view-dependent sky highlight.
 
 Six cells share the existing plain paint layer. Reserve nonzero seeds of that layer for glazing. Unseeded trim and the lamp sentinel use its neutral corner swatch, replacing the slight noise on plain paint. No street photographs or additional material passes are needed at runtime.
+
+### Ornament and lettering
+
+The Dearborn plaque position, stone window heads at 91, panelled cornice at 97 and brick bands follow the reference photographs. The gold lettering uses historic identities and an abbreviated Railway label as interpretive signage. It does not reproduce a particular year of business signage. Salt staining and runoff are procedural, with the street number providing a stable seed.
+
+The optional `sign` field must match a label in `src/heritage-trim.js`. The pilot packs glyphs, corbels and glass into the existing 112 × 112 paint layer. The lettering area is already nearly full. For larger batches, reuse address numerals or a shared glyph layout instead of adding a texture per property. Check the atlas bounds and the full merchant block triangle count after changes.
