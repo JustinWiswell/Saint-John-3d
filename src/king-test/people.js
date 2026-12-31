@@ -15,7 +15,7 @@ vec4 p=modelMatrix*vec4(transformed,1.); vP=p.xyz; vN=normalize(mat3(modelMatrix
 const FRAG = `${COMMON} varying vec3 vP,vN; varying vec2 vU; uniform sampler2D uMap; uniform float uCut,uFoot;
 void main(){ vec4 t=texture2D(uMap,vU); if(t.a<uCut)discard; vec3 n=normalize(vN),v=normalize(cameraPosition-vP); if(dot(n,v)<-.2)n=-n;
  vec3 sum,dir; float sky; lamps(vP+n*.2,sum,dir,sky); float ao=.45+.55*smoothstep(0.,1.1,vP.y-uFoot);
- vec3 c=t.rgb; vec3 col=c*(skyLight(n)*sky*ao*1.15+sum*max(0.,.24+.76*dot(n,dir))); float f=pow(clamp(1.-max(dot(n,v),0.),0.,1.),4.); col+=(c*.5+.03)*f*(fogColour(reflect(-v,n))*sky*.6+sum*.25);
+ vec3 c=t.rgb; vec3 col=c*(skyLight(n)*sky*ao*1.15+sum*max(0.,.24+.76*dot(n,dir))+sunOn(vP,n)); float f=pow(clamp(1.-max(dot(n,v),0.),0.,1.),4.); col+=(c*.5+.03)*f*(fogColour(reflect(-v,n))*sky*.6+sum*.25);
  gl_FragColor=vec4(haze(col,vP),1.); }`;
 
 export async function loadPeople(base, loader) {
@@ -61,7 +61,7 @@ export async function loadPeople(base, loader) {
     people.forEach((p, i) => {
       let u = p.u, n = p.n;
       if (p.dir) { const [lo, hi] = reach(p.u, n), span = hi - lo; u = lo + (((p.u - lo + p.dir * p.v * t) % span) + span) % span; }
-      const y = surface(u, n); pos.set([u, y, n], i * 3); p.holder.visible = !eye || Math.abs(eye.x - u) < 110; if (!p.holder.visible) return; // far off: nothing to draw or bend
+      const y = surface(u, n); pos.set([u, y, n], i * 3); p.holder.visible = !eye || (Math.abs(eye.x - u) < 110 && Math.hypot(eye.x - u, eye.y - y - 1.6, eye.z - n) > 1); if (!p.holder.visible) return; // far off: nothing to draw or bend
       if (p.dir) {
         const w = p.v * t / (.76) * Math.PI + p.ph, sn = Math.sin(w), cs = Math.cos(w);
         for (const [L, k] of [['L', 1], ['R', -1]]) { const a = sn * k, lift = Math.max(0, cs * k); swing(p, `${L}_Thigh`, -(a * .42 + .06)); swing(p, `${L}_Calf`, .12 + lift * .95 * (1 - Math.max(0, a) * .35)); swing(p, `${L}_Foot`, -a * .14 + lift * .12); swing(p, `${L}_UpperArm`, a * .34); swing(p, `${L}_Forearm`, -.22 - Math.max(0, -a) * .22); }

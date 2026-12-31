@@ -35,6 +35,9 @@ import { PerformanceDiagnostics } from './perf-diagnostics.js';
 import { recordPhase } from './perf-metrics.js';
 import {bindPropertySheet} from './property-sheet.js';
 import { kindLabel } from './ship-info.js';
+import { installStreetCut, keepOnKing } from './king-test/cut.js';
+import { toBlock } from './king-test/layout.js';
+import { sunElevation } from './night-state.js';
 
 const $ = (id) => document.getElementById(id);
 const SKY = HAZE; // the sky's horizon haze (src/look.js)
@@ -51,6 +54,7 @@ const dpr = window.devicePixelRatio || 1;
 // through roads with the ordinary depth buffer; this keeps roads cleanly on top of the hills.
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: dpr < 2, powerPreference: 'high-performance', logarithmicDepthBuffer: true, stencil: true }); // stencil: shadows.js
 renderer.setPixelRatio(Math.min(dpr, 2));
+installStreetCut(toBlock); // the map can make room for the detailed King Street (king-test/cut.js)
 installNightToneMapping(renderer); // night.js: one dimmer for the whole scene after sunset
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(SKY);
@@ -120,6 +124,8 @@ function setFov() {
     const hfov = (view === 'driver' ? 85 : 80) * (Math.PI / 180);
     const vfov = 2 * Math.atan(Math.tan(hfov / 2) / camera.aspect) * (180 / Math.PI);
     camera.fov = Math.max(50, Math.min(80, vfov));
+  } else if (mode === 'walk') {
+    camera.fov = camera.aspect < 1 ? 68 : 50;
   } else {
     camera.fov = camera.aspect < 1 ? 60 : 50;
   }
@@ -157,19 +163,28 @@ function setMode(m) {
   show('map-ui', m === 'map');
   show('place-ui', m === 'place');
   show('drive-ui', m === 'drive');
+  show('walk-ui', m === 'walk');
+  document.body.classList.toggle('walking', m === 'walk');
+  if (kingWalk) kingWalk.on = m === 'walk';
+  showWalkButton();
   if (m !== 'map') showHint(false);
   if (m !== 'map') search.close();
   if (m !== 'map') layers.close();
   show('time-bar', m === 'map' && traffic.loaded);
   if (m !== 'map' && following) setFollowing(false);
   if (m !== 'map') closeCard();
-  controls.enabled = m !== 'drive';
-  if (labels) labels.setVisible(m !== 'drive');
+  controls.enabled = m !== 'drive' && m !== 'walk';
+  if (labels) labels.setVisible(m !== 'drive' && m !== 'walk');
   if (m === 'drive') {
     scene.fog.near = 250;
     scene.fog.far = 1400;
     camera.near = 0.1;
     camera.far = 2000;
+  } else if (m === 'walk') {
+    scene.fog.near = 60;
+    scene.fog.far = 2600;
+    camera.near = 0.12;
+    camera.far = 9000;
   } else {
     camera.near = 0.5;
     camera.far = 15000;
@@ -1307,6 +1322,69 @@ function updateDriveCamera(dt) {
   camera.updateProjectionMatrix();
 }
 
+// ---------- the detailed King Street ----------
+// Fetched only once the camera comes near it (king-test/in-map.js); up close you can also walk it.
+let king = null; let kingWalk = null; let kingAsked = false; let kingLift = null;
+const nowMs = () => (traffic.loaded ? traffic.now() : Date.now());
+const walkFrom = { target: new THREE.Vector3(), position: new THREE.Vector3() };
+function showWalkButton() {
+  const loading = king?.state === 'loading';
+  show('btn-walk', mode === 'map' && (loading || !!king?.on));
+  $('btn-walk').disabled = loading;
+  $('btn-walk').textContent = loading ? 'Bringing in King Street…' : '🚶 Walk King Street';
+}
+async function startKing() {
+  kingAsked = true;
+  try {
+    const [{ KingStreet }, { Walk }] = await Promise.all([import('./king-test/in-map.js'), import('./king-test/walk.js')]);
+    king = new KingStreet({ renderer, scene, camera, world, ground, sky, base: `${import.meta.env.BASE_URL}king/`, onState: showWalkButton });
+    king.restore = () => { nightLayer.lastKey = ''; }; // the haze goes back to the map's own colour
+    kingLift = (u, n) => king.liftAt(u, n);
+    kingWalk = Object.assign(new Walk(new THREE.PerspectiveCamera(), canvas, $('walk-pad')), { on: false, lift: kingLift });
+  } catch (err) { console.warn('No detailed King Street', err); }
+}
+const kingNear = () => { const [u, n] = toBlock(camera.position.x, camera.position.z); return Math.hypot(Math.max(0, Math.abs(u - 20) - 300), n, camera.position.y) < 760; };
+function updateKing(dt, idle) {
+  if (!king) { if (!kingAsked && propertyOn && kingNear()) startKing(); return; }
+  if (frame % 30 === 0 && king.showing) for (const o of [traffic.group, car.object, gulls.mesh, gulls.teeth, gulls.tie, nightLayer.vehicles?.glows?.points]) keepOnKing(o);
+  king.update(dt, sunElevation(nowMs()), world.look !== 'basic' && !world.buildingsHidden, idle);
+}
+/** Vehicles of the map that are on King Street: the street's own cars make way for them. */
+function onKing() {
+  const list = mode === 'drive' ? [car] : [];
+  for (const v of traffic.buses?.visibleBuses() || []) { const p = v.position(); if (p && !p.offMap && Math.abs(toBlock(p.x, p.z)[1]) < 12) list.push(p); }
+  return list;
+}
+$('btn-walk').addEventListener('click', () => {
+  if (!king?.on) return;
+  walkFrom.target.copy(controls.target); walkFrom.position.copy(camera.position);
+  const u = THREE.MathUtils.clamp(toBlock(controls.target.x, controls.target.z)[0], -190, 250);
+  kingWalk.set(u, 1.68, u < -145 ? 5.8 : u > 195 ? 2 : -11.9, 0, 0.05);
+  setMode('walk');
+});
+$('btn-walk-exit').addEventListener('click', () => {
+  setMode('map');
+  camera.up.set(0, 1, 0);
+  controls.target.copy(walkFrom.target); camera.position.copy(walkFrom.position);
+  controls.update();
+});
+/** The latest time the clock can reach at which the sun is at this height (on its way down), or the hour given. */
+for (const b of document.querySelectorAll('[data-light]')) b.addEventListener('click', () => {
+  if (b.dataset.light === 'now') { ribbon.goLive(); return; }
+  const range = traffic.range; const day = Math.floor((Date.now() - 4 * 3.6e6) / 8.64e7) * 8.64e7 + 4 * 3.6e6; // today's midnight, Atlantic time
+  const of = (start) => { if (b.dataset.light === 'day') return start + 13.5 * 3.6e6; for (let t = start + 13 * 3.6e6; t < start + 24 * 3.6e6; t += 6e4) if (sunElevation(t) < (b.dataset.light === 'dusk' ? -3 : -14)) return t; return start + 23 * 3.6e6; };
+  let t = of(day); if (range && t > range.max) t = of(day - 8.64e7);
+  ribbon.playOn(); traffic.setTime(t); lastClock = '';
+});
+const walkTurn = new THREE.Quaternion();
+function updateWalkCamera(dt) {
+  kingWalk.update(dt);
+  const eye = kingWalk.c; const [x, z] = toBlock.back(eye.position.x, eye.position.z);
+  camera.position.set(x, eye.position.y, z);
+  camera.quaternion.copy(eye.quaternion).premultiply(walkTurn.setFromRotationMatrix(king.back));
+  controls.target.set(x, eye.position.y, z);
+}
+
 // ---------- main loop ----------
 // While nobody is touching the map, it is drawn 30 times a second instead of 60: ships and trains
 // still move smoothly, and the phone's GPU (and battery) does half the work. Touching, the camera
@@ -1344,6 +1422,15 @@ renderer.setAnimationLoop(() => {
     world.updateWindow(car.x, car.z);
     shadows.update(car.x, car.z, camera.position);
     trees.update(car.x, car.z, camera.position);
+  } else if (mode === 'walk') {
+    updateWalkCamera(dt);
+    const p = camera.position;
+    if (frame % 15 === 0) world.updateVisibility(p.x, p.z, 1500);
+    if (frame % 15 === 7) world.updateDetails(p.x, p.z, true);
+    world.updateWindow(p.x, p.z);
+    shadows.update(p.x, p.z, p);
+    trees.update(p.x, p.z, p);
+    if (!king.on) $('btn-walk-exit').click();
   } else if (mode !== 'loading') {
     if (fly) updateFly(dt);
     controls.update();
@@ -1390,12 +1477,13 @@ renderer.setAnimationLoop(() => {
   }
   if (following && mode === 'map') followVehicle();
   if (following && frame % 10 === 0) updateCard();
-  renderer.render(scene, camera);
+  updateKing(dt, idle);
+  if (!king?.render(king.showing ? onKing() : [])) renderer.render(scene, camera);
   if (perfStartup.firstFrameMs === null) perfStartup.firstFrameMs = Math.round(performance.now());
   if (diagnostics?.collecting) diagnostics.frame(performance.now(), idle);
 });
 // Handy for debugging from the browser console.
-window.__app = { nightLayer, trees, shadows, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
+window.__app = { get king() { return king; }, get kingWalk() { return kingWalk; }, setMode, nightLayer, trees, shadows, tax, world, ground, car, camera, controls, scene, renderer, parcels, traffic, gulls, ugwug, tides, THREE, follow, projects, layers };
 function openDiagnostics() {
   show('info', false);
   diagnostics ||= new PerformanceDiagnostics(window.__app, perfStartup, loadTimes);

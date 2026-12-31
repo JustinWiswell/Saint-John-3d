@@ -73,11 +73,11 @@ void main(){
   else c=vec3(.018);
   vec3 sum,dir; float sky; lamps(vP+n*.3,sum,dir,sky);
   float ao=smoothstep(-.1,.5,p.y)*.75+.25;
-  vec3 e=skyLight(n)*sky*ao+sum*max(0.,.2+.8*dot(n,dir))*ao; vec3 col=c*e;
+  vec3 e=skyLight(n)*sky*ao+sum*max(0.,.2+.8*dot(n,dir))*ao+sunOn(vP,n); vec3 col=c*e;
   float f=pow(clamp(1.-max(dot(n,v),0.),0.,1.),5.); vec3 r=reflect(-v,n);
   col+=streetMirror(vP,r,rough)*mix(shine,.055+.95*f,coat)*(.25+.75*coat)*mix(.35,1.,ao);
   vec3 h=normalize(v+normalize(dir+1e-4)); col+=sum*pow(max(dot(n,h),0.),220.)*2.2*coat*length(dir);
-  gl_FragColor=vec4(haze(col,vP)+glow,1.);
+  gl_FragColor=vec4(haze(col,vP)+glow*(.25+.75*uLamp),1.);
 }`;
 
 const PAINT = [0x0f1216, 0xb9bcbf, 0x3b4046, 0xd6d4cd, 0x5c1216, 0x14294a, 0x20302a, 0x6f7276, 0x7a3a14, 0x101214].map((h) => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; });
@@ -106,14 +106,14 @@ export async function loadCars(base) {
   const decal = (n, frag, extra) => { const x = new THREE.InstancedMesh(quad, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, vertexShader: 'varying vec2 vU; varying vec3 vP; void main(){vU=uv;vec4 p=instanceMatrix*vec4(position,1.);vP=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}', fragmentShader: frag, ...extra }), n); x.frustumCulled = false; x.instanceMatrix.setUsage(THREE.DynamicDrawUsage); return x; };
   const shadow = decal(cars.length, 'varying vec2 vU; varying vec3 vP; void main(){vec2 p=abs(vU-.5)*2.;float a=(1.-smoothstep(.62,1.,p.x))*(1.-smoothstep(.80,1.,p.y));gl_FragColor=vec4(0.,0.,0.,a*.86);}', {}); shadow.renderOrder = 2;
   const moving = cars.filter((c) => c.v);
-  const beam = decal(moving.length, `varying vec2 vU; varying vec3 vP; uniform sampler2D uMap; void main(){ float y=vU.y, x=(vU.x-.5)*7.; float d=y*15.+.6;
+  const beam = decal(moving.length, `varying vec2 vU; varying vec3 vP; uniform sampler2D uMap; uniform float uLamp; void main(){ if(uLamp<.01)discard; float y=vU.y, x=(vU.x-.5)*7.; float d=y*15.+.6;
     float a=0.; for(int i=-1;i<2;i+=2){float o=x-float(i)*.62; float w=.42+d*.115; a+=exp(-o*o/(w*w))*smoothstep(.0,.10,y)*exp(-y*3.1)*smoothstep(1.,.8,y);} a+=.5*exp(-x*x/2.56-(y-.22)*(y-.22)*49.);
-    a*=smoothstep(3.5,2.3,abs(x)); vec3 t=texture2D(uMap,vec2(vP.x,-vP.z)/4.).rgb; gl_FragColor=vec4(vec3(1.,.93,.78)*a*t*2.9,1.);}`, { blending: THREE.AdditiveBlending, uniforms: { uMap: { value: null }, uGround: shared.uGround }, vertexShader: 'uniform sampler2D uGround; varying vec2 vU; varying vec3 vP; void main(){vU=uv;vec4 p=instanceMatrix*vec4(position,1.);p.y=texture2D(uGround,vec2(((p.x+320.)/660.*255.+.5)/256.,.5)).r+.13;vP=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}' }); // lies on the hill, bends and all
+    a*=smoothstep(3.5,2.3,abs(x)); vec3 t=texture2D(uMap,vec2(vP.x,-vP.z)/4.).rgb; gl_FragColor=vec4(vec3(1.,.93,.78)*a*t*2.9*uLamp,1.);}`, { blending: THREE.AdditiveBlending, uniforms: { uMap: { value: null }, uGround: shared.uGround, uLamp: shared.uLamp }, vertexShader: 'uniform sampler2D uGround; varying vec2 vU; varying vec3 vP; void main(){vU=uv;vec4 p=instanceMatrix*vec4(position,1.);p.y=(p.y<-200.?-500.:0.)+texture2D(uGround,vec2(((p.x+320.)/660.*255.+.5)/256.,.5)).r+.13;vP=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}' }); // lies on the hill, bends and all
   beam.renderOrder = 3;
   const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), P = new THREE.Vector3(), S = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), F = new THREE.Vector3(), U = new THREE.Vector3(), R = new THREE.Vector3();
   const glows = moving.length * 4; const lampPos = new Float32Array(glows * 3);
   function place(c) {
-    const h = height(c.u), a = c.way, g = (height(c.u + 1.5) - height(c.u - 1.5)) / 3, lift = crown(c.u, c.n); // stands square on the hill whichever way it points
+    const h = height(c.u) + (c.sink || 0), a = c.way, g = (height(c.u + 1.5) - height(c.u - 1.5)) / 3, lift = crown(c.u, c.n); // stands square on the hill whichever way it points
     F.set(Math.cos(a), g * Math.cos(a), Math.sin(a)).normalize(); U.set(-g, 1, 0).normalize(); R.crossVectors(U, F); q.setFromRotationMatrix(M.makeBasis(R, U, F)); P.set(c.u, h + lift, c.n); M.compose(P, q, one); (c.m4 ??= new THREE.Matrix4()).copy(M);
     P.y += .025; S.set(2.35, 1, c.spec.ends[0] - c.spec.ends[1] + .5); shadow.setMatrixAt(cars.indexOf(c), M.compose(P, q, S)); shadow.instanceMatrix.needsUpdate = true;
   }
@@ -125,11 +125,11 @@ export async function loadCars(base) {
   }
   function update(t, camera) {
     moving.forEach((c, i) => {
-      const T = c.track.length, s = ((c.at + c.v * t) % T + T) % T; [c.u, c.n, c.way] = c.track.at(s); c.turn = -s / .35; c.brake = c.track === down && ((c.u > 100 && c.u < 138) || (c.u > 170 && c.u < 186)) ? 1 : 0; place(c);
-      const d = 15, cs = Math.cos(c.way), sn = Math.sin(c.way), f = c.spec.ends[0] - .1 + d / 2, mid = c.u + cs * f, h0 = height(mid - cs * d / 2), h1 = height(mid + cs * d / 2); e.set(Math.atan((h1 - h0) / d), -Math.PI / 2 - c.way, 0); q.setFromEuler(e); P.set(mid, (h0 + h1) / 2 + .13, c.n + sn * f); S.set(7, 1, d); beam.setMatrixAt(i, M.compose(P, q, S));
+      const T = c.track.length, s = ((c.at + c.v * t) % T + T) % T; [c.u, c.n, c.way] = c.track.at(s); c.turn = -s / .35; c.sink = api.others.some(([u, n]) => Math.hypot(u - c.u, n - c.n) < 13) ? -500 : 0; c.brake = c.track === down && ((c.u > 100 && c.u < 138) || (c.u > 170 && c.u < 186)) ? 1 : 0; place(c);
+      const d = 15, cs = Math.cos(c.way), sn = Math.sin(c.way), f = c.spec.ends[0] - .1 + d / 2, mid = c.u + cs * f, h0 = height(mid - cs * d / 2), h1 = height(mid + cs * d / 2); e.set(Math.atan((h1 - h0) / d), -Math.PI / 2 - c.way, 0); q.setFromEuler(e); P.set(mid, (h0 + h1) / 2 + .13 + c.sink, c.n + sn * f); S.set(7, 1, d); beam.setMatrixAt(i, M.compose(P, q, S));
       const L = c.spec; [[L.head[0], L.head[1], L.ends[0]], [-L.head[0], L.head[1], L.ends[0]], [L.tail[0], L.tail[1], L.ends[1]], [-L.tail[0], L.tail[1], L.ends[1]]].forEach((a, j) => { v.set(...a).applyMatrix4(c.m4); lampPos.set([v.x, v.y, v.z], (i * 4 + j) * 3); });
     }); beam.instanceMatrix.needsUpdate = true; show(camera);
   }
-  cars.forEach((c) => { if (!c.v) place(c); }); update(0);
-  return { group: [...meshes, shadow, beam], update, beam, lampPos, moving, cars };
+  const api = { others: [] }; cars.forEach((c) => { if (!c.v) place(c); }); update(0);
+  return Object.assign(api, { group: [...meshes, shadow, beam], meshes, update, beam, lampPos, moving, cars });
 }

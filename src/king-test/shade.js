@@ -7,36 +7,49 @@ export const shared = {
   uLight: { value: null }, uLightDir: { value: null },
   uGridMin: { value: new THREE.Vector3() }, uGridSize: { value: new THREE.Vector3(1, 1, 1) },
   uEnv: { value: null }, uNoise: { value: null }, uTime: { value: 0 }, uGround: { value: null },
+  // the light at this hour (hour.js turns these; as they stand here it is dusk)
+  uZenith: { value: new THREE.Vector3() }, uWest: { value: new THREE.Vector3() }, uEast: { value: new THREE.Vector3() }, uFloor: { value: new THREE.Vector3() }, uFogA: { value: new THREE.Vector3() }, uFogB: { value: new THREE.Vector3() },
+  uSky: { value: Array.from({ length: 11 }, () => new THREE.Vector3()) }, uSun: { value: new THREE.Vector3() }, uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uShadow: { value: null }, uShadowM: { value: new THREE.Matrix4() },
+  uLamp: { value: 1 }, uRoom: { value: 1 }, uLit: { value: .5 }, uWall: { value: 1 }, uHaze: { value: 1 },
+  // how far the ground really tilts across the street (only inside the map; see in-map.js)
+  uLift: { value: null }, uLiftBox: { value: new THREE.Vector4(0, 0, 0, 0) },
 };
 
 export const COMMON = /* glsl */`
 uniform sampler3D uLight, uLightDir; uniform vec3 uGridMin, uGridSize;
-uniform samplerCube uEnv; uniform sampler2D uNoise,uGround; uniform float uTime;
+uniform samplerCube uEnv; uniform sampler2D uNoise,uGround,uShadow; uniform float uTime,uLamp,uRoom,uLit,uWall,uHaze;
+uniform vec3 uZenith,uWest,uEast,uFloor,uFogA,uFogB,uSun,uSunDir; uniform mat4 uShadowM;
 float ground(float x){return texture2D(uGround,vec2(((x+320.)/660.*255.+.5)/256.,.5)).r;}
-const vec3 ZENITH=vec3(.080,.098,.205), WEST=vec3(.80,.32,.15), EAST=vec3(.15,.13,.22);
 float hash(float n){return fract(sin(n*91.345)*47453.5453);}
 float hash2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 // light of the open sky on a surface facing n
 vec3 skyLight(vec3 n){
   float up=n.y*.5+.5, w=n.x*.5+.5;
-  vec3 rim=mix(EAST,WEST,w*w);
-  return mix(vec3(.10,.075,.075),mix(rim*.62,ZENITH*1.75+rim*.20,up*up),smoothstep(.0,.75,up));
+  vec3 rim=mix(uEast,uWest,w*w);
+  return mix(uFloor,mix(rim*.62,uZenith*1.75+rim*.20,up*up),smoothstep(.0,.75,up));
 }
 void lamps(vec3 p,out vec3 sum,out vec3 dir,out float sky){
   float z=p.z-1., m=abs(z); // same spacing as light.js
   vec3 q=clamp(vec3((p.x-uGridMin.x)/uGridSize.x,(p.y-ground(p.x)-uGridMin.y)/uGridSize.y,.5+.5*sign(z)*m/(m+40.)*(106./66.)),.0,1.);
   vec4 a=texture(uLight,q); vec4 b=texture(uLightDir,q);
   vec3 edge=smoothstep(vec3(0.),vec3(.03),q)*smoothstep(vec3(0.),vec3(.03),1.-q);
-  sum=a.rgb*edge.x*edge.z*smoothstep(1.,.9,q.y); dir=b.xyz/max(dot(a.rgb,vec3(.3333)),1e-4); sky=a.a;
+  sum=a.rgb*edge.x*edge.z*smoothstep(1.,.9,q.y)*uLamp; dir=b.xyz/max(dot(a.rgb,vec3(.3333)),1e-4); sky=a.a;
+}
+// direct sun, with the shadows of the buildings and trees (drawn once: the sun stands still)
+vec3 sunOn(vec3 p,vec3 n){
+  if(uSun.r<.002)return vec3(0.); float k=dot(n,uSunDir); if(k<=0.)return vec3(0.);
+  vec3 q=(uShadowM*vec4(p+n*.22,1.)).xyz*.5+.5; vec2 o=.75/vec2(textureSize(uShadow,0)); float z=q.z-.0009;
+  float s=step(z,texture2D(uShadow,q.xy+o*vec2(-.5,-1.)).r)+step(z,texture2D(uShadow,q.xy+o*vec2(1.,-.5)).r)+step(z,texture2D(uShadow,q.xy+o*vec2(.5,1.)).r)+step(z,texture2D(uShadow,q.xy+o*vec2(-1.,.5)).r);
+  return uSun*k*s*.25;
 }
 vec3 fogColour(vec3 v){
   float w=max(v.x*.5+.5,0.);
-  vec3 c=mix(vec3(.125,.12,.20),vec3(.56,.255,.165),pow(w,2.6));
+  vec3 c=mix(uFogA,uFogB,pow(w,2.6));
   return c*mix(1.,.55,smoothstep(.0,.5,v.y));
 }
 vec3 haze(vec3 c,vec3 p){
   vec3 v=p-cameraPosition; float d=length(v);
-  float f=1.-exp(-max(d-12.,0.)*.00125);
+  float f=1.-exp(-max(d-12.,0.)*.00125*uHaze);
   return mix(c,fogColour(v/d),f);
 }
 // what a shiny surface sees: the facades either side of the street, or the sky above them
@@ -51,11 +64,11 @@ vec3 streetMirror(vec3 p,vec3 r,float blur){
   vec2 f=vec2(fract(x/2.6),fract((y-street)/3.8));
   float pane=smoothstep(.22,.3,f.x)*smoothstep(.78,.7,f.x)*smoothstep(.2,.28,f.y)*smoothstep(.82,.75,f.y);
   float lit=step(.62,hash2(cell+floor(side)));
-  vec3 brick=vec3(.085,.055,.05)+vec3(.05,.04,.055)*clamp((y-street)/20.,0.,1.);
-  vec3 c=mix(brick,mix(vec3(.05,.06,.09),vec3(.95,.62,.30),mix(lit,.38,smoothstep(.08,.35,blur))),mix(pane,.30,smoothstep(.08,.35,blur)));
+  vec3 brick=(vec3(.085,.055,.05)+vec3(.05,.04,.055)*clamp((y-street)/20.,0.,1.))*uWall;
+  vec3 c=mix(brick,mix(vec3(.05,.06,.09)*uWall,vec3(.95,.62,.30)*uRoom,mix(lit,.38,smoothstep(.08,.35,blur))*uLamp),mix(pane,.30,smoothstep(.08,.35,blur)));
   float shopX=smoothstep(.10,.16,f.x)*smoothstep(.98,.92,f.x);
-  c=mix(c,vec3(.95,.62,.33),(1.-smoothstep(3.2,4.4,y-street))*smoothstep(0.,.6,y-street)*mix(shopX,.75,smoothstep(.05,.3,blur)));
-  c=mix(vec3(.07,.065,.07),c,smoothstep(-.4,.2,y-street));
+  c=mix(c,vec3(.95,.62,.33)*uRoom,uLamp*(1.-smoothstep(3.2,4.4,y-street))*smoothstep(0.,.6,y-street)*mix(shopX,.75,smoothstep(.05,.3,blur)));
+  c=mix(vec3(.07,.065,.07)*uWall,c,smoothstep(-.4,.2,y-street));
   return mix(sky,c,wall*.94);
 }
 `;
@@ -121,7 +134,7 @@ void main(){
   vec3 sum,dir; float sky; lamps(vP+n*.35,sum,dir,sky);
   sky=mix(sky,1.,smoothstep(4.,26.,vP.y-ground(vP.x))*.4);
   float face=max(0.,.22+.78*dot(n,dir));
-  vec3 e=skyLight(n)*sky*ao+sum*face*mix(1.,ao,.65);
+  vec3 e=skyLight(n)*sky*ao+sum*face*mix(1.,ao,.65)+sunOn(vP,n)*mix(1.,ao,.5);
   vec3 col=c*e;
   float f=pow(clamp(1.-max(dot(n,v),0.),0.,1.),5.);
   vec3 r=reflect(-v,n);
@@ -129,9 +142,18 @@ void main(){
   col+=streetMirror(vP,r,rough)*k*ao*(.35+.65*sky);
   vec3 h=normalize(v+normalize(dir+1e-4)); float g=mix(180.,8.,sqrt(rough));
   col+=sum/(1.+.55*sum)*pow(max(dot(n,h),0.),g)*(g+2.)*.022*(uShine*2.+f)*length(dir)*(1.-rough*.7);
-  col+=vC.rgb*uGlow;
+  col+=vC.rgb*uGlow*max(uLamp,.10);
   gl_FragColor=vec4(haze(col,vP),1.);
 }`;
+
+// The street is modelled level from side to side; the real ground tilts. Inside the map every vertex
+// goes up or down with it, after the light has been worked out on the level.
+const LIFT = 'uniform sampler2D uLift; uniform vec4 uLiftBox; vec4 lifted(vec4 p){p.y+=texture2D(uLift,(p.xz-uLiftBox.xy)*uLiftBox.zw).g;return p;}\n';
+export function followGround(scene) {
+  scene.traverse((o) => { const m = o.material; if (!m?.isShaderMaterial || /mat3\(viewMatrix\)/.test(m.vertexShader) || m.vertexShader.includes('lifted(')) return;
+    const v = m.vertexShader.replace(/viewMatrix\*(instanceMatrix\*vec4\(position,1\.\)|vec4\(position,1\.\)|p)(?![\w*])/g, 'viewMatrix*lifted($1)'); if (v === m.vertexShader) console.warn('King Street: a part does not follow the ground');
+    m.vertexShader = LIFT + v; Object.assign(m.uniforms, { uLift: shared.uLift, uLiftBox: shared.uLiftBox }); });
+}
 
 const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); white.needsUpdate = true;
 
@@ -237,7 +259,7 @@ export function glassMaterial() {
             }else if(hh>.30){ float hgt=.25+.6*hash(c+s*5.); if(abs(fx)<.30&&q.y<top+hgt)col=earthy(fract(hh*5.+.1))*light*(.75+.35*smoothstep(.3,.0,abs(fx))); }
           }
         }else{
-          on=step(.50,r1); float cool=step(.86,r2);
+          on=step(1.-uLit,r1); float cool=step(.86,r2);
           light=mix(vec3(1.12,.66,.30),vec3(.80,.86,.95),cool)*mix(.55,1.25,r3);
           vec3 paint=mix(vec3(.62,.50,.36),mix(vec3(.50,.36,.27),vec3(.42,.45,.42),step(.6,r4)),.6);
           if(m==k.z){ col=paint; vec2 q=h.xy-vec2(W*(.3+.4*r3),1.75);
@@ -257,7 +279,7 @@ export function glassMaterial() {
         float cs=clamp(dot(-v,n),0.,1.), F=.055+.9*pow(clamp(1.-cs,0.,1.),5.);
         vec3 wob=n+.006*vec3(sin(vP.y*2.3+s*9.),sin(vP.x*1.7+s*5.),0.);
         vec3 rf=streetMirror(vP,reflect(v,normalize(wob)),.12);
-        col=col*(shop?1.12:.86)*(1.-F)+rf*F*1.15;
+        col=col*(shop?1.12:.86)*uRoom*(1.-F)+rf*F*1.15;
         gl_FragColor=vec4(haze(col,vP),1.);
       }`,
   });
@@ -265,13 +287,14 @@ export function glassMaterial() {
 
 // ---- the sky ------------------------------------------------------------------------------------
 export const SKY = /* glsl */`
+uniform vec3 uSky[11];
 vec3 skyDome(vec3 d){
   float y=max(d.y,0.), w=clamp(dot(normalize(vec2(d.x,d.z)+1e-5),vec2(1.,.06))*.5+.5,0.,1.); // below 0, pow() gives NaN on iPhones: black sky, and black in everything that reflects it
-  vec3 top=mix(vec3(.058,.082,.20),vec3(.075,.105,.225),w);
-  vec3 mid=mix(vec3(.12,.125,.235),vec3(.30,.225,.31),w*w);
-  vec3 low=mix(vec3(.17,.14,.235),vec3(1.02,.345,.115),pow(w,2.8));
+  vec3 top=mix(uSky[0],uSky[1],w);
+  vec3 mid=mix(uSky[2],uSky[3],w*w);
+  vec3 low=mix(uSky[4],uSky[5],pow(w,2.8));
   vec3 c=mix(low,mid,smoothstep(.0,.26,y)); c=mix(c,top,smoothstep(.16,.75,y));
-  c+=vec3(1.1,.36,.09)*pow(w,26.)*exp(-y*13.);
+  c+=uSky[6]*pow(w,26.)*exp(-y*13.);
   if(d.y>.004){
     // mackerel cloud: a high rippled sheet, lit from below by the sun that has just set
     vec2 p=d.xz/(d.y+.10)*.95; p.x-=uTime*.0016;
@@ -279,14 +302,14 @@ vec3 skyDome(vec3 d){
     float sheet=smoothstep(.36,.60,a.g*.62+a.b*.42);
     float rip=smoothstep(.36,.64,b.b*.55+e.b*.45);
     float cover=sheet*(.22+.78*rip)*smoothstep(.02,.12,d.y);
-    vec3 lit=mix(vec3(.235,.15,.225),vec3(1.12,.385,.20),pow(w,1.35)*(1.-.45*smoothstep(.35,.95,y)));
+    vec3 lit=mix(uSky[7],uSky[8],pow(w,1.35)*(1.-.45*smoothstep(.35,.95,y)));
     lit=mix(lit*.30,lit,rip*.75+.25*e.g);
     c=mix(c,lit,cover*.88);
     // a few low grey clouds in shadow
     vec2 q=d.xz/(d.y+.22)*.8; q.x-=uTime*.003;
     vec4 g=texture2D(uNoise,q*.12+.37), f=texture2D(uNoise,q*.55);
     float lump=smoothstep(.60,.70,g.g*.8+f.r*.26)*smoothstep(.03,.10,d.y);
-    vec3 grey=mix(vec3(.085,.085,.14),vec3(.20,.135,.17),w)*(.8+.5*f.g);
+    vec3 grey=mix(uSky[9],uSky[10],w)*(.8+.5*f.g);
     c=mix(c,grey,lump*.86);
   }
   return c;
