@@ -302,7 +302,8 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 .pickup-strip { display:grid; grid-template-columns:1fr 1fr; gap:10px; border-top:1px solid #e3e8ef; padding:8px 0 10px; }
 .pickup-strip span { display:block; color:#506779; font-size:12px; }
 .pickup-strip strong { display:block; font-size:15px; line-height:1.3; }
+.pickup-strip small { display:block; color:#506779; font-size:12px; }
 .pickup p { margin:0 0 8px; font-size:14px; line-height:1.4; }
 .pickup p b { display:block; }
 .pickup small { display:block; color:#506779; font-size:12px; line-height:1.4; }
-#prop-card.property-focus[data-state="standard"]:has(.pickup-strip) { max-height:min(42dvh,320px); }
+#prop-card.property-focus[data-state="standard"]:has(.pickup-strip) { max-height:min(45dvh,340px); }

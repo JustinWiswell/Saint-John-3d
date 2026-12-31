@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { wasteZones, thin } from './waste.mjs';
-import { nextPickup, GARBAGE_WEEK1, RECYCLING_WEEK1, zoneAt, lotPoint, isBig, saintJohnToday, WasteDays } from '../src/waste.js';
+import { nextPickup, GARBAGE_WEEK1, RECYCLING_WEEK1, zoneAt, lotPoint, isBig, saintJohnToday, WasteDays, whenLabel, pickupDetails } from '../src/waste.js';
 
 const iso = (t) => new Date(t).toISOString().slice(0, 10);
 const D = (s) => Date.parse(`${s}T00:00:00Z`);
@@ -47,4 +47,10 @@ test('five or more homes, vacant lots, L-shaped lots', () => {
 });
 test('outlines keep their real corners and lose the tiny ones', () => {
   assert.deepEqual(thin([0, 0, 50, 3, 100, 0, 100, 100, 0, 100, 0, 0]), [0, 0, 100, 0, 100, 100, 0, 100, 0, 0]);
+});
+test('days are counted from today, never "every second Monday"', () => {
+  const t = D('2026-12-30');
+  assert.deepEqual([0, 1, 5].map((n) => whenLabel(t + n * 864e5, t)), ['Today', 'Tomorrow', 'In 5 days']);
+  const html = pickupDetails({ today: t, home: true, garbage: { d: 1, w: 2, next: D('2027-01-04') }, recycling: { d: 4, w: 2, next: D('2026-12-31') } });
+  assert.match(html, /Garbage and compost: in 5 days/); assert.match(html, /Recycling: tomorrow/); assert.doesNotMatch(html, /every/i);
 });
