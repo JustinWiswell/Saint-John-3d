@@ -36,8 +36,10 @@ export function buildUphill(k) {
       w.block('stone', c - .95, c + .95, y2 + .62, y2 + .8, 0, .34, sand); for (const e of [-.72, .72]) w.block('stone', c + e - .09, c + e + .09, y2 + .3, y2 + .62, 0, .26, sand);
       w.block('stone', c - .34, c + .34, y2 - .1, y2 + .5, 0, .1, pale); const p = w.at(c, y2 + .2, .1); m.lathe('metal', p[0], p[1] - .2, p[2], [[.02, 0], [.2, .1], [.2, .3], [.02, .4]], [.55, .4, .16], 10);
     }
+    { const c = L / 2, g = up(w.at(c, 0, 0)[0], WALK), rise = f - g, q = Math.max(1, Math.round(rise / .18)); for (let j = 0; j < q; j++) w.block('stone', c - 1.1, c + 1.1, g - .4, f - rise * j / q, .2, .55 + j * .3, pale); } // steps to the door
     for (let i = 1; i < n; i++) { // the columns stand between the bays
-      const p = w.at(bw * i, 0, .55), H = roof - 1.75 - f; w.block('stone', bw * i - .5, bw * i + .5, f - .6, f + .3, .05, 1.05, pale);
+      const p = w.at(bw * i, 0, .55), H = roof - 1.75 - f; const foot = up(p[0], WALK) - .35; // each pedestal runs down into the sloping sidewalk
+      w.block('stone', bw * i - .5, bw * i + .5, foot, f + .3, .05, 1.05, pale); w.block('stone', bw * i - .56, bw * i + .56, foot, up(p[0], WALK) + .32, .05, 1.11, sand);
       m.lathe('stone', p[0], f, p[2], [[.48, .3], [.5, .42], [.42, .52], [.45, .62], [.38, .72], [.385, H * .35], [.33, H - 1.0], [.38, H - .95]], pale, 24, 1, .3); m.lathe('stone', p[0], f, p[2], [[.32, H - .95], [.43, H - .7], [.36, H - .62], [.5, H - .36], [.44, H - .3], [.6, H - .06]], pale, 16, .92, .38);
       lights.push({ x: p[0], y: f + .5, z: p[2] + .8, power: 2.6, c: [1, .72, .42], soft: .5 });
     }

@@ -17,17 +17,20 @@ export function height(u) {
   return b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
 }
 
-// Curbs stand 7.3 m from the centreline and come out to 4.7 m at the crossings (the City's sidewalk
-// lines show the same corners), which leaves parking bays between them. Below Prince William the
+// Curbs stand 9.9 m from the centreline (the City's sidewalk lines run at 11.7 m), room for cars parked
+// at an angle, and come out to 4.7 m at the crossings, one of them halfway up from Germain to Charlotte. Below Prince William the
 // two directions part around an island and meet Water Street.
 export const ease = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-const CORNERS = [[-136, -124], [-14, -4], [4, 14], [52, 80], [125, 146]];
+const CORNERS = [[-136, -124], [-70, -46], [-14, -4], [4, 14], [52, 80], [125, 146]];
 export function curb(u, side = 1) {
   if (u > 146) return 4.7 + (side < 0 ? 7.4 : 8.7) * ease(146, 164, u);
   let c = 0;
-  for (const [a, b] of CORNERS) c = Math.max(c, ease(a - 4, a, u) * (1 - ease(b, b + 4, u)));
-  return 7.3 - 2.6 * c;
+  for (const [a, b] of CORNERS) c = Math.max(c, ease(a - 3, a, u) * (1 - ease(b, b + 3, u)));
+  return 9.9 - 5.2 * c;
 }
+/** Angled stalls: where each row starts and ends along the street. */
+export const STALLS = [[-120, -74], [-42, -18], [18, 48], [84, 121]], STALL = 3.9, NOSE = 9.75, TAIL = 4.9;
+export function stalls() { const out = []; for (const [a, b] of STALLS) for (const s of [-1, 1]) { const lo = s > 0 ? a + 5 : a, hi = s > 0 ? b : b - 5, n = Math.floor((hi - lo) / STALL); for (let i = 0; i <= n; i++) out.push({ u: lo + i * STALL, s, end: i === n }); } return out; } // u: where the line meets the curb
 /** The island between the two directions west of Prince William: [south edge, north edge] or null. */
 export function island(u) { if (u < 153 || u > 181) return null; const w = Math.sqrt(Math.max(0, Math.min(1, (u - 153) / 9) * Math.min(1, (181 - u) / 2.2))); return [-4.0 * w + .6 * (1 - w), 5.0 * w + .6 * (1 - w)]; }
 export const WALK = 0.15; // curb height
@@ -51,7 +54,7 @@ export function onRoad(u, n) {
   if (onCross(u, side)) return true; const i = island(u); if (i && n > i[0] && n < i[1]) return false;
   return Math.abs(n) < curb(u, side);
 }
-export const crown = (u, n) => (Math.abs(n) < 7.4 && u < 150 && u > -134 ? 0.10 * (1 - (n / 7.4) ** 2) * (1 - ease(140, 150, u)) * ease(-134, -128, u) : 0);
+export const crown = (u, n) => (Math.abs(n) < 10 && u < 150 && u > -134 ? 0.10 * (1 - (n / 10) ** 2) * (1 - ease(140, 150, u)) * ease(-134, -128, u) : 0);
 /** Height of whatever is underfoot. */
 export function surface(u, n) { return height(u) + (onRoad(u, n) ? crown(u, n) : WALK); }
 /** Keep a walker out of the buildings, the bandstand and the water. */

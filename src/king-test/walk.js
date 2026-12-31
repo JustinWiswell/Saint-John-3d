@@ -4,7 +4,7 @@ import { surface, keepIn } from './layout.js';
 
 const EYE = 1.68;
 export const VIEWS = {
-  street: { x: 6, z: -1.1, eye: 1.55, yaw: 0, pitch: .075 }, walk: { x: 17, z: -10.7, eye: 1.68, yaw: .20, pitch: .06 }, above: { x: -21, z: 2.5, eye: 15, yaw: .0, pitch: -.13 },
+  street: { x: 6, z: -1.1, eye: 1.55, yaw: 0, pitch: .075 }, walk: { x: 21.5, z: -12, eye: 1.68, yaw: .16, pitch: .06 }, above: { x: -21, z: 2.5, eye: 15, yaw: .0, pitch: -.13 },
   square: { x: -187, z: 5.8, eye: 1.68, yaw: 3.0, pitch: .10, still: true }, charlotte: { x: -128, z: -1.1, eye: 1.6, yaw: 0, pitch: .05 }, slip: { x: 236, z: 2, eye: 1.68, yaw: .10, pitch: .05, far: 70 },
 };
 export class Walk {

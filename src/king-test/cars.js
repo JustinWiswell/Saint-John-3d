@@ -1,7 +1,7 @@
 // Cars: bodies from Slop Toronto (MIT; public/king/CREDITS.md), paint, glass and lamps drawn here.
 import * as THREE from 'three';
 import { COMMON, shared } from './shade.js';
-import { height, crown, rng } from './layout.js';
+import { stalls, STALL, NOSE, height, crown, rng } from './layout.js';
 
 // Driving lines, as [u, n]: down King from Charlotte's north side and off up St. Patrick Street, and up
 // King from Water Street's south side and off along Charlotte. Both turns are right turns.
@@ -86,8 +86,8 @@ export async function loadCars(base) {
   const [list, bin] = await Promise.all([fetch(base + 'cars.json').then((r) => r.json()), fetch(base + 'cars.bin').then((r) => r.arrayBuffer())]);
   const r = rng(21), kinds = Object.keys(list), cars = [];
   const add = (o) => { const c = { seed: r(), paint: PAINT[Math.floor(r() * PAINT.length)], brake: 0, turn: 0, ...o }; c.kind ??= kinds[Math.floor(r() * 3.4)]; cars.push(c); return c; };
-  // parked: nose downhill on the north side, uphill on the south
-  for (const [a, b] of [[-118, -20], [16, 50], [82, 123]]) for (const s of [-1, 1]) for (let u = a + 3.3; u < b; u += 6.6) if (r() < .78) add({ u: u + (r() - .5) * .7, n: s * (6.05 + (r() - .5) * .12), dir: s, lamps: 0 });
+  // parked at 45 degrees, nose to the curb: people pull straight in from their own lane
+  for (const { u, s, end } of stalls()) if (!end && r() < .7) { const kind = kinds[Math.floor(r() * 3.4)], [nose] = list[kind].ends, n = NOSE - .15 - r() * .35 - (nose + .95) * Math.SQRT1_2; add({ kind, u: u + STALL / 2 - s * (NOSE - n), n: s * n, dir: s, way: (s > 0 ? 0 : Math.PI) + Math.PI / 4 + (r() - .5) * .07, lamps: 0 }); }
   // moving, right-hand traffic: downhill on the north side of the line
   const down = track(DOWN), up = track(UP), each = (t, v, first, gap) => { const n = Math.floor(t.length / gap); for (let i = 0; i < n; i++) add({ at: first + i * t.length / n + r() * 14, track: t, lamps: 1, v }); };
   each(down, 7.2, 14, 74); each(up, 6.4, 40, 74); cars.at(-3).kind = 'suv'; cars.at(-3).paint = PAINT[5];
@@ -110,11 +110,11 @@ export async function loadCars(base) {
     float a=0.; for(int i=-1;i<2;i+=2){float o=x-float(i)*.62; float w=.42+d*.115; a+=exp(-o*o/(w*w))*smoothstep(.0,.10,y)*exp(-y*3.1)*smoothstep(1.,.8,y);} a+=.5*exp(-x*x/2.56-(y-.22)*(y-.22)*49.);
     a*=smoothstep(3.5,2.3,abs(x)); vec3 t=texture2D(uMap,vec2(vP.x,-vP.z)/4.).rgb; gl_FragColor=vec4(vec3(1.,.93,.78)*a*t*2.9,1.);}`, { blending: THREE.AdditiveBlending, uniforms: { uMap: { value: null }, uGround: shared.uGround }, vertexShader: 'uniform sampler2D uGround; varying vec2 vU; varying vec3 vP; void main(){vU=uv;vec4 p=instanceMatrix*vec4(position,1.);p.y=texture2D(uGround,vec2(((p.x+320.)/660.*255.+.5)/256.,.5)).r+.13;vP=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}' }); // lies on the hill, bends and all
   beam.renderOrder = 3;
-  const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), P = new THREE.Vector3(), S = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+  const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), P = new THREE.Vector3(), S = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1), F = new THREE.Vector3(), U = new THREE.Vector3(), R = new THREE.Vector3();
   const glows = moving.length * 4; const lampPos = new Float32Array(glows * 3);
   function place(c) {
-    const h = height(c.u), a = c.way ?? (c.dir > 0 ? 0 : Math.PI), pitch = Math.atan((height(c.u + 1.5) - height(c.u - 1.5)) / 3 * Math.cos(a)); const lift = crown(c.u, c.n);
-    e.set(-pitch, Math.PI / 2 - a, 0); e.order = 'YXZ'; q.setFromEuler(e); P.set(c.u, h + lift, c.n); M.compose(P, q, one); (c.m4 ??= new THREE.Matrix4()).copy(M);
+    const h = height(c.u), a = c.way, g = (height(c.u + 1.5) - height(c.u - 1.5)) / 3, lift = crown(c.u, c.n); // stands square on the hill whichever way it points
+    F.set(Math.cos(a), g * Math.cos(a), Math.sin(a)).normalize(); U.set(-g, 1, 0).normalize(); R.crossVectors(U, F); q.setFromRotationMatrix(M.makeBasis(R, U, F)); P.set(c.u, h + lift, c.n); M.compose(P, q, one); (c.m4 ??= new THREE.Matrix4()).copy(M);
     P.y += .025; S.set(2.35, 1, c.spec.ends[0] - c.spec.ends[1] + .5); shadow.setMatrixAt(cars.indexOf(c), M.compose(P, q, S)); shadow.instanceMatrix.needsUpdate = true;
   }
   const v = new THREE.Vector3();

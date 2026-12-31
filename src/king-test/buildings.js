@@ -40,7 +40,7 @@ export function buildBlock(m, lights) {
   function shop(w, x0, x1, top, o = {}) {
     const g0 = streetAt(w, x0), g1 = streetAt(w, x1), floor = Math.max(g0, g1) + .06, low = Math.min(g0, g1) - .3;
     const W = x1 - x0, col = o.col || green, trim = o.trim || cream; seed++;
-    const kind = [1, seed * 1.7 + rand(), 6.5]; const deep = .32; const head = floor + (o.head ?? 3.05); const pier = o.pier ?? .26;
+    const kind = [o.bar ? 2 : 1, seed * 1.7 + rand(), 6.5]; const deep = .32; const head = floor + (o.head ?? 3.05); const pier = o.pier ?? .26;
     // piers, base and the fascia for the sign
     for (const [a, b] of [[x0, x0 + pier], [x1 - pier, x1]]) {
       w.block('paint', a, b, low, top, -.4, .06, col); w.block('paint', a - .03, b + .03, low, floor + .45, -.1, .11, col, .9);
@@ -75,7 +75,7 @@ export function buildBlock(m, lights) {
     if (zone) for (const [p, q, s] of [[L, dl, 1], [R, dr, -1]]) {
       const n = [w.out[0] * (q - p) * s + w.dir[0] * rec * s, 0, w.out[1] * (q - p) * s + w.dir[1] * rec * s];
       m.quad('paint', w.at(p, low, -deep), w.at(q, low, back), w.at(q, base, back), w.at(p, base, -deep), col, n, .6);
-      m.glass(w.at(p, base, -deep), w.at(q, base, back), w.at(q, head + .2, back), w.at(p, head + .2, -deep), n, [[1, base - room.y, 4, room.h], [2, base - room.y, 4, room.h], [2, head + .2 - room.y, 4, room.h], [1, head + .2 - room.y, 4, room.h]], [1, kind[1], 4]);
+      m.glass(w.at(p, base, -deep), w.at(q, base, back), w.at(q, head + .2, back), w.at(p, head + .2, -deep), n, [[1, base - room.y, 4, room.h], [2, base - room.y, 4, room.h], [2, head + .2 - room.y, 4, room.h], [1, head + .2 - room.y, 4, room.h]], [kind[0], kind[1], 4]);
     }
     // floor of the entry, ceiling with a lamp, door
     m.quad('walk', w.at(L, floor, 0), w.at(R, floor, 0), w.at(R, floor, back), w.at(L, floor, back), [.8, .8, .8], [0, 1, 0], [.8, .8, .5, .5]);

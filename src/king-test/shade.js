@@ -70,7 +70,7 @@ void main(){
   #ifdef USE_INSTANCING
     p=instanceMatrix*p; n=mat3(instanceMatrix)*n;
   #endif
-  p=modelMatrix*p; vP=p.xyz; vN=normalize(mat3(modelMatrix)*n); vC=color;
+  p=modelMatrix*p; vP=p.xyz; vN=normalize(mat3(modelMatrix)*n+vec3(0.,1e-6,0.)); vC=color;
   gl_Position=projectionMatrix*viewMatrix*p;
 }`;
 
@@ -79,7 +79,7 @@ ${COMMON}
 varying vec3 vP,vN; varying vec4 vC;
 uniform sampler2D uMap,uBumpMap; uniform float uTile,uRough,uBump,uShine,uGlow;
 void main(){
-  vec3 n=normalize(vN), v=normalize(cameraPosition-vP);
+  vec3 n=normalize(vN+vec3(0.,1e-6,0.)), v=normalize(cameraPosition-vP);
   float ao=vC.a, rough=uRough; vec3 c=vC.rgb;
   bool flatOn=abs(n.y)>.7;
   vec3 t=flatOn?vec3(1.,0.,0.):normalize(vec3(n.z,0.,-n.x)+1e-5);
@@ -171,16 +171,42 @@ export function glassMaterial() {
       }
       void main(){
         vec3 n=normalize(vN), v=normalize(vP-cameraPosition), t=normalize(vec3(n.z,0.,-n.x)+1e-5);
-        vec3 d=vec3(dot(v,t),v.y,-dot(v,n)); d.z=max(d.z,.02);
+        vec3 d=vec3(dot(v,t),v.y,-dot(v,n)); d.z=max(d.z,.02); if(abs(d.x)<1e-4)d.x=d.x>0.?1e-4:-1e-4; if(abs(d.y)<1e-4)d.y=d.y>0.?1e-4:-1e-4;
         float s=vK.y, W=vR.z, H=vR.w, D=vK.z; bool shop=vK.x>.5;
         vec3 o=vec3(vR.xy,0.);
         vec3 far3=vec3(d.x>0.?W:0.,d.y>0.?H:0.,D);
-        vec3 k=(far3-o)/(abs(d.x)<1e-4?vec3(1e-4,d.yz):(abs(d.y)<1e-4?vec3(d.x,1e-4,d.z):d));
+        vec3 k=(far3-o)/d;
         float m=min(k.x,min(k.y,k.z)); vec3 h=o+d*m;
         float px=fwidth(vR.x)+fwidth(vR.y);
         float r1=hash(s+1.7), r2=hash(s+4.1), r3=hash(s+8.3), r4=hash(s*2.7+.3);
         vec3 col, light; float on;
-        if(shop){
+        if(vK.x>1.5){ // a bar: tables by the window, people at a long counter, bottles lit from behind
+          on=1.; light=mix(vec3(.74,.40,.18),vec3(.70,.46,.26),r2);
+          vec3 wood=mix(vec3(.20,.105,.055),vec3(.14,.085,.06),r3)*(.8+.4*hash(floor(h.x/.21)+floor(h.z/.21)*3.));
+          if(m==k.z){
+            col=wood*(.5+.3*smoothstep(0.,3.,h.y));
+            float sh=(h.y-1.22)/.46, row=floor(sh), fy=fract(sh);
+            if(row>=0.&&row<3.&&fract(h.x/2.6)>.05){ // three shelves of bottles
+              float c=floor(h.x/.105), b=hash2(vec2(c,row+s)), fx=abs(fract(h.x/.105)-.5), tall=.55+.3*b;
+              vec3 glow=vec3(1.5,.80,.30)*(1.15-.55*fy);
+              vec3 glass=b<.3?vec3(.62,.27,.06):b<.5?vec3(.10,.26,.10):b<.68?vec3(.75,.62,.42):b<.84?vec3(.36,.07,.05):vec3(.12,.20,.34);
+              col=mix(glow*.55,glass*.75,step(fx,fy<tall*.62?.36:.14)*step(fy,tall)); col=mix(col,wood*.5,step(fy,.06));
+            }
+            vec2 tv=vec2(fract(h.x/4.3+r1)-.5,h.y-3.12); if(abs(tv.x)<.13&&abs(tv.y)<.32)col=mix(vec3(.02),mix(vec3(.12,.42,.20),vec3(.55,.75,1.),step(.62,hash2(floor(vec2(h.x,h.y)*5.))))*1.1,step(abs(tv.x),.122)*step(abs(tv.y),.285));
+          }else if(m==k.y)col=d.y>0.?vec3(.10,.07,.05):wood*1.3;
+          else col=h.y<1.2?wood*1.2:mix(vec3(.30,.12,.075),vec3(.24,.10,.065),step(.5,hash2(floor(vec2(h.z/.24+.5*mod(floor(h.y/.08),2.),h.y/.08)))));
+          col*=light*(.72+.30*h.z/D);
+          for(int i=0;i<3;i++){ // far to near: the counter, a row of hanging lamps, the window tables
+            float z=i==0?D-1.6:(i==1?D*.45:.95), tz=z/d.z; vec3 q=o+d*tz; if(tz>=m||q.x<0.||q.x>W||q.y<0.||q.y>H)continue;
+            if(i==1){ float x=(fract(q.x/1.45)-.5)*1.45, y=q.y-2.55; if(y>.12&&abs(x)<.012)col=vec3(.02); float r=length(vec2(x,y)); col=mix(col,vec3(6.,3.3,1.2),smoothstep(.12,.09,r)); col+=vec3(.55,.28,.09)*exp(-r*5.); continue; }
+            float bay=i==0?.74:1.12, c=floor(q.x/bay), x=(fract(q.x/bay)-.5)*bay, p=hash(c*3.1+s*5.+float(i)*9.), base=i==0?.62:.40;
+            x+=(hash(p*41.)-.5)*.14; float y=q.y-base-.12*hash(p*17.);
+            float body=y<.62?.20-.05*y:(y<.70?.17-(y-.62)*1.3:0.), head=length(vec2(x,y-.84)/vec2(.092,.125)); vec3 lit=light*(.40+.45*smoothstep(.22,.0,abs(x)));
+            if(p>(i==0?.42:.52)){ if(abs(x)<body&&y>0.)col=earthy(fract(p*23.))*lit*.75; if(head<1.)col=mix(vec3(.40,.25,.17),vec3(.09,.055,.04),step(.15,y-.84+.05*sin(p*60.)))*lit; }
+            if(i==0){ if(q.y<1.10)col=mix(wood*(.6+.4*step(.08,abs(x))),vec3(.55,.34,.17),step(1.03,q.y))*light; }
+            else if(abs(q.y-.76)<.025&&fract(q.x/2.24)<.62)col=vec3(.42,.25,.12)*light; else if(q.y<.76&&abs(fract(q.x/2.24)-.31)<.012)col=vec3(.02);
+          }
+        }else if(shop){
           on=1.;
           light=mix(vec3(1.15,.70,.36),vec3(1.05,.86,.66),r2)*1.05;
           vec3 paint=r3<.3?vec3(.50,.42,.32):r3<.55?vec3(.20,.24,.20):r3<.75?vec3(.36,.15,.11):vec3(.56,.51,.44);

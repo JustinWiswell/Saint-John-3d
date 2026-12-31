@@ -1,7 +1,7 @@
 // Road, curbs, sidewalks, lamps, benches, planters, parked and moving cars' spots, fallen leaves.
 import * as THREE from 'three';
 import { lin } from './mesher.js';
-import { height, curb, crown, island, surface, onCross, south, north, NORTH, WALK, CROSS, rng } from './layout.js';
+import { stalls, NOSE, TAIL, height, curb, crown, island, surface, onCross, south, north, NORTH, WALK, CROSS, rng } from './layout.js';
 import { buildPlaces } from './places.js';
 
 const black = lin(0x15171a), white = [.95, .93, .88];
@@ -22,11 +22,11 @@ export function buildStreet(m, fine, lights) {
     for (const side of [-1, 1]) {
       const line = side < 0 ? south(mid) : north(mid), x = onCross(mid, side), c = curb(u, side), d = curb(v, side);
       if (x) continue;
-      const k = .16, band = 2.3; const s = side;
+      const k = .16, wide = (q) => Math.abs(line) - q < 9 ? Math.min(2.3, (Math.abs(line) - q) * .42) : 2.3, band = wide(c), band2 = wide(d); const s = side;
       m.quad('stone', [u, height(u) - .05, s * c], [v, height(v) - .05, s * d], [v, walkY(v), s * d], [u, walkY(u), s * c], [.85, .87, .9], [0, 0, -s], [.6, .6, 1, 1]);
       strip('stone', u, v, s * c, s * (c + k), s * d, s * (d + k), walkY, [.82, .84, .87]);
-      strip('paver', u, v, s * (c + k), s * (c + band), s * (d + k), s * (d + band), walkY, [1, 1, 1]);
-      strip('walk', u, v, s * (c + band), line, s * (d + band), line, walkY, [1, 1, 1], 1, Math.abs(line) > 30 ? 8 : 3);
+      strip('paver', u, v, s * (c + k), s * (c + band), s * (d + k), s * (d + band2), walkY, [1, 1, 1]);
+      strip('walk', u, v, s * (c + band), line, s * (d + band2), line, walkY, [1, 1, 1], 1, Math.abs(line) > 30 ? 8 : 3);
     }
     const i = island(u) || [.6, .6], j = island(v) || [.6, .6]; if (i[1] - i[0] + j[1] - j[0] > .1) { // the island below Prince William
       strip('paver', u, v, i[0], i[1], j[0], j[1], walkY, [1, 1, 1], 1, 3);
@@ -43,10 +43,12 @@ export function buildStreet(m, fine, lights) {
   // painted lines, laid just over the road
   const mark = (u0, u1, n0, n1, col) => { for (let u = u0; u < u1 - .01; u += 1) { const v = Math.min(u1, u + 1); m.quad('mark', [u, roadY(u, n0) + .012, n0], [v, roadY(v, n0) + .012, n0], [v, roadY(v, n1) + .012, n1], [u, roadY(u, n1) + .012, n1], col, [0, 1, 0], .7 + .3 * rand()); } };
   const yellow = lin(0xd9a520).map((x) => x * .8), paint = white.map((x) => x * .72);
-  for (const [a, b] of [[-131, -10], [10, 56], [76, 129]]) { mark(a, b, -.16, -.05, yellow); mark(a, b, .05, .16, yellow); }
-  for (const [u, dir] of [[-131.2, 1], [7.2, 1], [-7.2, 1], [59, 1], [73, 1], [132.4, 1], [147.6, 1]]) for (let n = -4.3; n < 4.4; n += .95) mark(u - 1.3 * dir, u + 1.3 * dir, n - .24, n + .24, paint);
+  for (const [a, b] of [[-131, -64], [-58, -10], [10, 56], [76, 129]]) { mark(a, b, -.16, -.05, yellow); mark(a, b, .05, .16, yellow); }
+  for (const [u, dir] of [[-131.2, 1], [-61, 1], [7.2, 1], [-7.2, 1], [59, 1], [73, 1], [132.4, 1], [147.6, 1]]) for (let n = -4.3; n < 4.4; n += .95) mark(u - 1.3 * dir, u + 1.3 * dir, n - .24, n + .24, paint);
   mark(10.2, 10.6, -4.4, -.3, paint); mark(128.2, 128.6, .3, 4.4, paint);
-  for (const [a, b] of [[-118, -20], [16, 50], [82, 123]]) for (const s of [-1, 1]) for (let u = a; u <= b; u += 6.6) mark(u - .05, u + .05, s > 0 ? 4.9 : -7.1, s > 0 ? 7.1 : -4.9, paint);
+  for (const { u, s } of stalls()) for (let i = 0; i < 5; i++) { // each line runs back from the curb at 45 degrees
+    const n0 = TAIL + (NOSE - TAIL) * i / 5, n1 = TAIL + (NOSE - TAIL) * (i + 1) / 5, x0 = u - s * (NOSE - n0), x1 = u - s * (NOSE - n1), p = (x, n) => [x, roadY(x, n) + .012, s * n]; m.quad('mark', p(x0 - .07, n0), p(x0 + .07, n0), p(x1 + .07, n1), p(x1 - .07, n1), paint, [0, 1, 0], .75 + .25 * rand());
+  }
 
   // ---- things on the walks
   const lampAt = [];

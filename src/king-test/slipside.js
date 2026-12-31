@@ -53,12 +53,15 @@ export function buildSlip(k) {
   const looks = [ // width, roof, storeys above the shops, bays, colour, arches, cornice
     [16, 18.6, 3, 5, red, ['seg', 'seg', 'round'], cream], [15, 20.2, 3, 5, rose, ['seg', 'seg', 'seg'], lin(0x4f4638)], [13.5, 19.2, 3, 4, dark, ['round', 'seg', 'seg'], sand], [14.5, 21.4, 3, 5, [.95, .8, .76], ['flat', 'seg', 'round'], lin(0x37503f)], [15.5, 20.4, 3, 5, buff, ['seg', 'seg', 'round'], lin(0x5a4634)], [14, 21.6, 3, 5, red, ['round', 'round', 'round'], cream], [14.5, 19.6, 3, 5, rose, ['seg', 'flat', 'seg'], iron]];
   let u = 236.5; const shops = [wine, green, navy, iron, lin(0x6a4a1c), green, wine], names = ['', 'MARKET SQUARE', '', '', '', '', ''];
+  // the bars on the Market Square boardwalk (marketsquaresj.com, Dec 2026); which front each one has is a guess
+  const bars = ['SAINT JOHN ALE HOUSE', 'SAINT JOHN ALE HOUSE', 'GRANNAN’S', 'GRANNAN’S', 'PEPPERS PUB', 'LEMONGRASS', 'THE COUNTRY CLUB'], paint = [black, black, navy, navy, wine, green, lin(0x24402f)];
   looks.forEach(([W, roof, fl, bays, col, arch, corn], i) => {
     if (i === 4) u = 314; // the glazed entrance stands back between the two groups
     const w = new Wall(m, [u, 29.7], [1, 0], [0, -1], W), y = height(u) + 4.7, h = (roof - 1.2 - y) / fl;
-    for (let s = 0; s < 2; s++) shop(w, W * s / 2, W * (s + 1) / 2, y, { col: shops[(i + s) % 7], sign: shops[(i + s) % 7], trim: cream, awning: (i + s) % 3 === 1 ? [...[lin(0x7c1f22), lin(0x1e4a3a), lin(0x2a4d6b)][i % 3], 1] : null, door: 1.2 + s * 3 });
+    for (let s = 0; s < 2; s++) shop(w, W * s / 2, W * (s + 1) / 2, y, { bar: true, col: paint[i], sign: paint[i], trim: cream, awning: null, door: 1.2 + s * 3 });
     upper(w, 0, W, bays, floors(y, arch.map((a, j) => ({ h, glass: h * .52, sill: h * .2, arch: a, wide: .54, bars: j < 2 }))), { mat: 'brick', col, trim: i % 3 === 1 ? pale : sand, frame: i % 2 ? lin(0xcfc6b2) : lin(0x2d2018) }); if (i % 2) for (const f of [1, 2]) w.block('stone', 0, W, y + f * h - .08, y + f * h + .08, 0, .11, sand);
     w.panel('brick', 0, W, roof - 1.2, roof, 0, col); cornice(w, 0, W, roof - 1.25, corn, { h: 1.3, d: .75 }); roofOf(u, u + W, 29.7, 46, roof); for (const x of [u, u + W]) plain([x, 29.7], [x, 46], 'brick', col, 3, roof); plain([u, 46], [u + W, 46], 'brick', col, 3, roof);
+    signs.push({ wall: w, x: W / 2, y: y - .72, h: .62, text: bars[i], lit: true, out: .13 });
     if (names[i]) signs.push({ wall: w, x: W / 2, y: y + h - .02, h: .6, text: names[i], lit: true, out: .2 }); u += W;
   });
   { // the row's end wall, facing Water Street

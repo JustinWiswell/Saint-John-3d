@@ -32,6 +32,8 @@ export class Mesher {
   glass(a, b, c, d, out, room, kind) {
     const k = this.set('glass').p.length / 3, s = this.set('glass');
     this.quad('glass', a, b, c, d, [1, 1, 1], out);
+    // the shader takes "right" from the wall's facing; rooms measured the other way are mirrored to match
+    if (((b[0] - a[0]) * out[2] - (b[2] - a[2]) * out[0]) * (room[1][0] - room[0][0]) < 0) room = room.map(([x, y, w, h]) => [w - x, y, w, h]);
     s.room.push(...room.flat()); for (let j = 0; j < 4; j++) s.kind.push(...kind);
     return k;
   }
