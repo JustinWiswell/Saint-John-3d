@@ -1,6 +1,9 @@
 // Water Street elevations, north to south. Historical references in
 // docs/landmark-coverage.md. Paint and fittings are interpretations.
 import {T,windowTile} from './building-kit.js';
+import {water} from './harbour-frontages.js';
+import {agedWall,pane} from './heritage-materials.js';
+import {panes} from './heritage-glass.js';
 import {rgb} from './landmark-mesh.js';
 import {iron,trim} from './site-mesh.js';
 const profiles={
@@ -16,28 +19,6 @@ const profiles={
   leonard:  [3,0x262a2d,0xc09162,2,'arch','panel'],
   south:    [0,0x41494b,0xdbc6a1,1,'arch','shade']
 };
-
-// Bake runoff, bleached courses and shadow below the cornice into the
-// vertex colours. Sample a windowless strip of the shared running bond.
-export function brickwork(b,w,floor,top,col,seed){
-  const count=Math.ceil(w.length/1.24),base=rgb(col);
-  const bands=[[floor,.55],[floor+.85,.92],[top-2.3,1],[top-.85,.75],[top,.37]];
-  const start=b.nv;
-  for(let i=0;i<=count;i++){
-    const u=w.length*i/count;
-    const stain=.84+.19*Math.sin(i*3.7+seed)+.14*Math.cos(u*.79);
-    for(let j=0;j<bands.length;j++){
-      const [y,m]=bands[j];
-      const shade=m*(i===0||i===count ? .57:stain);
-      const c=base.map((v,k)=>Math.min(255,Math.round(v*shade+(j===1?7-k:0))));
-      b.vert(...w.at(u,-.32,y),c,i%2 ? .275:.025,y/4.7,T.brick);
-      if(i&&j){
-        const q=start+i*bands.length+j,a=q-bands.length;
-        b.tri(a-1,q-1,q);b.tri(a-1,q,a);
-      }
-    }
-  }
-}
 
 // A cropped shop pane keeps the kit's reflections and individual night lights.
 export function glass(b,w,l,r,v,y,h,seed){
@@ -97,11 +78,11 @@ function display(w,a,d,y,h,paint,gilt,name,j){
   }
 }
 
-function address(plane,x,y,number,gilt){
-  const digits={2:'71747',3:'71717',4:'55711',6:'74757',8:'75757'};
+export function address(plane,x,y,number,gilt){
+  const digits={0:'75557',1:'26227',5:'74717',7:'71122',9:'75717',2:'71747',3:'71717',4:'55711',6:'74757',8:'75757'};
   const s=.041;
   for(const [index,c] of [...number].entries()){
-    const l=x+(index*4-3.5)*s;
+    const l=x+(index*4-number.length*2+.5)*s;
     for(let row=0;row<5;row++){
       const bits=Number(digits[c][row]),v=y+(.5-row+1.5)*s;
       if(bits===7)plane(l,l+3*s,-.029,v,v+s,gilt);
@@ -113,7 +94,21 @@ function address(plane,x,y,number,gilt){
 function shop(b,w,y,h,n,style,name){
   const [,paint,gilt,entry,,awning]=style;
   const {length:L,box,plane,panel,door,arch}=w;
+  // Fascia covers the heads and the pavement hides the feet of the posts.
+  function post(l,r,depth){
+    plane(l,r,depth,y,h-.71,paint);
+    for(const x of [l,r]){
+      const side=[[x,-.81,y],[x,depth,y],[x,depth,h-.71],[x,-.81,h-.71]];
+      panel(x===l?side:side.reverse(),paint);
+    }
+  }
   const step=L/n;
+  if(name==='smalley'){
+    w.masonry(-.34,y,h,water.smalley.colour);
+    door(L*.84,y,.75,2.84,-.29,paint);
+    plane(0,L,-.09,h-.19,h,trim);
+    return;
+  }
   plane(0,L,-.81,y,h,iron);
   panel([[0,-.81,y],[0,0,y],[L,0,y],[L,-.81,y]],0x80766a);
   box(0,L,-.81,-.09,h-.72,h,paint);
@@ -128,7 +123,7 @@ function shop(b,w,y,h,n,style,name){
       glass(b,w,x-r,x+r,-.54,y+Math.min(2.62,head-y-.36),head,j+4);
       for(const side of [-1,1]){
         const u=x+side*r;
-        box(Math.min(u,side<0?a:d),Math.max(u,side<0?a:d),-.81,-.22,y,head,paint);
+        post(Math.min(u,side<0?a:d),Math.max(u,side<0?a:d),-.22);
         plane(u-.026,u+.026,-.18,y+.21,head,gilt);
       }
       if(awning==='fan')arch(x,r,head,.42,-.055,trim,0x374956,8);
@@ -145,7 +140,7 @@ function shop(b,w,y,h,n,style,name){
         plane(l-.03,l+.03,-.29,i===2&&name!=='bank'?sill:head-.61,head,gilt);
       }
       if(awning==='stripe'||awning==='shade'){
-        const count=awning==='stripe'?9:1;
+        const count=awning==='stripe'?5:1;
         for(let i=0;i<count;i++){
           const l=a+i*(d-a)/count,r=a+(i+1)*(d-a)/count,tint=i%2?0xece0ba:paint;
           panel([[l,-.02,head-.5],[r,-.02,head-.5],[r,-.54,head],[l,-.54,head]],tint);
@@ -165,7 +160,7 @@ function shop(b,w,y,h,n,style,name){
   }
   for(let j=0;j<=n;j++){
     const x=Math.max(.145,Math.min(L-.145,j*step));
-    box(x-.121,x+.121,-.82,-.066,y,h-.71,paint);
+    post(x-.121,x+.121,-.066);
     plane(x-.036,x+.036,-.04,y+.48,h-1.02,gilt);
     for(const t of [y+.19,h-.98])plane(x-.145,x+.145,-.025,t,t+.18,trim);
   }
@@ -178,32 +173,40 @@ export function waterFront(b,w,base,floor,top,levels,col,name){
   const head=floor+Math.min(4.8,(top-floor-.42)/levels+.17+[.18,-.12,.32][entry]);
   const storey=(top-head-.78)/(levels-1);
   plane(0,L,-.25,base-.1,floor,0x645d54);
-  brickwork(b,w,head-.04,top,col,n+entry);
+  const photo=water[name];
+  const seed=photo?.id||name.charCodeAt(0)+n;
+  col=photo?.colour??col;
+  agedWall(b,w,head,top,storey,levels-1,col,seed);
   shop(b,w,floor,head,n,style,name);
   for(let k=0;k<levels-1;k++){
-    const lo=head+k*storey+.51,hi=head+(k+1)*storey-.63;
-    const roman=type==='roman'&&k===levels-2;
+    const hi=head+(k+1)*storey-.63;
+    const lo=name==='hall'&&k===levels-2?hi-storey*.43:head+k*storey+.51;
+    const [shape,openings]=photo?.rows[k]||[];
+    const roman=shape==='round';
     const band=type==='paired'||type==='band';
     if(band){
       plane(0,L,-.24,hi,hi+.21,trim);
       plane(0,L,-.24,lo-.17,lo,0xc5ab88);
     }
-    for(let j=0;j<n;j++){
-      const x=bay*(j+.5),r=Math.min(name==='bank'?1.16:.95,bay*(name==='bank' ? .37:.32));
+    if(name==='hall')plane(0,L,-.18,lo-.26,lo,0x685447);
+    const count=openings?openings.length/2:n;
+    for(let j=0;j<count;j++){
+      const x=openings?L*(openings[2*j]+openings[2*j+1])/400:bay*(j+.5);
+      const r=openings?L*(openings[2*j+1]-openings[2*j])/400:Math.min(name==='bank'?1.16:.95,bay*(name==='bank' ? .37:.32));
       const t=hi-(roman ? .34:0),rise=roman?r:.32;
       const a=x-r,d=x+r;
       plane(a-.07,d+.07,-.28,lo,t,iron);
-      glass(b,w,a+.055,d-.055,-.225,lo+.06,t-.04,7*j+k+entry);
-      if(roman||type==='arch'||type==='roman'){
-        arch(x,r,t,rise,-.184,0x763b2c,0x455360,6);
-        panel([[x-.084,-.141,t+rise-.08],[x+.084,-.141,t+rise-.08],
+      const key=seed+j+7*k;
+      pane(b,w,a+.055,d-.055,lo+.06,t-.04,-.225,key,key%6===1?panes.blind:key%7===0?panes.curtain:panes.sash,paint);
+      if(shape==='segment'||roman||type==='arch'||type==='roman'){
+        arch(x,r,t,rise,-.184,0x763b2c,0x455360,roman?6:3);
+        if(!photo||name==='leonard')panel([[x-.084,-.141,t+rise-.08],[x+.084,-.141,t+rise-.08],
           [x+.15,-.141,t+rise+.19],[x-.15,-.141,t+rise+.19]],trim);
       }else if(!band)plane(a-.12,d+.12,-.16,t,t+.23,trim);
       const sash=type==='paired'?t-.54:(lo+t)/2;
-      if((j+3*k+entry)%7===1)plane(a+.056,d-.056,-.201,t-.49,t-.04,0xc1b296);
-      plane(a,d,-.145,sash-.04,sash+.04,trim);
-      if(type!=='square'||k%2)plane(x-.04,x+.04,-.14,lo,t,iron);
-      if(type==='paired'&&j!==1)plane(x-.1,x+.1,-.12,lo,t,paint);
+      if(!photo||band)plane(a,d,-.145,sash-.04,sash+.04,trim);
+      if((!photo||name==='leonard')&&(type!=='square'||k%2))plane(x-.04,x+.04,-.14,lo,t,iron);
+      if((type==='paired'||shape==='paired')&&j!==1&&j!==3)plane(x-.1,x+.1,-.12,lo,t,paint);
       if(!band)plane(a-.15,d+.15,-.115,lo-.17,lo,trim);
       plane(a-.1,d+.1,-.11,lo-.25,lo-.17,0x66382b);
     }
@@ -225,5 +228,5 @@ export function waterFront(b,w,base,floor,top,levels,col,name){
     plane(x-.12,x+.12,-.069,top-.69,top-.35,j%3===1?trim:col);
   }
   box(0,L,-.34,-.05,top-.37,top-.14,type==='square'?paint:trim);
-  box(0,L,-.35,-.008,top-.14,top,0x54534b);
+  box(0,L,-.35,-.008,top-.14,top,name==='hall'?0x528073:0x54534b);
 }

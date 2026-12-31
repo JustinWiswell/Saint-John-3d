@@ -3,6 +3,8 @@
 import profiles from './prince-william.json' with {type:'json'};
 import {heritageFacade} from './heritage-facade.js';
 import {waterFront} from './water-street.js';
+import {postalStation} from './postal-station.js';
+import {prince} from './harbour-frontages.js';
 import {T} from './building-kit.js';
 import {elevation,eachWall,lid,trim,iron,slate} from './site-mesh.js';
 const cream=0xeee2cc,stone=0xb9a78e,glass=0x475e70,brick=0x9c4c37;
@@ -17,34 +19,75 @@ function cut(ring,side){
   return result;
 }
 
-function merchant(w,floor,top,n,levels,col,style){
-  const {length:L,plane,door,arch,box}=w;
-  const step=(top-floor-.5)/levels, bay=L/n;
-  w.masonry(-.13,floor-.5,top,col,style===3);
-  plane(0,L,-.049,top-.54,top-.37,iron);
-  box(0,L,-.15,-.005,top-.35,top,style%2?slate:trim);
-  plane(0,L,-.063,floor+step-.25,floor+step,stone);
-  for(let j=0;j<n;j++){
-    const x=bay*(j+.5),r=Math.min(.82,bay*.29);
-    for(let k=1;k<levels;k++){
-      const v=floor+k*step+.53,t=floor+(k+1)*step-.81;
-      plane(x-r,x+r,-.105,v,t,iron);
-      plane(x-r+.08,x+r-.08,-.095,v+.09,t-.05,(k+j)%4?glass:0x7d909c);
-      if(k===levels-1||style===2)arch(x,r,t,.37,-.08,stone,glass,5);
-      else plane(x-r-.07,x+r+.07,-.08,t,t+.16,stone);
-      plane(x-.035,x+.035,-.06,v,t,iron);
-      plane(x-r,x+r,-.053,(v+t)/2,(v+t)/2+.072,trim);
-      plane(x-r-.1,x+r+.1,-.04,v-.15,v,trim);
+// Each entry is a surveyed west-facing edge of a joined lidar outline.
+// End distances run along each edge in metres. A null end includes the
+// final survey offset. Keep the unidentified Princess corner generic.
+const eastRuns={
+  '-1586/-2537/16/-814/-1536':{
+    8:[[10.9,76],[20.9,80],[37.9,86],[50,92],[60,98],[76.3,102]]
+  },
+  '-1357/-1481/46/-590/-57':{
+    7:[[null,120]],9:[[null,122]],11:[[null,126]],13:[[null,126]],
+    15:[[12.3,126],[27.6,154],[null,160]],17:[[null,162]]
+  }
+};
+
+export function princeWalls(b,pre,height){
+  const {outer,bottom,base,minX,minZ,maxX,maxZ}=pre;
+  if(minX< -160||minX> -134||minZ< -254||minZ> -147)return;
+  const key=[Math.round(minX*10),Math.round(minZ*10),outer.length,Math.round(maxX*10),Math.round(maxZ*10)].join('/');
+  const edges=eastRuns[key];
+  if(!edges)return;
+  return function replaceWall(run,wallTop){
+    if(run.idx.length!==1)return false;
+    const i=run.idx[0],parts=edges[i];
+    if(!parts)return false;
+    const [p,q]=run.edges[0];
+    if(q[1]<=p[1]||Math.abs(q[0]-p[0])>.4*(q[1]-p[1]))return false;
+    const w=elevation(b,p,q,outer[i-1],outer[(i+2)%outer.length]);
+    if(parts.some(([end],k)=>end!==null&&end>w.length-(k+1<parts.length?4:0)))return false;
+    let start=0;
+    for(const [end,address] of parts){
+      const stop=end??w.length;
+      const a=w.point(start,0),d=w.point(stop,0);
+      const face=elevation(b,a,d,start===0?outer[i-1]:null,stop===w.length?outer[(i+2)%outer.length]:null);
+      const profile=prince[address];
+      const floor=Math.max(base,height(...face.point(face.length/2,0)))+.05;
+      if(address===126)postalStation(b,face,bottom,floor,wallTop,i);
+      else{
+        const cap=Math.min(wallTop,floor+(profile.streetHeight??Infinity));
+        heritageFacade(b,face,bottom,floor,cap,profile);
+        if(cap<wallTop)upperSetback(face,cap,wallTop);
+      }
+      start=stop;
     }
-    const a=x-bay*.45,d=x+bay*.45;
-    plane(a,d,-.11,floor,floor+step-.29,iron);
-    if(j===(style%2?n-1:0))door(x,floor,Math.min(.96,bay*.4),Math.min(step-.4,2.96),-.08);
-    else {
-      plane(a+.1,d-.1,-.08,floor+.5,floor+step-.43,glass);
-      plane(a,d,-.055,floor+step-.95,floor+step-.87,trim);
+    // Close the narrow reveal between the recessed cornice and roof edge.
+    w.panel([[0,-.34,wallTop],[w.length,-.34,wallTop],[w.length,0,wallTop],[0,0,wallTop]],slate);
+    if(start<w.length)w.plane(start,w.length,0,bottom,wallTop,brick,T.brick,4,5);
+    return true;
+  };
+}
+
+// Joined lidar records carry the highest roof across neighbouring lots.
+// Recess the shared upper mass behind shorter historic elevations.
+function upperSetback(w,cap,top){
+  const {length:L,plane,panel}=w,depth=-2.8;
+  panel([[0,depth,top],[L,depth,top],[L,0,top],[0,0,top]],slate);
+  plane(0,L,depth,cap,top,0x675e57,T.metal,3,2);
+  panel([[0,0,cap],[L,0,cap],[L,depth,cap],[0,depth,cap]],slate);
+  for(const x of [0,L]){
+    const side=[[x,depth,cap],[x,0,cap],[x,0,top],[x,depth,top]];
+    panel(x===0?side.reverse():side,slate);
+  }
+  const n=Math.max(1,Math.round((top-cap)/4.6)),m=Math.round(L/3);
+  for(let k=0;k<n;k++){
+    const y=cap+(top-cap)*(k+.45)/n;
+    plane(0,L,depth+.03,y-1.12,y+1.12,iron);
+    for(let j=0;j<m;j++){
+      const a=L*j/m,d=L*(j+1)/m;
+      plane(a+.16,d-.16,depth+.06,y-1,y+1,glass);
+      plane((a+d)/2-.05,(a+d)/2+.05,depth+.09,y-1,y+1,iron);
     }
-    box(a-.065,a+.07,-.14,-.012,floor,top-.53,style%3?col:stone);
-    for(const u of [x-.25*bay,x+.25*bay])plane(u-.103,u+.103,-.025,top-.75,top-.41,trim);
   }
 }
 
@@ -168,7 +211,14 @@ export function uptownBlock(b,pre,kind){
     const west=(ring,h,col,levels,name,lo,hi,floor)=>{
       const inset=name==='leonard'?0:.25;
       const shell=cut(ring,p=>across(p)-inset);
-      mass(shell,base,h,col,T.brick,(w,x)=>x<inset+.04);
+      mass(shell,base,h,col,T.brick,(w,x)=>{
+        if(x<inset+.04)return true;
+        if(name==='office'&&x>27&&w.length>8){
+          heritageFacade(b,w,base,base+6.8,h,prince[115]);
+          return true;
+        }
+        return false;
+      });
       waterFront(b,wall(inset,lo,inset,hi),base,base+floor,h,levels,col,name);
     };
     west(cut(outer,p=>13-local(p)),top,0x955340,7,'office',0,13,1);
@@ -177,7 +227,11 @@ export function uptownBlock(b,pre,kind){
     mass(cut(cut(bank,p=>across(p)-13.8),p=>25.55-across(p)),base,base+19,stone);
     west(cut(cut(bank,p=>13.8-across(p)),p=>31.8-local(p)),base+18.3,brick,4,'bank',13,31.8,.45);
     west(cut(cut(south,p=>13.65-across(p)),p=>local(p)-31.8),base+9.6,0xbc674a,2,'leonard',31.8,38.5,.22);
-    mass(cut(cut(outer,p=>local(p)-36),p=>across(p)-13.65),base,base+19.3,brick,T.brick);
+    mass(cut(cut(outer,p=>local(p)-36),p=>across(p)-13.65),base,base+19.3,brick,T.brick,(w,x)=>{
+      if(x<27||w.length<5)return false;
+      heritageFacade(b,w,base,base+7,base+19.3,prince[127]);
+      return true;
+    });
     const front=wall(28,35.7,28,13.55);
     front.box(0,front.length,-2.6,-2.2,base,base+18.5,stone);
     portico(front,base+7.42);
@@ -205,8 +259,7 @@ export function uptownBlock(b,pre,kind){
           heritageFacade(b,w,base,floor,h,profiles[refs[i]]);
           return true;
         }
-        w.plane(0,w.length,-.13,base,floor-.5,colours[i]);
-        merchant(w,floor,h,Math.round(w.length/3),4,colours[i],i);
+        heritageFacade(b,w,base,floor,h,prince[i===0?85:111]);
         return true;
       });
     }
@@ -215,7 +268,9 @@ export function uptownBlock(b,pre,kind){
     mass(outer,base,top,stoneOffice?stone:brick,T.brick,w=>{
       if(w.length<8)return false;
       const n=Math.round(w.length/3.6);
-      if(stoneOffice)offices(w,base,top,kind==='canada'?6:8,n);
+      if(kind==='wharf'&&w.point(w.length/2,0)[0]>-124&&w.length>14){
+        heritageFacade(b,w,base,base+5.8,top,prince[177]);
+      }else if(stoneOffice)offices(w,base,top,kind==='canada'?6:8,n);
       else waterFront(b,w,base,base+.4,top,kind==='low'?2:4,brick,'south');
       return true;
     });
