@@ -19,6 +19,7 @@ import { taxSplitFromEvan } from './tax-split.mjs';
 import { isVacant } from '../src/vacant.js';
 import { processTraffic } from './traffic-process.mjs';
 import { downloadGtfs, readZip, gtfsToTransit } from './transit.mjs';
+import { downloadWaste, wasteZones } from './waste.mjs';
 import { streetGraph, snapShape } from './bus-snap.mjs';
 import { joinBridgeWays } from '../src/road-join.js';
 import { finePatches } from './terrain-fine.mjs';
@@ -468,6 +469,18 @@ try {
     `${transit.problems.length ? ` (${transit.problems.length} trips skipped: ${transit.problems.slice(0, 5).join('; ')})` : ''}`);
 } catch (err) {
   console.warn(`Bus timetable unavailable, there will be no buses: ${err.message}`);
+}
+
+// Garbage and compost pickup zones (the city's open data) and recycling zones (recycling-zones.json) for the property card. Without them the
+// card simply has no pickup days.
+try {
+  const recycling = JSON.parse(await readFile(join(root, 'recycling-zones.json'), 'utf8'));
+  const waste = wasteZones(await downloadWaste(), makeProjection(config.bbox).project, recycling);
+  const text = JSON.stringify(waste);
+  await writeFile(join(root, 'public/data/waste.json'), text);
+  console.log(`Wrote waste.json: ${(text.length / 1e3).toFixed(0)} kB, ${waste.routes.length} pickup routes`);
+} catch (err) {
+  console.warn(`Pickup zones unavailable, the property card will have no pickup days: ${err.message}`);
 }
 
 // Tide predictions for the harbour water (CHS Saint John station), bundled with the site as a

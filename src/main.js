@@ -24,6 +24,7 @@ import { BulkLayer } from './bulk.js';
 import { TaxLayer } from './tax.js';
 import { isVacant } from './vacant.js';
 import { BusStopsPanel } from './bus-card.js';
+import { WasteDays, pickupStrip, pickupDetails } from './waste.js';
 import { ProjectsLayer } from './projects.js';
 import mapConfig from '../map.config.json';
 import { HAZE, SUN, createSky, lookTime } from './look.js';
@@ -218,7 +219,7 @@ async function load() {
   // The map is in. While the phone spends the next several seconds building it, fetch what comes
   // next (property lines, traffic, buses, layer data) instead of waiting until the map is done.
   prefetchParcels(`${import.meta.env.BASE_URL}data/parcels.json`).catch(()=>{});
-  for (const f of ['bulk.json', 'tax.json']) prefetch(`${import.meta.env.BASE_URL}data/${f}`);
+  for (const f of ['bulk.json', 'tax.json', 'waste.json']) prefetch(`${import.meta.env.BASE_URL}data/${f}`);
   for (const f of ['traffic.json', 'transit.json']) prefetch(`${import.meta.env.BASE_URL}data/${f}`, { cache: 'no-cache' });
   const text = new TextDecoder().decode(await new Blob(chunks).arrayBuffer());
   progress(0.22, 'Unfolding the map…');
@@ -608,6 +609,7 @@ const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const niceDate = (t) => new Date(`${t}T12:00:00`).toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' });
 const titleCase = (t) => String(t || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase());
 const bulk = new BulkLayer(scene, parcels, world); // 🗂 Bulk transactions layer + the deals on the property card
+const waste = new WasteDays(); // garbage, compost and recycling days on the property card
 const tax = new TaxLayer(scene, parcels, world); // 🗂 Tax revenue per m² (city / province) + the split on the property card
 const projects = new ProjectsLayer(scene, world); // 🗂 Development projects: the shared list, copied in daily
 projects.listed = mapConfig.projectPlaces || []; // projects pinned by hand (map.config.json)
@@ -625,7 +627,7 @@ async function startProperty() {
     showHint(false);
     return;
   }
-  await Promise.all([bulk.load(`${import.meta.env.BASE_URL}data/bulk.json`), tax.load(`${import.meta.env.BASE_URL}data/tax.json`), projectsLoading]);
+  await Promise.all([bulk.load(`${import.meta.env.BASE_URL}data/bulk.json`), tax.load(`${import.meta.env.BASE_URL}data/tax.json`), waste.load(`${import.meta.env.BASE_URL}data/waste.json`), projectsLoading]);
   projects.place(search);
   propertyOn = true;
   parcels.setVisible(true);
@@ -688,10 +690,13 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
   let html = `<div class="property-kicker">Property assessment</div><h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
   if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}${isVacant(p.d) ? ' <span class="tag-vacant">Vacant land</span>' : ''}</div>`;
   html += propertyMetrics(p);
+  const pickup = waste.forLot(p, hit.units.length, x, z);
+  html += pickupStrip(pickup);
   html += '<button type="button" class="property-expand">View property details ↑</button>';
   html += `<div class="property-overview property-last-sale"><span>Last recorded sale</span><strong>${p.s?money(p.s):'—'}</strong>${p.s&&p.t?`<small>${niceDate(p.t)}</small>`:''}</div>`;
   html += '<div class="property-extra">';
   html += propertySection('Property details',`<dl>${rows.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`+mapButtons(p,x,z),true);
+  html += propertySection('Garbage and recycling', pickupDetails(pickup), true);
   html += propertySection('Bulk transactions',bulkDealsHtml(p,hit.units),false);
   html += propertySection('Development projects',onLot.map(pr=>projectHtml(pr,true)).join(''),!!project);
 
