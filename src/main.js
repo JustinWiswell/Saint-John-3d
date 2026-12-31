@@ -698,7 +698,7 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
   let html = `<div class="property-kicker">Property assessment</div><h3>${esc(titleCase(p.a) || 'No street address')}</h3>`;
   if (p.d) html += `<div class="desc">${esc(titleCase(p.d))}${isVacant(p.d) ? ' <span class="tag-vacant">Vacant land</span>' : ''}</div>`;
   html += propertyMetrics(p);
-  const pickup = waste.forLot(p, hit.units.length, x, z);
+  const pickup = waste.forLot(p, hit.units.length, x, z, tax.provShare(p.n));
   html += pickupStrip(pickup);
   html += '<button type="button" class="property-expand">View property details ↑</button>';
   html += `<div class="property-overview property-last-sale"><span>Last recorded sale</span><strong>${p.s?money(p.s):'—'}</strong>${p.s&&p.t?`<small>${niceDate(p.t)}</small>`:''}</div>`;
