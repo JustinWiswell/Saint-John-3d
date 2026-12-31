@@ -1,3 +1,5 @@
+import {resolveCampuses} from './site-profiles.js';
+import {siteProfile,institution} from './institutions.js';
 import {marketArch,marketLane,marketBuildings,civicSite,civicBuilding,clubGrounds,clubGarden} from './civic-landmarks.js';
 import {villageBuildings,villageStack,villageDetails,villageHeight} from './container-village.js';
 import {church,germainSite} from './germain.js';
@@ -29,7 +31,7 @@ import { buildingLook, canopyGrain, groundGrain, waterLook } from './look.js';
 import { addHouseDetails } from './building-details.js';
 import { elevationPlan } from './uptown.js';
 import { coreAreas, coreAt, styleFor } from './building-style.js';
-import mapConfig from '../map.config.json';
+import mapConfig from '../map.config.json' with {type:'json'};
 
 import { staticBatchKey, staticBatchVisible, staticBatchFor } from './static-batch.js';
 
@@ -905,6 +907,7 @@ export class World {
     const blds = marketBuildings(villageBuildings(data.buildings || []));
     this.blds = blds;
     this.plazaSites=gatheringSpaceOverrides(blds);
+    resolveCampuses(blds,this.plazaSites);
     this.look = 'detailed';
     this.buildings = [];
     // older map files have no kit style per building: guess it from size, height and area
@@ -1648,11 +1651,13 @@ export class World {
       terrain: (x, z) => ground.heightAt(x, z) };
     const civic=civicSite(pre);
     const sanctuary=germainSite(pre);
-    const landmark=civic?.id || sanctuary?.id || landmarkFor(pre);
+    const profile=siteProfile(pre,item);
+    const landmark=civic?.id || sanctuary?.id || landmarkFor(pre) || profile?.[0];
     const neighbour=nearbySite(pre);
     const kit = item.village ? villageStack(b,item.village)
       : civic ? civicBuilding(b,pre,civic,hash)
       : sanctuary ? church(b,pre,sanctuary)
+      : profile ? institution(b,pre,item,profile,(x,z)=>this.nearestRoad(x,z,110,24),(x,z)=>ground.heightAt(x,z))
       : neighbour ? backdrop(b,pre,neighbour,hash)
       : landmark==='bandstand' ? bandstand(b,pre,ground)
       : landmark==='market' ? market(b,pre)

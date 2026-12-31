@@ -56,11 +56,25 @@ export function classifyBuildings(buildings, parcels, project) {
   const grid = lotIndex(parcels || []);
   const areas = coreAreas(project);
   const counts = {};
+  const principal = new Map();
   for (const b of buildings) {
     const { area, x, y } = ringStats(b.p);
     const lot = lotAt(grid, x, y);
     const k = styleFor({ area, height: b.z || 8, use: lot ? useOf(lot.d) : null, core: coreAt(x, y, areas), roof: b.r });
     b.k = k;
+    // Fallback for new surveys and assessments. Avoid turning every shed,
+    // parking lot or rectory on an institutional parcel into a landmark.
+    delete b.institution;
+    const d = lot?.d || '';
+    if (area < 65 || /PARKING|ENTRANCE TO|REMNANT|SCHOOL YARD/i.test(d)) continue;
+    const school = /\bSCHO(?:OL)?\b/i.test(d);
+    if (!school && !/\b(CHURCH|CATHEDRAL)\b/i.test(d)) continue;
+    const prior = principal.get(lot);
+    if (!prior || area > prior.area) principal.set(lot, { b, area, school });
+  }
+  for (const { b, school } of principal.values()) {
+    b.institution = school ? (b.z >= 10 ? 'campus' : 'primary')
+      : (b.r === 'g' || b.r === 'p' ? 'chapel' : 'hall');
   }
   for (const b of buildings) counts[b.k] = (counts[b.k] || 0) + 1;
   return counts;
