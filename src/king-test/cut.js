@@ -40,8 +40,13 @@ export function installStreetCut(toBlock) {
       vec3 p = cameraPosition + vec3( ( s * 2.0 - 1.0 + kingLens.zw ) * w * kingLens.xy, - w ) * mat3( viewMatrix );
       vec2 b = ( vec2( ${f(ou)}, ${f(on)} ) + p.x * vec2( ${f(xu)}, ${f(xn)} ) + p.z * vec2( ${f(zu)}, ${f(zn)} ) - vec2( ${f(u0)}, ${f(n0)} ) ) / vec2( ${f(u1 - u0)}, ${f(n1 - n0)} );
       if ( b.x > 0.0 && b.x < 1.0 && b.y > 0.0 && b.y < 1.0 ) {
+        #ifdef LAMBERT
+          const float above = 0.1; // buildings: down to their feet
+        #else
+          const float above = 1.0; // the ground's own layers are drawn a little towards the eye
+        #endif
         vec2 m = texture2D( kingMask[ 0 ], b ).rg;
-        if ( m.r > 0.5 || ( m.g > 0.5 && p.y > texture2D( kingMask[ 1 ], b ).r + 1.0 ) ) return true;
+        if ( m.r > 0.5 || ( m.g > 0.5 && p.y > texture2D( kingMask[ 1 ], b ).r + above ) ) return true;
       }
     #endif
     return false;
