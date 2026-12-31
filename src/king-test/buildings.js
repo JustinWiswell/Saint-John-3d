@@ -6,6 +6,7 @@ import { Wall, lin } from './mesher.js';
 import { buildUphill } from './uphill.js';
 import { buildMerchants, buildSlip } from './slipside.js';
 import { height, SOUTH, NORTH, WALK, rng } from './layout.js';
+import { spot } from './paths.js';
 
 const sand = [1.0, .93, .82], pale = [1.18, 1.14, 1.06], brown = [.74, .60, .47];
 const red = [1, .92, .9], dark = [.62, .55, .55], buff = [1.35, 1.35, 1.2], iron = lin(0x23262a), green = lin(0x1f3b31), cream = lin(0xd9ccb0), wine = lin(0x4a1a1c), navy = lin(0x1c2a3f), black = lin(0x141414), slate = lin(0x3d3e44);
@@ -179,7 +180,7 @@ export function buildBlock(m, lights) {
   {
     const w = south(47.4, 60), L = w.length, f = height(47.4) + .75, top = f + 14.6, low = height(60) - .5;
     w.block('stone', 0, L, low, f, -1.6, .35, brown);
-    for (let i = 0; i < 3; i++) w.block('stone', L / 2 - 1.8 - i * .3, L / 2 + 1.8 + i * .3, low, f - .22 * i - .02, .3, .75 + i * .36, pale);
+    for (let i = 0; i < 3; i++) w.block('stone', L / 2 - 1.8 - i * .3, L / 2 + 1.8 + i * .3, low, f - .22 * i - .02, .3, .44 + i * .2, pale);
     const bays = 4, bw = (L - 1.8) / bays;
     const back = new Wall(m, [47.4, SOUTH - 1.5], [1, 0], [0, 1], L);
     back.panel('stone', 0, .9, f, top - 2, 0, sand); back.panel('stone', L - .9, L, f, top - 2, 0, sand);
@@ -259,7 +260,7 @@ export function buildBlock(m, lights) {
     const side = new Wall(m, [112, -46], [0, 1], [-1, 0], 32.9); wall3 = [1.1, 1.07, .98]; side.panel('ashlar', 0, 32.9, low, roof, 0, wall3); m.quad('ashlar', [112, low, -46], [131.6, low, -46], [131.6, roof, -46], [112, roof, -46], wall3, [0, 0, -1]);
     m.quad('walk', [127.4, height(127.4) + WALK + .004, SOUTH + .1], [131.7, height(131.7) + WALK + .004, SOUTH + .1], [131.7, height(131.7) + WALK + .004, -17.6], [131.6, height(131.6) + WALK + .004, -17.6], [1, 1, 1], [0, 1, 0]); m.quad('walk', [131.4, height(131.6) + WALK, SOUTH + .1], [135.6, height(135.6) + WALK, SOUTH + .1], [135.6, height(135.6) + WALK, -46], [131.4, height(131.6) + WALK, -46], [1, 1, 1], [0, 1, 0]); m.quad('ashlar', [135.6, height(135.6) - .3, SOUTH], [135.6, height(135.6) - .3, -46], [135.6, height(135.6) + WALK, -46], [135.6, height(135.6) + WALK, SOUTH], granite, [1, 0, 0]);
     { // the street clock in its granite planter
-      const u = 128.4, n = -8.6, y = height(u) + WALK, black = lin(0x101211), gold = lin(0x9a7a34); m.box('ashlar', u - 1.5, u + 1.5, y - .3, y + .55, n - 1, n + 1, granite); m.box('plain', u - 1.3, u + 1.3, y + .5, y + .6, n - .8, n + .8, [.05, .08, .03]);
+      const [u, n] = spot('clock', 128.4, -8.6, 1.5, 1), y = height(u) + WALK, black = lin(0x101211), gold = lin(0x9a7a34); m.box('ashlar', u - 1.5, u + 1.5, y - .3, y + .55, n - 1, n + 1, granite); m.box('plain', u - 1.3, u + 1.3, y + .5, y + .6, n - .8, n + .8, [.05, .08, .03]);
       m.box('metal', u - .26, u + .26, y + .55, y + 1.75, n - .26, n + .26, black); m.lathe('metal', u, y, n, [[.3, 1.75], [.2, 1.9], [.11, 2.1], [.1, 3.3], [.2, 3.42], [.3, 3.6]], black, 12); m.box('metal', u - .4, u + .4, y + 3.6, y + 4.55, n - .4, n + .4, black); m.lathe('metal', u, y + 4.55, n, [[.42, 0], [.3, .14], [.1, .24], [.05, .5], [.0, .6]], gold, 10);
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { // four faces reading twenty to six
         const P = (a, r, o) => [u + dx * o + dz * Math.sin(a) * r, y + 4.08 + Math.cos(a) * r, n + dz * o - dx * Math.sin(a) * r], O = [dx, 0, dz]; for (let i = 0; i < 20; i++) { const a = i / 20 * 6.283, b = (i + 1) / 20 * 6.283; m.quad('glow', P(0, 0, .44), P(0, 0, .44), P(b, .4, .44), P(a, .4, .44), [1.5, 1.35, 1.05], O); m.quad('metal', P(a, .4, .46), P(b, .4, .46), P(b, .48, .46), P(a, .48, .46), black, O); }

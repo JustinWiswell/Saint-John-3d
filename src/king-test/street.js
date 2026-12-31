@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { lin } from './mesher.js';
 import { stalls, NOSE, TAIL, height, curb, crown, island, surface, onCross, south, north, NORTH, WALK, CROSS, rng } from './layout.js';
 import { buildPlaces } from './places.js';
+import { spot, CROSSWALKS } from './paths.js';
 
 const black = lin(0x15171a), white = [.95, .93, .88];
 /** m: heavy pieces, fine: small things drawn only close by; both pick the section for a spot along the street. */
@@ -44,20 +45,23 @@ export function buildStreet(m, fine, lights) {
   const mark = (u0, u1, n0, n1, col) => { for (let u = u0; u < u1 - .01; u += 1) { const v = Math.min(u1, u + 1); m.quad('mark', [u, roadY(u, n0) + .012, n0], [v, roadY(v, n0) + .012, n0], [v, roadY(v, n1) + .012, n1], [u, roadY(u, n1) + .012, n1], col, [0, 1, 0], .7 + .3 * rand()); } };
   const yellow = lin(0xd9a520).map((x) => x * .8), paint = white.map((x) => x * .72);
   for (const [a, b] of [[-131, -64], [-58, -10], [10, 56], [76, 129]]) { mark(a, b, -.16, -.05, yellow); mark(a, b, .05, .16, yellow); }
-  for (const [u, dir] of [[-131.2, 1], [-61, 1], [7.2, 1], [-7.2, 1], [59, 1], [73, 1], [132.4, 1], [147.6, 1]]) for (let n = -4.3; n < 4.4; n += .95) mark(u - 1.3 * dir, u + 1.3 * dir, n - .24, n + .24, paint);
+  for (const u of CROSSWALKS) for (let n = -4.3; n < 4.4; n += .95) mark(u - 1.3, u + 1.3, n - .24, n + .24, paint);
   mark(10.2, 10.6, -4.4, -.3, paint); mark(128.2, 128.6, .3, 4.4, paint);
   for (const { u, s } of stalls()) for (let i = 0; i < 5; i++) { // each line runs back from the curb at 45 degrees
     const n0 = TAIL + (NOSE - TAIL) * i / 5, n1 = TAIL + (NOSE - TAIL) * (i + 1) / 5, x0 = u - s * (NOSE - n0), x1 = u - s * (NOSE - n1), p = (x, n) => [x, roadY(x, n) + .012, s * n]; m.quad('mark', p(x0 - .07, n0), p(x0 + .07, n0), p(x1 + .07, n1), p(x1 - .07, n1), paint, [0, 1, 0], .75 + .25 * rand());
   }
 
-  // ---- things on the walks
+  // ---- things on the walks: each asks paths.js for a spot clear of every walking and driving path
+  // real street trees from the lidar above Germain and below Prince William; illustrative between them
+  const spots = [[-68, 8.6, 12.1], [-50, 8.6, 14.4], [-66, -8.6, 12], [-48, -8.6, 12], [150.5, -16, 14.6], [172, -16.4, 8.2], [151, -33.5, 12.4], [170, -40, 8.9], [175.5, .6, 12.5], [158, 34, 13.1]].flatMap(([u, n, h]) => { const p = spot('tree', u, n, .3); return p ? [[...p, h]] : []; });
   const lampAt = [];
   const poles = [];
-  for (const u of [-128, -110, -92, -74, -56, -38, -14, 11, 29, 47, 65, 83, 101, 119, 135.5, 152, 172]) for (const s of [-1, 1]) {
+  for (const u of [-128, -110, -92, -74, -56, -38, -14, 11, 29, 47, 65, 83, 101, 119, 135.5, 155, 172]) for (const s of [-1, 1]) {
     if (onCross(u, s) || (u === 65 && s < 0)) continue; poles.push([u + (s > 0 ? 0 : 2.5), s]);
   }
-  for (const [u, s] of poles) lamp(u, s * (curb(u, s) + .75), u > -132 && u < 150);
-  function lamp(u, n, baskets) {
+  for (const [u, s] of poles) lamp(u, s * (curb(u, s) + .5), u > -132 && u < 150);
+  function lamp(u0, n0, baskets) {
+    const at = spot('lamp', u0, n0, baskets ? 1 : .26, baskets ? .38 : .26); if (!at) return; const [u, n] = at; // baskets included
     const y = surface(u, n);
     m.lathe('metal', u, y, n, [[.24, 0], [.24, .12], [.17, .2], [.16, .75], [.1, .9], [.075, 1.1], [.06, 3.9], [.1, 3.95], [.1, 4.05], [.05, 4.1], [.05, 4.35], [.13, 4.42], [.17, 4.5]], black, 10);
     m.lathe('glow', u, y + 4.5, n, [[.13, 0], [.2, .1], [.235, .26], [.2, .46], [.1, .62]], [9, 6.0, 3.1], 12);
@@ -79,21 +83,22 @@ export function buildStreet(m, fine, lights) {
   }
   // planters by the curb, benches facing the street, tree grates
   const trees = [];
-  // real street trees from the lidar above Germain and below Prince William; illustrative between them
-  const spots = []; for (const s of [-1, 1]) for (const u of [20, 38, 53.5, 90, 109, 126]) if (!onCross(u, s) && !(s > 0 && u === 53.5)) spots.push([u, s * (curb(u) + 1.25)]);
-  spots.push([-68, 8.6, 12.1], [-50, 8.6, 14.4], [-66, -8.6, 12], [-48, -8.6, 12], [150.5, -16, 14.6], [172, -16.4, 8.2], [151, -33.5, 12.4], [170, -40, 8.9], [175.5, .6, 12.5], [158, 34, 13.1]);
+  for (const s of [-1, 1]) for (const u of [20, 38, 53.5, 90, 109, 126]) if (!onCross(u, s) && !(s > 0 && u === 53.5)) { const p = spot('tree', u, s * (curb(u) + .85), .3); if (p) spots.push(p); }
   for (const [u, n, h] of spots) {
     const y = surface(u, n); trees.push([u, y, n, h || 0]);
     m.quad('metal', [u - .75, y + .012, n - .75], [u + .75, y + .012, n - .75], [u + .75, y + .012, n + .75], [u - .75, y + .012, n + .75], [.05, .045, .04], [0, 1, 0]);
     for (let k = -4; k <= 4; k++) m.quad('metal', [u - .75, y + .02, n + k * .16 - .04], [u + .75, y + .02, n + k * .16 - .04], [u + .75, y + .02, n + k * .16 + .04], [u - .75, y + .02, n + k * .16 + .04], [.12, .11, .10], [0, 1, 0]);
   }
   for (const [u, s] of [[5.8, -1], [14.6, -1], [24.5, 1], [43, 1], [56.6, -1], [76.5, -1], [79, 1], [98, 1], [113.5, -1], [123, 1], [130, -1], [57, 1], [70, 1], [-9.5, -1], [-9.5, 1], [-27, -1], [-36, 1], [-58, -1], [-60, 1], [-79, -1], [-97, -1], [-113, -1], [-127, -1], [-127, 1]]) {
-    const n = s * (curb(u) + 1.1), y = surface(u, n);
-    m.lathe('metal', u, y, n, [[.36, 0], [.5, .1], [.62, .62], [.68, .66], [.68, .74], [.56, .74], [.5, .62]], lin(0x202226), 18); foliage(u, y + .72, n, .70, 560, .85);
+    planter(u, s * (curb(u) + .7));
+  }
+  function planter(u0, n0) {
+    const at = spot('planter', u0, n0, .56); if (!at) return; const [u, n] = at, y = surface(u, n); m.lathe('metal', u, y, n, [[.3, 0], [.42, .1], [.51, .6], [.56, .64], [.56, .72], [.46, .72], [.41, .6]], lin(0x202226), 18); foliage(u, y + .7, n, .52, 460, .85);
   }
   const wood = lin(0x6b3f22);
-  for (const [u, s] of [[33.5, 1], [34, -1], [94.5, -1], [104.5, 1], [86.5, 1], [16.8, 1], [-32, -1], [-43, 1], [-73, -1], [-105, -1]]) bench(u, s * (curb(u) + 1.5), -s); // back to the road
-  function bench(u, n, f, y = surface(u, n)) {
+  for (const [u, s] of [[33.5, 1], [34, -1], [94.5, -1], [104.5, 1], [86.5, 1], [16.8, 1], [-32, -1], [-43, 1], [-73, -1], [-105, -1]]) bench(u, s * (curb(u) + .8), -s); // back to the road
+  function bench(u0, n0, f) {
+    const at = spot('bench', u0, n0, .88, .32); if (!at) return; const [u, n] = at, y = surface(u, n);
     for (let k = 0; k < 4; k++) fine.box('plain', u - .85, u + .85, y + .44, y + .475, n - .21 + k * .12, n - .11 + k * .12, wood);
     for (let k = 0; k < 3; k++) fine.box('plain', u - .85, u + .85, y + .58 + k * .13, y + .67 + k * .13, n + f * .27 - .02, n + f * .27 + .02, wood);
     for (const e of [-.78, .78]) { fine.box('metal', u + e - .03, u + e + .03, y, y + .46, n - .22, n + .26, black); fine.box('metal', u + e - .03, u + e + .03, y + .4, y + .98, n + f * .27 - .03, n + f * .27 + .03, black); }
@@ -101,10 +106,10 @@ export function buildStreet(m, fine, lights) {
   // street name signs, worded like the real corners
   const signs = [];
   for (const [u, s, name] of [[-133.2, -1, 'CHARLOTTE ST'], [-133.2, 1, 'CHARLOTTE ST'], [183, -1, 'WATER ST'], [6.4, -1, 'GERMAIN ST'], [58.4, -1, 'CANTERBURY ST'], [132.6, -1, 'PRINCE WILLIAM ST'], [-6.2, 1, 'GERMAIN ST'], [132.6, 1, 'CHIPMAN HILL']]) {
-    const n = s * (curb(u, s) + .5), y = surface(u, n); m.lathe('metal', u, y, n, [[.045, 0], [.045, 3.05]], black, 8);
-    signs.push({ x: u, y: y + 2.72, z: n, name: 'KING ST', turn: 0 }, { x: u, y: y + 2.96, z: n, name, turn: 1 });
+    const at = spot('sign', u, s * (curb(u, s) + .5), .06); if (!at) continue; const [x, n] = at, y = surface(x, n); m.lathe('metal', x, y, n, [[.045, 0], [.045, 3.05]], black, 8);
+    signs.push({ x, y: y + 2.72, z: n, name: 'KING ST', turn: 0 }, { x, y: y + 2.96, z: n, name, turn: 1 });
   }
-  buildPlaces({ m, fine, lights, lamp, bench, foliage, trees, rand, lampAt });
+  buildPlaces({ m, fine, lights, lamp, bench, planter, foliage, trees, rand, lampAt });
   return { lampAt, trees, signs, rand };
 }
 
