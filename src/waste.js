@@ -115,11 +115,11 @@ export function pickupStrip(k) {
   return `<div class="pickup-strip">${cell(k.garbage && `🗑️ ${garbageName(k.garbage)}`, k.garbage)}${cell('♻️ Recycling', k.recycling)}</div>`;
 }
 
-/** The next pickup, when to put it out, and the one after (Justin: always from the user's today, never "every second Monday"). */
+/** The next pickup and when to put it out (Justin: always from the user's today, never "every second Monday"). */
 export function pickupDetails(k) {
   if (!k) return '';
   if (k.big) return '<div class="pickup"><p>The City doesn\'t pick up from buildings with five or more homes.</p></div>';
-  const line = (name, z, out) => `<p><b>${name}: ${whenLabel(z.next, k.today).toLowerCase()}</b>${dateLabel(z.next, true)}. Put it out ${out}.<br>The one after is ${whenLabel(z.next + (z.w ? 14 : 7) * DAY, k.today).toLowerCase()}, ${dateLabel(z.next + (z.w ? 14 : 7) * DAY)}.</p>`;
+  const line = (name, z, out) => `<p><b>${name}: ${whenLabel(z.next, k.today).toLowerCase()}</b>${dateLabel(z.next, true)}. Put it out ${out}.</p>`;
   let html = '<div class="pickup">';
   if (k.garbage) html += line(garbageName(k.garbage), k.garbage, k.garbage.night ? 'between 6 and 9 PM' : 'by 7:30 AM');
   if (k.recycling) html += line('Recycling', k.recycling, 'by 7 AM');

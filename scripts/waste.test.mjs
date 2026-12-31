@@ -52,5 +52,5 @@ test('days are counted from today, never "every second Monday"', () => {
   const t = D('2026-12-30');
   assert.deepEqual([0, 1, 5].map((n) => whenLabel(t + n * 864e5, t)), ['Today', 'Tomorrow', 'In 5 days']);
   const html = pickupDetails({ today: t, home: true, garbage: { d: 1, w: 2, next: D('2027-01-04') }, recycling: { d: 4, w: 2, next: D('2026-12-31') } });
-  assert.match(html, /Garbage and compost: in 5 days/); assert.match(html, /Recycling: tomorrow/); assert.doesNotMatch(html, /every/i);
+  assert.match(html, /Garbage and compost: in 5 days/); assert.match(html, /Recycling: tomorrow/); assert.doesNotMatch(html, /every|one after/i);
 });
