@@ -1,3 +1,4 @@
+import { bounds, flowPixels } from './harbour-flow.js';
 import { daylight, fundy, sterns, wakes, maxWakes, count } from './fundy.js';
 import { night, lightsOn, litHome, glowGain, glowSat, glowGLSL } from './night-state.js';
 // The natural look: a soft architectural model in real daylight.
@@ -127,6 +128,8 @@ export function grainTexture() {
 
 // shared time for the water ripples (main.js sets it each frame)
 export const lookTime = { value: 0, glsl: 'float' };
+// Separate the signed, integrated tidal advection from time-driven wind and clouds.
+export const currentPhase = { value: 0, glsl: 'float' };
 
 /**
  * Add to a material's onBeforeCompile (after whatever it already does): a world-position
@@ -148,6 +151,18 @@ function patch(material, key, uniforms, frag) {
   };
   material.customProgramCacheKey = () => `${prevKey}|${key}`;
   return material;
+}
+
+export const currentSpeed = { value: 0, glsl: 'float' };
+let corridor;
+function flowTexture() {
+  if (!corridor) {
+    const w = 144, h = 192;
+    corridor = new THREE.DataTexture(flowPixels(w,h), w, h);
+    corridor.minFilter = corridor.magFilter = THREE.LinearFilter;
+    corridor.needsUpdate = true;
+  }
+  return corridor;
 }
 
 // Shared cloud field. Keep parcel, tax and selection overlays outside the grade.
@@ -216,6 +231,9 @@ export function waterLook(material, tidal = false) {
     fundy, daylight, night,
     grainMap: { value: grain, glsl: 'sampler2D' },
     lookT: lookTime,
+    currentPhase, currentSpeed,
+    channelMap: {value:flowTexture(), glsl:'sampler2D'},
+    channelBounds: {value:new THREE.Vector4(...bounds), glsl:'vec4'},
     sunDir: { value: SUN, glsl: 'vec3' },
   }, `
     {
@@ -225,10 +243,28 @@ export function waterLook(material, tidal = false) {
       vec2 wind = vec2(.8*p.x+.6*p.y, .8*p.y-.6*p.x);
       float r1 = texture2D(grainMap, wind / vec2(104.,17.) + vec2(.004,.052)*lookT).b;
       float r2 = texture2D(grainMap, p / vec2(51.,18.) + vec2(-.012,.036)*lookT).b;
-      float rip = r1 + r2 - 1.;
+      vec4 flow = texture2D(channelMap, (p-channelBounds.xy)/channelBounds.zw);
+      float mask = ${tidal ? 'flow.b' : 'flow.a'};
+      float rip = (r1+r2-1.) * (1.-.54*mask);
       float swell = texture2D(grainMap, wind / vec2(960.,106.) + vec2(.001,.032)*lookT).b;
       float chop = texture2D(grainMap, (wind + .32*p.yx) / vec2(330.,48.) + vec2(-.005,.038)*lookT).b;
       float broad = texture2D(grainMap, wind / vec2(3100.,430.) + vec2(-.002,.014)*lookT).b;
+      float froth = 0.;
+      if (mask > 0.) {
+        // Two overlapping samples hide the wrap at both ends of each cycle.
+        vec2 velocity = (flow.rg*255.-128.)/127.;
+        vec2 delta = velocity * 86.;
+        vec2 a = p - delta*(currentPhase-.5);
+        vec2 b = p - delta*(fract(currentPhase+.5)-.5);
+        float f = 1.-abs(2.*currentPhase-1.);
+        float crest = mix(texture2D(grainMap,b/145.).b, texture2D(grainMap,a/145.).b,f);
+        float roll = mix(texture2D(grainMap,b/520.).b, texture2D(grainMap,a/520.).b,f);
+        swell = mix(swell,roll,mask*.95);
+        chop = mix(chop,crest,mask*.94);
+        broad = mix(broad,roll,mask*.91);
+        froth = mask * abs(currentSpeed) * smoothstep(.62,1.,length(velocity))
+          * smoothstep(.58,.81,crest*.77+roll*.23);
+      }
       // Keep broad highlights readable when the finer ripples mip away.
       float d = length(cameraPosition - vLookPos);
       float relief = mix(rip*.48 + chop-.5, swell-.5 + .32*(broad-.5), smoothstep(40.,480.,d));
@@ -257,6 +293,7 @@ export function waterLook(material, tidal = false) {
         float grey = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722));
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(grey), .23) * (.87 + .52*relief);
         diffuseColor.rgb += vec3(.033,.054,.066)*smoothstep(.17,.46,relief)*(1.-night);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.67,.82,.8),froth*.82*(1.-night));
         ${tidal ? wakeFragment : ''}
       } else {
       vec3 sheen = vec3(0.78, 0.86, 0.92);

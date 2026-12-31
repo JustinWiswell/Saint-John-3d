@@ -7,6 +7,7 @@
 // Heights in a tides file are centimetres above chart datum (the lowest normal tide, what tide
 // tables and charts use); the map draws mean water level (mwl above chart datum) at 0 m.
 
+import { riverAt } from './river.js';
 import { liveUrls, fetchFirst } from './live-data.js';
 
 export const TIDES_LIVE_URL = liveUrls('tides.json');
@@ -45,6 +46,39 @@ export function pickTides(live, bundled, nowMs = Date.now()) {
   return c.sort((a, b) => tideSpan(b).max - tideSpan(a).max)[0];
 }
 
+// CHS Sailing Directions ATL 107 §37, ordinary slack at Reversing Falls.
+// Interpolate the effective river stage between the harbour heights at
+// neighbouring slacks. Positive extra head represents increased runoff,
+// in metres above ordinary conditions. See riverAt for the measured stage anomaly.
+export function currentStrengthAt(t, ms, extraHead = 0) {
+  if (!ok(t) || !Number.isFinite(ms) || !Number.isFinite(extraHead)) return 0;
+  const h = heightAt(t, ms);
+  if (!Number.isFinite(h)) return 0;
+  const turns = t.hilo;
+  if (!turns?.length) return 0;
+  const slack = i => (turns[i][0] + (turns[i][2] === 'H' ? 145 : 230) * 60) * 1000;
+  let lo = 0, hi = turns.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (slack(mid) <= ms) lo = mid + 1;
+    else hi = mid;
+  }
+  const a = slack(Math.max(0, lo - 1)), b = slack(Math.min(turns.length - 1, lo));
+  const before = heightAt(t, a), after = heightAt(t, b);
+  if (before == null && after == null) return 0;
+  const f = a === b ? 0 : (ms - a) / (b - a);
+  const river = (before ?? after) + ((after ?? before) - (before ?? after)) * f;
+  const head = h - river - extraHead;
+  // Positive = landward. Smooth through slack, with stronger outward flow.
+  return Number.isFinite(head) ? Math.tanh(head / 1.8) * (head > 0 ? .8 : 1) : 0;
+}
+
+/** Continuous, bounded visual advection phase; independent of clock scrubbing and frame rate. */
+export function advanceCurrentPhase(phase, strength, dt) {
+  const next = phase + strength * 0.08 * dt;
+  return next - Math.floor(next);
+}
+
 export class Tides {
   constructor() {
     this.data = null;
@@ -55,7 +89,21 @@ export class Tides {
     const get = (u) => fetch(u, { cache: 'no-cache', signal: AbortSignal.timeout(8000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     const [live, bundled] = await Promise.all([fetchFirst([].concat(liveUrl)), get(bundledUrl)]);
     this.data = pickTides(live, bundled);
+    // A newer bundled tide horizon may win while only live carries river data.
+    if (this.data && live?.river) this.data = { ...this.data, river: live.river };
     return !!this.data;
+  }
+
+  // The simulation clock can jump. Recalculate once per displayed minute,
+  // including after a data refresh, instead of scanning gauge history per frame.
+  riverAt(ms) {
+    const minute = Math.floor(ms / 60000);
+    if (this.riverMinute !== minute || this.riverData !== this.data?.river) {
+      this.riverMinute = minute;
+      this.riverData = this.data?.river;
+      this.river = riverAt(this.riverData, minute * 60000);
+    }
+    return this.river;
   }
 
   get span() { return this.data ? tideSpan(this.data) : null; }

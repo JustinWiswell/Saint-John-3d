@@ -11,7 +11,7 @@ import { ParcelLayer, pointIn } from './parcels.js';
 import { VehicleSparkle } from './vehicle-sparkle.js';
 import { parcelCentre, toLatLon, appleMapsUrl, googleMapsUrl, isApple } from './maplink.js';
 import { TrafficLayer } from './traffic.js';
-import { Tides } from './tides.js';
+import { Tides, currentStrengthAt, advanceCurrentPhase } from './tides.js';
 import { createTimeRibbon } from './time-ribbon.js';
 import { localSeconds } from './traffic-sim.js';
 import { NeighbourhoodLabels } from './labels.js';
@@ -27,7 +27,7 @@ import { BusStopsPanel } from './bus-card.js';
 import { WasteDays, pickupStrip, pickupDetails } from './waste.js';
 import { ProjectsLayer } from './projects.js';
 import mapConfig from '../map.config.json';
-import { HAZE, SUN, createSky, lookTime } from './look.js';
+import { HAZE, SUN, createSky, lookTime, currentPhase, currentSpeed } from './look.js';
 import { NightLayer, installNightToneMapping } from './night.js';
 import { Trees } from './trees.js';
 import { Shadows } from './shadows.js';
@@ -85,6 +85,14 @@ const tidesLoading = tides.load(`${import.meta.env.BASE_URL}data/tides.json`).th
   if (ok) traffic.limitTo(tides.span); // the clock stays inside the predictions too
   return ok;
 });
+// Long-running map sessions should pick up new gauge observations too.
+setInterval(async () => {
+  if (document.hidden || !tides.data) return;
+  const updated = new Tides();
+  if (await updated.load(`${import.meta.env.BASE_URL}data/tides.json`) && updated.data.river) {
+    tides.data.river = updated.data.river;
+  }
+}, 3600000);
 const gulls = new Gulls(scene);
 const trees = new Trees(scene, world);
 const shadows = new Shadows(scene, world);
@@ -1365,7 +1373,12 @@ renderer.setAnimationLoop(() => {
   }
   gulls.update(dt, camera, mode === 'drive' ? 40 : camera.position.distanceTo(controls.target));
   // the tide at the clock's time (to the centimetre): harbour water, quay walls and ships
-  const sea = Math.round(tides.levelAt(traffic.loaded ? traffic.now() : Date.now()) * 100) / 100;
+  const tideMs = traffic.loaded ? traffic.now() : Date.now();
+  currentSpeed.value = currentStrengthAt(tides.data, tideMs, tides.riverAt(tideMs).head + mapConfig.tide.extraRiverHeadMetres);
+  // Use elapsed time even at 15 FPS, but skip long pauses after backgrounding.
+  const waterDt = clock.getDelta();
+  currentPhase.value = advanceCurrentPhase(currentPhase.value, currentSpeed.value, waterDt > .5 ? 0 : waterDt);
+  const sea = Math.round(tides.levelAt(tideMs) * 100) / 100;
   if (sea !== traffic.seaY) { traffic.seaY = sea; world.setTide(sea); }
   traffic.update(); // always running (does nothing until loaded)
   updateWakes(traffic, mode === 'drive' ? camera.position : controls.target);
