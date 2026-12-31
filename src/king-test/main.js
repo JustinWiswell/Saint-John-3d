@@ -143,14 +143,14 @@ async function start() {
   ktx.dispose();
   scene.traverse((o) => { if (!o.isInstancedMesh && !o.isBone) o.updateMatrixWorld(); });
 
-  const still = query.has('still'); let last = performance.now(), clock = Number(query.get('t') || 0), slow = 0, fast = 0, frames = 0, since = last, treeAt = new THREE.Vector3(1e9, 0, 0), treeTurn = new THREE.Quaternion();
+  const still = query.has('still'); let last = performance.now(), clock = Number(query.get('t') || 0), frames = 0, since = last, treeAt = new THREE.Vector3(1e9, 0, 0), treeTurn = new THREE.Quaternion();
   const shot = query.get('at'); if (shot) { const [x, y, z, yaw, pitch, fov] = shot.split(',').map(Number); walk.set(x, y, z, yaw, pitch); if (fov) camera.fov = fov; }
   const size = () => { picture.resize(innerWidth, innerHeight); camera.aspect = innerWidth / innerHeight; if (!shot) camera.fov = innerWidth > innerHeight ? 50 : 68; camera.updateProjectionMatrix(); }; addEventListener('resize', size); size();
   function frame(now) {
     const dt = Math.min(.1, (now - last) / 1000); last = now; if (!still) clock += dt; shared.uTime.value = clock;
     walk.update(dt, clock); if (treeAt.distanceTo(camera.position) > 2.5 || treeTurn.angleTo(camera.quaternion) > .12) { treeAt.copy(camera.position); treeTurn.copy(camera.quaternion); trees.update(camera); }
     cars.update(clock, camera); carGlow.geometry.attributes.position.needsUpdate = true; people.update(clock, camera.position); for (const o of small) o.visible = o.geometry.boundingSphere.center.distanceTo(camera.position) < o.geometry.boundingSphere.radius + 48; picture.render(scene, camera, clock);
-    frames++; if (now - since > 1000) { const fps = frames * 1000 / (now - since); $('fps').textContent = `${Math.round(fps)} fps · ${picture.label()}`; since = now; frames = 0; if (!query.has('res')) { if (fps < 42) { fast = 0; if (++slow > 1) { picture.sharper(-1); slow = 0; } } else { slow = 0; if (fps > 57 && ++fast > 6) { picture.sharper(1); fast = 0; } } } }
+    frames++; if (now - since > 1000) { const fps = frames * 1000 / (now - since); $('fps').textContent = `${Math.round(fps)} fps · ${picture.label()}`; since = now; frames = 0; if (!query.has('res')) picture.tune(fps); }
     window.__frames = (window.__frames || 0) + 1; if (!window.__stop) requestAnimationFrame(frame);
   }
   await step(1, 'Here we go!');

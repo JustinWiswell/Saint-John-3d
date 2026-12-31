@@ -5,7 +5,7 @@ const quadVertex = 'varying vec2 vU; void main(){vU=uv;gl_Position=vec4(position
 export class Picture {
   constructor(renderer) {
     this.r = renderer; this.pixels = { value: 1000 }; const q = new URLSearchParams(location.search);
-    this.max = Number(q.get('res')) || Math.min(devicePixelRatio || 1, 2); this.ratio = this.max; this.min = Math.min(1, this.max); this.samples = 4;
+    this.max = Number(q.get('res')) || Math.min(devicePixelRatio || 1, 2); this.ratio = this.max; this.min = Math.min(1, this.max); this.samples = 4; this.slow = this.fast = this.trial = 0; this.capped = false;
     this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); this.mesh.frustumCulled = false; this.s = new THREE.Scene(); this.s.add(this.mesh);
     const mat = (frag, uniforms, extra) => new THREE.ShaderMaterial({ vertexShader: quadVertex, fragmentShader: frag, uniforms, depthTest: false, depthWrite: false, ...extra });
     this.down = mat(`varying vec2 vU; uniform sampler2D uT; uniform vec2 uP; uniform float uFirst; vec3 s(vec2 o){vec3 c=texture2D(uT,vU+o*uP).rgb; if(uFirst>.5){c=clamp(c,0.,12.);float l=max(c.r,max(c.g,c.b));c*=smoothstep(.55,1.7,l);c/=1.+.12*l;} return c;}
@@ -23,6 +23,15 @@ export class Picture {
     this.main = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: this.samples }); this.chain = []; let a = W, b = H; for (let i = 0; i < 6; i++) { a = Math.max(4, a >> 1); b = Math.max(4, b >> 1); this.chain.push(new THREE.WebGLRenderTarget(a, b, opt)); }
   }
   sharper(d) { const n = Math.max(this.min, Math.min(this.max, this.ratio + d * .25)); if (d > 0 && n >= (this.ceiling ?? 9)) return; if (d < 0 && n !== this.ratio) this.ceiling = this.ratio; if (n !== this.ratio) { this.ratio = n; this.resize(this.w, this.h); } }
+  /** Called about once a second. A steady 30 is often the phone's own limit (Low Power Mode), where a blurrier
+   *  picture gains nothing: try the lowest sharpness once, and if it's still 30, go back to full and stay there. */
+  tune(fps) {
+    const thirty = fps > 27 && fps < 32; if (this.capped) { if (thirty) return; this.capped = false; }
+    if (this.trial) { if (++this.trial < 4) return; this.trial = 0; if (thirty) { this.capped = true; this.ceiling = undefined; this.set(this.max); } return; }
+    if (fps < 42) { this.fast = 0; if (++this.slow > 1) { this.slow = 0; if (thirty && this.ratio > this.min) { this.trial = 1; this.ceiling = this.ratio; this.set(this.min); } else this.sharper(-1); } }
+    else { this.slow = 0; if (fps > 57 && ++this.fast > 6) { this.fast = 0; this.sharper(1); } }
+  }
+  set(n) { if (n !== this.ratio) { this.ratio = n; this.resize(this.w, this.h); } }
   label() { return `${this.W}×${this.H}`; }
   pass(mat, target) { this.mesh.material = mat; this.r.setRenderTarget(target); this.r.render(this.s, this.cam); }
   render(scene, camera, time) {
