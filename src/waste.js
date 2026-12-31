@@ -9,8 +9,7 @@
 // Monday Jan 4 2027 a Week 1, which is the City's Week 2: as Justin says, garbage goes out the
 // week after recycling wherever both maps give the lot the same week number.
 import { fetchOnce } from './prefetch.js';
-import { isVacant } from './vacant.js';
-import { useOf } from './building-style.js';
+import { isSmallHome } from './homes.js';
 
 const DAY = 86400000;
 export const GARBAGE_WEEK1 = Date.UTC(2026, 11, 28); // a Monday
@@ -67,15 +66,6 @@ export function dateLabel(t, long = false) {
   return new Date(t).toLocaleDateString('en-CA', { timeZone: 'UTC', weekday: long ? 'long' : 'short', month: long ? 'long' : 'short', day: 'numeric' });
 }
 
-/** Five or more homes on the lot, as far as the assessment says. */
-export function isBig(descript, condos = 0) {
-  if (condos >= 5) return true;
-  const m = /(\d+)[\s-]*(?:UNIT|APT|SUITE|FAMILY|FMY)/i.exec(descript || '');
-  return !!m && Number(m[1]) >= 5 && Number(m[1]) < 1000;
-}
-
-const NOT_HOMES = /PARKING|PUBLIC PURPOSES|PLAYGROUND|\bPARK\b(?!.*(HOME|RESID|HOUSE))/i;
-
 export class WasteDays {
   async load(url) {
     try {
@@ -89,18 +79,15 @@ export class WasteDays {
 
   /** Pickup days of a tapped lot (x, z in map metres), or null when there is nothing to say. */
   forLot(parcel, condos, x, z, now = new Date()) {
-    const what = parcel.d || '';
-    if (!this.data || isVacant(what) || NOT_HOMES.test(what)) return null;
+    // homes with fewer than five units only (Justin, Dec 31: not schools, nursing homes, businesses)
+    if (!this.data || !isSmallHome(parcel.d, condos)) return null;
     const [px, py] = lotPoint(parcel.p, [x * 10, -z * 10]);
     const garbage = zoneAt(this.data.routes, px, py);
     const recycling = zoneAt(this.data.recycling, px, py);
     if (!garbage && !recycling) return null;
-    if (isBig(what, condos)) return { big: true };
     const today = saintJohnToday(now);
-    const use = useOf(what);
     return {
       today,
-      home: use === 'res' || use === 'apt',
       garbage: garbage && { ...garbage, p: undefined, next: nextPickup(garbage, GARBAGE_WEEK1, today) },
       recycling: recycling && { d: recycling.d, w: recycling.w, next: nextPickup(recycling, RECYCLING_WEEK1, today) },
     };
@@ -111,7 +98,7 @@ const garbageName = (g) => (g.bags ? 'Garbage' : 'Garbage and compost');
 
 /** The two dates shown on the card at every size. */
 export function pickupStrip(k) {
-  if (!k || k.big) return '';
+  if (!k) return '';
   const cell = (name, z) => (z ? `<div><span>${name}</span><strong>${whenLabel(z.next, k.today)}</strong><small>${dateLabel(z.next)}</small></div>` : '');
   return `<div class="pickup-strip">${cell(k.garbage && `🗑️ ${garbageName(k.garbage)}`, k.garbage)}${cell('♻️ Recycling', k.recycling)}</div>`;
 }
@@ -119,11 +106,10 @@ export function pickupStrip(k) {
 /** The next pickup and when to put it out (Justin: always from the user's today, never "every second Monday"). */
 export function pickupDetails(k) {
   if (!k) return '';
-  if (k.big) return '<div class="pickup"><p>The City doesn\'t pick up from buildings with five or more homes.</p></div>';
   const line = (name, z, out) => `<p><b>${name}: ${whenLabel(z.next, k.today).toLowerCase()}</b>${dateLabel(z.next, true)}. Put it out ${out}.</p>`;
   let html = '<div class="pickup">';
   if (k.garbage) html += line(garbageName(k.garbage), k.garbage, k.garbage.night ? 'between 6 and 9 PM' : 'by 7:30 AM');
   if (k.recycling) html += line('Recycling', k.recycling, 'by 7 AM');
-  html += `<small>${k.home ? '' : 'For homes only: commercial properties aren\'t included. '}Holidays can move a pickup. Check with the <a href="https://saintjohn.ca/en/waste-and-recycling/curbside-pickup" target="_blank" rel="noopener">City</a> or, for recycling, Miller Waste at <a href="tel:18336441163">1-833-644-1163</a>.</small>`;
+  html += `<small>Holidays can move a pickup. Check with the <a href="https://saintjohn.ca/en/waste-and-recycling/curbside-pickup" target="_blank" rel="noopener">City</a> or, for recycling, Miller Waste at <a href="tel:18336441163">1-833-644-1163</a>.</small>`;
   return html + '</div>';
 }

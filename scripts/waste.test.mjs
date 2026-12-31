@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { wasteZones, thin } from './waste.mjs';
-import { nextPickup, GARBAGE_WEEK1, RECYCLING_WEEK1, zoneAt, lotPoint, isBig, saintJohnToday, WasteDays, whenLabel, pickupDetails } from '../src/waste.js';
+import { nextPickup, GARBAGE_WEEK1, RECYCLING_WEEK1, zoneAt, lotPoint, saintJohnToday, WasteDays, whenLabel, pickupDetails } from '../src/waste.js';
 
 const iso = (t) => new Date(t).toISOString().slice(0, 10);
 const D = (s) => Date.parse(`${s}T00:00:00Z`);
@@ -36,13 +36,13 @@ test('traced recycling zones: every published schedule is there', () => {
   const z = JSON.parse(readFileSync(new URL('../recycling-zones.json', import.meta.url))).zones.map((q) => `${q.d}.${q.w}`);
   assert.deepEqual(z.sort(), ['1.1', '1.2', '2.0', '3.1', '3.2', '4.1', '4.2', '5.1', '5.2']);
 });
-test('five or more homes, vacant lots, L-shaped lots', () => {
-  assert.ok(isBig('6 UNIT APT & LOT')); assert.ok(!isBig('4 UNIT APT & LOT')); assert.ok(isBig('', 5));
+test('homes only, vacant lots, L-shaped lots', () => {
   const w = new WasteDays(); w.data = { routes: [{ d: 1, w: 1, p: [[[0, 0, 100, 0, 100, 100, 0, 100]]] }], recycling: [] };
   const p = [10, 10, 50, 10, 50, 50, 10, 50];
   assert.equal(w.forLot({ d: 'VACANT LOT', p }, 0, 2, -2), null);
   assert.ok(w.forLot({ d: 'RESIDENCE & LOT', p }, 0, 2, -2).garbage);
-  assert.ok(w.forLot({ d: '12 UNIT APT & LOT', p }, 0, 2, -2).big);
+  for (const d of ['12 UNIT APT & LOT', 'HAZEN WHITE SCHOOL', 'NURSING HOME & LAND', '']) assert.equal(w.forLot({ d, p }, 0, 2, -2), null, d);
+  assert.equal(w.forLot({ d: 'RESIDENCE & LOT', p }, 5, 2, -2), null);
   assert.deepEqual(lotPoint([0, 0, 100, 0, 100, 10, 10, 10, 10, 100, 0, 100], [5, 50]), [5, 50]);
 });
 test('outlines keep their real corners and lose the tiny ones', () => {
@@ -51,7 +51,7 @@ test('outlines keep their real corners and lose the tiny ones', () => {
 test('days are counted from today, never "every second Monday"', () => {
   const t = D('2026-12-30');
   assert.deepEqual([0, 1, 5].map((n) => whenLabel(t + n * 864e5, t)), ['Today', 'Tomorrow', 'In 5 days']);
-  const html = pickupDetails({ today: t, home: true, garbage: { d: 1, w: 2, next: D('2027-01-04') }, recycling: { d: 4, w: 2, next: D('2026-12-31') } });
+  const html = pickupDetails({ today: t, garbage: { d: 1, w: 2, next: D('2027-01-04') }, recycling: { d: 4, w: 2, next: D('2026-12-31') } });
   assert.match(html, /Garbage and compost: in 5 days/); assert.match(html, /Recycling: tomorrow/); assert.doesNotMatch(html, /every|one after/i);
 });
 test('recycling weeks match the start dates in the Circular Materials guide', () => {
