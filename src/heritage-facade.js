@@ -1,6 +1,17 @@
 import {brickwork,glass} from './water-street.js';
 import {iron} from './site-mesh.js';
 
+import {panes,paneUV} from './heritage-glass.js';
+import {rgb} from './landmark-mesh.js';
+import {T,windowTile} from './building-kit.js';
+
+function pane(b,w,l,r,y,h,depth,seed,cell,tint){
+  const n=b.nv;
+  for(const [u,v] of [[0,1],[1,1],[1,0],[0,0]])
+    b.vert(...w.at(u?r:l,depth,v?y:h),rgb(tint),...paneUV(cell,u,v),windowTile(T.plain,1+seed%14));
+  b.tri(n,n+1,n+2); b.tri(n,n+2,n+3);
+}
+
 const stone=0xcab89a,shadow=0x4f2b27;
 const colour=hex=>parseInt(hex,16);
 
@@ -15,14 +26,18 @@ export function heritageFacade(b,w,base,floor,top,p){
   plane(0,L,-.78,floor,shopTop,iron);
   panel([[0,-.78,floor],[0,0,floor],[L,0,floor],[L,-.78,floor]],stone);
   const unit=L/p.shop.length;
+  const seed=parseInt(p.address,10);
+  const displays=p.displays||['gallery','lights','shelves'];
+  let windowIndex=0;
   for(let i=0;i<p.shop.length;i++){
     const l=i*unit+.1,r=(i+1)*unit-.1,x=(l+r)/2,door=p.shop[i]==='D';
     const transom=shopTop-1.45;
     if(door){
-      w.door(x,floor,Math.min(.93,(r-l)*.49),2.7,-.68);
+      w.door(x,floor,Math.min(.93,(r-l)*.49),2.7,-.68,paint);
       glass(b,w,l,r,-.53,floor+2.72,transom,i+2);
     }else{
-      glass(b,w,l,r,-.43,floor+.61,transom,i+4);
+      const display=panes[displays[windowIndex++%displays.length]];
+      pane(b,w,l,r,floor+.61,transom,-.43,seed+i,display,paint);
       plane(l,r,-.25,floor,floor+.65,paint);
       plane(l+.08,r-.08,-.2,floor+.09,floor+.53,iron);
       plane(l+.105,r-.105,-.17,floor+.125,floor+.5,paint);
@@ -52,6 +67,10 @@ export function heritageFacade(b,w,base,floor,top,p){
       const l=L*i/n+.08,r=L*(i+1)/n-.08,y=shopTop-1.55;
       panel([[l,-.01,y],[r,-.01,y],[r,-.205,y+.94],[l,-.205,y+.94]],0xae2834);
       plane(l,r,-.01,y-.23,y,0x8f1f2b);
+      for(const side of [l,r]){
+        const triangle=[[side,-.01,y],[side,-.205,y+.94],[side,-.21,y]];
+        panel(side===l?triangle.reverse():triangle,0x752131);
+      }
       plane(l,r,-.009,y-.23,y-.19,stone);
     }
   }
@@ -64,8 +83,13 @@ export function heritageFacade(b,w,base,floor,top,p){
       const l=xs[j]*L/200,r=xs[j+1]*L/200,x=(l+r)/2,rad=(r-l)/2;
       const rise=flat?0:head==='round'?Math.min(.68,rad):.21;
       const t=h-rise;
-      plane(l-.065,r+.065,-.27,y,t,iron);
-      glass(b,w,l+.035,r-.035,-.225,y+.05,t-.03,k*5+j);
+      // Window returns project no farther than the street-facing plane.
+      const jamb=head==='stone'?stone:shadow;
+      panel([[l,-.10,y],[l,-.29,y],[l,-.29,t],[l,-.10,t]],jamb);
+      panel([[r,-.29,y],[r,-.10,y],[r,-.10,t],[r,-.29,t]],jamb);
+      const key=seed+k*7+j/2;
+      const treatment=key%5===0?panes.blind:key%5===3?panes.curtain:panes.sash;
+      pane(b,w,l,r,y,t,-.284,key,treatment,head==='stone'?0xddd3be:0x443633);
       if(flat)plane(l-.14,r+.14,-.102,t,t+.23,trim);
       else{
         const at=(f,s)=>[x+(rad+s)*Math.cos(f*Math.PI),-.135,t+(rise+s)*Math.sin(f*Math.PI)];
@@ -76,16 +100,19 @@ export function heritageFacade(b,w,base,floor,top,p){
           panel([at(a,0),at(a,.18),at(d,.18),at(d,0)],i%2?trim:head==='stone'?stone:brick);
         }
       }
-      plane(l,r,-.16,(y+t)/2,(y+t)/2+.069,head==='stone'?stone:iron);
+
       if(paired&&r-l>1.6)plane(x-.063,x+.063,-.104,y,t+.12,iron);
       if(head==='stone'||k===0&&paired)plane(l-.08,r+.08,-.1,y-.14,y,stone);
       if(k<2&&head==='segment'&&xs.length===6)
         plane(l-.18,l-.09,-.13,y-.38,h+.38,shadow);
     }
     const sill=head==='stone'?stone:shadow;
-    plane(0,L,-.145,y-.21,y-.069,sill);
+    plane(0,L,-.07,y-.21,y,sill);
+    panel([[0,-.07,y],[L,-.07,y],[L,-.32,y],[0,-.32,y]],head==='stone'?stone:0xae795b);
+    plane(0,L,-.298,y-.33,y-.21,0x422626);
     if(flat&&k===0)for(let j=1;j<=4;j++)plane(0,L,-.295,y+j*.54,y+j*.54+.075,shadow);
   });
+  plane(0,L,-.31,top-.9,top-.74,shadow);
   plane(0,L,-.21,top-.75,top-.06,shadow);
   const n=Math.round(L/(p.parapet==='panel' ? .9 : .52));
   for(let i=0;i<n;i++){

@@ -3,6 +3,7 @@
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {panes} from '../src/heritage-glass.js';
 import jpeg from 'jpeg-js';
 
 export function analyse({data,width,height},{crop,rows}){
@@ -48,7 +49,7 @@ export function analyse({data,width,height},{crop,rows}){
 // unobscured storey. Keep review flags in the output for the next survey.
 export function compileFacade(image,item){
   const {colour,bands}=analyse(image,item);
-  const {address,shop,paint,trim,awning,parapet}=item;
+  const {address,shop,paint,trim,awning,parapet,displays}=item;
   const review=[];
   const rows=bands.map(({head,count,runs},i)=>{
     const from=item.borrow?.[i];
@@ -60,7 +61,10 @@ export function compileFacade(image,item){
       throw Error(item.id+' floor '+(i+2)+' needs review '+JSON.stringify(runs));
     return [head,runs.flat()];
   });
-  return {address,colour,shop,paint,trim,awning,parapet,rows,review};
+  if(displays!==undefined&&(!Array.isArray(displays)||!displays.length||
+     displays.some(name=>!Object.hasOwn(panes,name)||panes[name]<panes.gallery)))
+    throw Error('Invalid storefront display for '+address);
+  return {address,colour,shop,paint,trim,awning,parapet,displays,rows,review};
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){

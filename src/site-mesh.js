@@ -52,11 +52,11 @@ export function elevation(b,p,q,prev,next){
       panel([pt(i,0),pt(i,.12),pt(i+1,.12),pt(i+1,0)],i%2?col:trim);
     }
   }
-  function door(x,y,w,h,v){
+  function door(x,y,w,h,v,finish=0x835038){
     plane(x-w,x+w,v,y,y+h,iron);
     for(const side of [-1,1]){
       const a=x+side*w*.49;
-      plane(a-w*.42,a+w*.42,v+.015,y+.1,y+h-.09,0x835038);
+      plane(a-w*.42,a+w*.42,v+.015,y+.1,y+h-.09,finish);
       plane(a-w*.33,a+w*.33,v+.03,y+.55,y+h-.2,0x405661);
       plane(x+side*.12-.024,x+side*.12+.024,v+.045,y+.85,y+1.23,0xe6bf6d);
     }

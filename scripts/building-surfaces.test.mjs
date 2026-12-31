@@ -1,3 +1,4 @@
+import { paneUV } from '../src/heritage-glass.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ShaderLib, RGFormat } from 'three';
@@ -55,4 +56,31 @@ test('night seeds round-trip every wall layer and storefront in one byte', () =>
   kitMaterial(null).onBeforeCompile(shader);
   assert.ok(shader.vertexShader.includes(`mod(kitTile, ${count}.0)`));
   assert.ok(shader.vertexShader.includes(`floor(kitTile / ${count}.0)`));
+});
+
+test('heritage glass shares the trim layer without reflecting on lamps or cornices',()=>{
+  const {surface,colour,size}=makeTextureData();
+  for(const x of [0,size-1])for(const y of [0,size-1]){
+    const i=(T.plain*size+y)*size+x;
+    assert.deepEqual([...surface.slice(i*2,i*2+2)],[0,255]);
+    assert.deepEqual([...colour.slice(i*4,i*4+4)],[251,251,251,255]);
+  }
+  const {vertexShader,fragmentShader}=ShaderLib.lambert;
+  const shader={vertexShader,fragmentShader,uniforms:{}};
+  kitMaterial(null).onBeforeCompile(shader);
+  assert.ok(shader.vertexShader.includes(`if (kitTile == ${T.plain}.0 || kitTile == 255.0) vKitUv = vec2(0.0)`));
+  const cells=new Set();
+  for(let n=0;n<6;n++){
+    const samples=[];
+    let reflective=false;
+    for(let y=1;y<10;y++)for(let x=1;x<10;x++){
+      const [u,v]=paneUV(n,x/10,y/10);
+      const i=(T.plain*size+Math.floor(v*size))*size+Math.floor(u*size);
+      samples.push(colour[i*4]);
+      reflective ||= surface[i*2]>0;
+    }
+    assert.ok(reflective);
+    cells.add(samples.join(','));
+  }
+  assert.equal(cells.size,6);
 });

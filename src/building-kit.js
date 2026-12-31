@@ -1,3 +1,4 @@
+import {paintGlazing} from './heritage-glass.js';
 import { sections, upperStoreys, parapet } from './upper-storeys.js';
 import { shopfronts, roofPlant, roofSeat } from './shopfront.js';
 // The building kit: a handful of wall and roof pieces drawn once (small repeating textures in
@@ -222,10 +223,11 @@ export function makeTextureData() {
     return [s, s, s, 1];
   });
 
-  // plain paint (cornices)
-  paint(data, T.plain, (u, v, i, j) => {
-    const s = 0.97 + 0.03 * noise[j * S + i];
-    return [s, s, s, 1];
+  // Plain trim and lamps use a neutral swatch at UV zero. The previously
+  // unused seeded variants of this layer can address six glass cells.
+  paint(data, T.plain, (u,v,i,j) => {
+    if ((i<2||i>=S-2)&&(j<2||j>=S-2))return [.985,.985,.985,1];
+    return paintGlazing(u,v);
   });
   // cedar shakes: short staggered shingles in rows, weathered unevenly; window with white trim
   paint(data, T.shake, (u, v, i, j) => {
@@ -293,7 +295,7 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
       sharedDouble = kitMaterial(renderer).clone();
       sharedDouble.side = THREE.DoubleSide;
       sharedDouble.onBeforeCompile = shared.onBeforeCompile;
-      sharedDouble.customProgramCacheKey = () => 'building-kit-3-double';
+      sharedDouble.customProgramCacheKey = () => 'building-kit-4-double';
     }
     return sharedDouble;
   }
@@ -322,7 +324,7 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec2 kitUv;\nattribute float kitTile;\nvarying vec2 vKitUv;\nflat varying float vKitTile;\nflat varying float vKitSeed;')
       // Match windowTile's stride, including storefront glass.
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvKitUv = kitUv;\nvKitTile = mod(kitTile, ${N_LAYERS}.0);\nvKitSeed = floor(kitTile / ${N_LAYERS}.0) * 131.0 + foot * 0.1;\nif (kitTile == ${LAMP_TILE}.0) { vKitTile = ${T.plain}.0; vKitSeed = -10000.; }`);
+      .replace('#include <begin_vertex>', `#include <begin_vertex>\nvKitUv = kitUv;\nvKitTile = mod(kitTile, ${N_LAYERS}.0);\nvKitSeed = floor(kitTile / ${N_LAYERS}.0) * 131.0 + foot * 0.1;\nif (kitTile == ${T.plain}.0 || kitTile == ${LAMP_TILE}.0) vKitUv = vec2(0.0);\nif (kitTile == ${LAMP_TILE}.0) { vKitTile = ${T.plain}.0; vKitSeed = -10000.; }`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray kitTex, kitSurface;\nvarying vec2 vKitUv;\nflat varying float vKitTile;\nflat varying float vKitSeed;\nuniform float lightsOn, litHome, litWork, glowSat;\nuniform vec3 glowGain;\n${glowGLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -365,7 +367,7 @@ export function kitMaterial(renderer, { doubleSided = false } = {}) {
         }
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'building-kit-3';
+  mat.customProgramCacheKey = () => 'building-kit-4';
   buildingLook(mat); // softer colours, shade at the wall foot (src/look.js)
   shared = mat;
   return mat;

@@ -28,3 +28,9 @@ diff -u src/prince-william.json /tmp/prince-william.json
 The image pass finds low-chroma openings against red masonry, estimates widths and positions in 200 horizontal units and samples the median red brick colour. It rejects mismatched counts or clipped openings. A reviewed borrow uses zero-based row indices and is recorded in the generated data. This method requires manual review for occlusions, strongly oblique views, non-brick walls and colour casts. It does not identify tenants or infer absolute heights from photos.
 
 4. Associate the generated profiles with the wall runs in the block. Render from both directions and compare grade, storeys and party walls. Run npm test with the full map and npm run build. The browser loads the compact profiles only. Geometry uses the existing shared material, texture array and building detail distance.
+
+### Shop windows and upper floors
+
+The optional `displays` list cycles through the W bays only, skipping doors. Choose `gallery`, `shelves` or `lights`. These are illustrative interiors. The upper sash, blind and curtain choices are deterministic variations by address, floor and opening. Reflected shapes are painted into the glass and the shared shader adds a view-dependent sky highlight.
+
+Six cells share the existing plain paint layer. Reserve nonzero seeds of that layer for glazing. Unseeded trim and the lamp sentinel use its neutral corner swatch, replacing the slight noise on plain paint. No street photographs or additional material passes are needed at runtime.
