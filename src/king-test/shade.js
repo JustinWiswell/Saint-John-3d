@@ -6,12 +6,13 @@ import * as THREE from 'three';
 export const shared = {
   uLight: { value: null }, uLightDir: { value: null },
   uGridMin: { value: new THREE.Vector3() }, uGridSize: { value: new THREE.Vector3(1, 1, 1) },
-  uEnv: { value: null }, uNoise: { value: null }, uTime: { value: 0 },
+  uEnv: { value: null }, uNoise: { value: null }, uTime: { value: 0 }, uGround: { value: null },
 };
 
 export const COMMON = /* glsl */`
 uniform sampler3D uLight, uLightDir; uniform vec3 uGridMin, uGridSize;
-uniform samplerCube uEnv; uniform sampler2D uNoise; uniform float uTime;
+uniform samplerCube uEnv; uniform sampler2D uNoise,uGround; uniform float uTime;
+float ground(float x){return texture2D(uGround,vec2(((x+320.)/660.*255.+.5)/256.,.5)).r;}
 const vec3 ZENITH=vec3(.080,.098,.205), WEST=vec3(.80,.32,.15), EAST=vec3(.15,.13,.22);
 float hash(float n){return fract(sin(n*91.345)*47453.5453);}
 float hash2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -22,10 +23,11 @@ vec3 skyLight(vec3 n){
   return mix(vec3(.10,.075,.075),mix(rim*.62,ZENITH*1.75+rim*.20,up*up),smoothstep(.0,.75,up));
 }
 void lamps(vec3 p,out vec3 sum,out vec3 dir,out float sky){
-  vec3 q=clamp((p-uGridMin)/uGridSize,.0,1.);
+  float z=p.z-1., m=abs(z); // same spacing as light.js
+  vec3 q=clamp(vec3((p.x-uGridMin.x)/uGridSize.x,(p.y-ground(p.x)-uGridMin.y)/uGridSize.y,.5+.5*sign(z)*m/(m+40.)*(106./66.)),.0,1.);
   vec4 a=texture(uLight,q); vec4 b=texture(uLightDir,q);
   vec3 edge=smoothstep(vec3(0.),vec3(.03),q)*smoothstep(vec3(0.),vec3(.03),1.-q);
-  sum=a.rgb*edge.x; dir=b.xyz/max(dot(a.rgb,vec3(.3333)),1e-4); sky=a.a;
+  sum=a.rgb*edge.x*edge.z*smoothstep(1.,.9,q.y); dir=b.xyz/max(dot(a.rgb,vec3(.3333)),1e-4); sky=a.a;
 }
 vec3 fogColour(vec3 v){
   float w=max(v.x*.5+.5,0.);
@@ -40,11 +42,11 @@ vec3 haze(vec3 c,vec3 p){
 // what a shiny surface sees: the facades either side of the street, or the sky above them
 vec3 streetMirror(vec3 p,vec3 r,float blur){
   vec3 sky=textureLod(uEnv,r,blur*7.).rgb;
-  float side=r.z<0.?-13.1:18.9, t=(side-p.z)/(abs(r.z)<1e-3?1e-3:r.z);
+  float side=r.z<0.?-13.1:(p.x<0.?16.2:18.9), t=(side-p.z)/(abs(r.z)<1e-3?1e-3:r.z);
   float y=p.y+r.y*t, x=p.x+r.x*t;
-  float street=21.-.082*clamp(x,-60.,150.);
+  float street=ground(x);
   float top=street+(r.z<0.?19.5:16.5);
-  float wall=(1.-smoothstep(top-1.-blur*6.,top+blur*6.,y))*(1.-smoothstep(110.,420.,x));
+  float wall=(1.-smoothstep(top-1.-blur*6.,top+blur*6.,y))*(1.-smoothstep(110.,420.,x))*smoothstep(-230.,-120.,x)*smoothstep(-152.,-124.,p.x)*(1.-smoothstep(122.,160.,p.x)); // no facing fronts at the squares
   vec2 cell=vec2(floor(x/2.6),floor((y-street)/3.8));
   vec2 f=vec2(fract(x/2.6),fract((y-street)/3.8));
   float pane=smoothstep(.22,.3,f.x)*smoothstep(.78,.7,f.x)*smoothstep(.2,.28,f.y)*smoothstep(.82,.75,f.y);
@@ -98,11 +100,15 @@ void main(){
   #endif
   #ifdef ROAD
     // worn wheel tracks, oil down the middle of each lane, damp patches that pick up the sky
-    float lane=abs(abs(vP.z)-2.35);
+    float lane=vP.x>-134.&&vP.x<146.?abs(abs(vP.z)-2.35):1.;
     c*=1.-.22*smoothstep(.5,.0,lane)*(.5+broad.g);
     c*=1.+.20*smoothstep(.35,.0,abs(lane-.85));
     float damp=smoothstep(.50,.72,broad.b+.25*texture2D(uNoise,uv/5.3).r-.10);
     rough=mix(rough,.30,damp*.8); c*=1.-.38*damp;
+  #endif
+  #ifdef GRASS
+    vec4 blades=texture2D(uNoise,uv*vec2(1.9,2.3)), patchy=texture2D(uNoise,uv/3.1);
+    c*=(.35+1.3*blades.r)*(.6+.8*patchy.g); c=mix(c,c*vec3(1.9,1.25,.8),smoothstep(.5,.75,patchy.b)*.5);
   #endif
   #ifdef FACADE
     // soot and rain streaks
@@ -110,7 +116,7 @@ void main(){
     c*=1.-.30*smoothstep(.5,.80,drip)*(.35+.65*broad.r); c*=.80+.40*texture2D(uNoise,uv/9.7+.31).b;
   #endif
   vec3 sum,dir; float sky; lamps(vP+n*.35,sum,dir,sky);
-  sky=mix(sky,1.,smoothstep(18.,40.,vP.y)*.4);
+  sky=mix(sky,1.,smoothstep(4.,26.,vP.y-ground(vP.x))*.4);
   float face=max(0.,.22+.78*dot(n,dir));
   vec3 e=skyLight(n)*sky*ao+sum*face*mix(1.,ao,.65);
   vec3 col=c*e;
@@ -277,7 +283,7 @@ export function farMaterial() {
         vec3 n=normalize(vN); float s=floor(vW.z+.5);
         vec3 brick=mix(vec3(.21,.095,.065),mix(vec3(.30,.26,.21),vec3(.20,.18,.18),step(.75,hash(s+2.))),step(.45,hash(s)));
         vec3 sum,dir; float sky; lamps(vP,sum,dir,sky);
-        float inside=step(-38.,vP.x)*step(vP.x,168.)*step(abs(vP.z),24.);
+        float inside=step(-288.,vP.x)*step(vP.x,330.)*step(abs(vP.z),62.);
         sky=mix(.55+.45*smoothstep(0.,22.,vW.y),sky,inside);
         vec3 c=brick*(skyLight(n)*sky+sum*inside*max(0.,.3+.7*dot(n,dir)));
         if(abs(n.y)<.5){

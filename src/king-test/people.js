@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { COMMON, shared } from './shade.js';
-import { surface, SOUTH, rng } from './layout.js';
+import { surface, rng } from './layout.js';
 
 const VERT = `#include <common>
 #include <skinning_pars_vertex>
@@ -25,7 +25,14 @@ export async function loadPeople(base, loader) {
   const spots = [ // lane n, start, direction (0 = standing), partner offset
     [-10.4, 12, 1], [-10.9, 13.1, 1], [-9.8, 41, -1], [-11.2, 27, 1], [-10.2, 84, -1], [-10.9, 84.4, -1], [-11, 110, 1], [12.5, 20, 1], [13.2, 20.5, 1], [11.6, 52, -1], [13.6, 74, 1], [14.6, 97, -1], [12.2, 112, 1], [12.9, 36, -1],
     [-9.9, 29, 0, 0], [-10.0, 30.3, 0, Math.PI], [12.2, 45, 0, .4], [13.0, 46.1, 0, 3.4], [-10.2, 60, 1],
+    // Charlotte to Germain
+    [-10.6, -30, 1], [-10.0, -31, 1], [-11.2, -70, -1], [-10.3, -112, 1], [12.6, -48, -1], [11.8, -24, 1], [13.4, -90, 1], [12.8, -91, 1], [-9.8, -84, 0, 2.6], [-9.0, -83.2, 0, -.5],
+    // King's Square and the slip
+    [3.6, -170, 1], [2.6, -190, -1], [-.6, -160, -1], [3.2, -250, 1], [-7.6, -204, 0, .8], [-8.4, -203, 0, 3.6],
+    [-16.4, 215, 1], [-15.6, 216, 1], [18.6, 262, -1], [19.4, 236, 1], [6.0, 290, -1], [21, 300, 1], [-2, 319.4, 0, Math.PI / 2], [-3.1, 319.6, 0, 1.3],
   ];
+  // each stretch people walk along before looping back: [from, to]
+  const reach = (u, n) => (u < -145 ? (u < -209.6 ? [-268, -221] : [-198, -150]) : u < -5 ? [-131, -7] : u > 195 ? [204, 317] : n > 0 ? [8, 130] : u < 62 ? [5.5, 60] : [73, 131]);
   const mats = new Map();
   spots.forEach(([n, u, dir, face], i) => {
     const file = files[i % files.length], root = clone(file.scene), holder = new THREE.Group(); holder.add(root); const uFoot = { value: 0 };
@@ -50,20 +57,21 @@ export async function loadPeople(base, loader) {
   const T = new THREE.Quaternion();
   const swing = (p, k, a, axis = 'x') => { const d = p.drive[k]; if (d) d.b.quaternion.copy(T.setFromAxisAngle(d[axis], a)).multiply(d.q); };
   const pos = new Float32Array(people.length * 3);
-  function update(t) {
+  function update(t, eye) {
     people.forEach((p, i) => {
       let u = p.u, n = p.n;
+      if (p.dir) { const [lo, hi] = reach(p.u, n), span = hi - lo; u = lo + (((p.u - lo + p.dir * p.v * t) % span) + span) % span; }
+      const y = surface(u, n); pos.set([u, y, n], i * 3); p.holder.visible = !eye || Math.abs(eye.x - u) < 110; if (!p.holder.visible) return; // far off: nothing to draw or bend
       if (p.dir) {
-        const lo = n < 0 ? (p.u < 62 ? 5.5 : 73) : 8, hi = n < 0 ? (p.u < 62 ? 60 : 131) : 130, span = hi - lo; u = lo + (((p.u - lo + p.dir * p.v * t) % span) + span) % span;
         const w = p.v * t / (.76) * Math.PI + p.ph, sn = Math.sin(w), cs = Math.cos(w);
         for (const [L, k] of [['L', 1], ['R', -1]]) { const a = sn * k, lift = Math.max(0, cs * k); swing(p, `${L}_Thigh`, -(a * .42 + .06)); swing(p, `${L}_Calf`, .12 + lift * .95 * (1 - Math.max(0, a) * .35)); swing(p, `${L}_Foot`, -a * .14 + lift * .12); swing(p, `${L}_UpperArm`, a * .34); swing(p, `${L}_Forearm`, -.22 - Math.max(0, -a) * .22); }
         swing(p, 'Spine1', sn * .07, 'y'); swing(p, 'Head', -sn * .05, 'y'); p.root.position.y = p.y0 - .022 + .022 * Math.abs(cs); p.holder.rotation.y = p.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
       } else { const w = t * .9 + p.ph; swing(p, 'Spine1', Math.sin(w * .6) * .05, 'y'); swing(p, 'Head', Math.sin(w * .43) * .22, 'y'); swing(p, 'R_UpperArm', -.12 - .1 * Math.sin(w * 1.3)); swing(p, 'R_Forearm', -.85 - .22 * Math.sin(w * 1.7)); p.holder.rotation.y = Math.PI / 2 - p.face; }
-      const y = surface(u, n); p.holder.position.set(u, y, n); p.uFoot.value = y; pos.set([u, y, n], i * 3);
+      p.holder.position.set(u, y, n); p.uFoot.value = y;
     });
   }
   const shadow = new THREE.InstancedMesh(new THREE.PlaneGeometry(.95, .95).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, vertexShader: 'varying vec2 vU; void main(){vU=uv;gl_Position=projectionMatrix*viewMatrix*instanceMatrix*vec4(position,1.);}', fragmentShader: 'varying vec2 vU; void main(){float d=length(vU-.5)*2.;gl_FragColor=vec4(0.,0.,0.,.62*pow(max(0.,1.-d),1.4));}' }), people.length); shadow.frustumCulled = false; shadow.renderOrder = 2;
   const M = new THREE.Matrix4(), E = new THREE.Euler(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), O = new THREE.Vector3(1, 1, 1);
-  const tick = (t) => { update(t); for (let i = 0; i < people.length; i++) { E.set(0, 0, -.083); M.compose(P.set(pos[i * 3], pos[i * 3 + 1] + .03, pos[i * 3 + 2]), Q.setFromEuler(E), O); shadow.setMatrixAt(i, M); } shadow.instanceMatrix.needsUpdate = true; };
-  tick(0); void SOUTH; return { group: [group, shadow], update: tick };
+  const tick = (t, eye) => { update(t, eye); for (let i = 0; i < people.length; i++) { E.set(0, 0, -.083); M.compose(P.set(pos[i * 3], pos[i * 3 + 1] + .03, pos[i * 3 + 2]), Q.setFromEuler(E), O); shadow.setMatrixAt(i, M); } shadow.instanceMatrix.needsUpdate = true; };
+  tick(0); return { group: [group, shadow], update: tick };
 }

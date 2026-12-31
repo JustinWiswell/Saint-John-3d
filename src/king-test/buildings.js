@@ -2,19 +2,21 @@
 // lot lines. Storeys, materials, arches, columns and cornices follow the Canadian Register of
 // Historic Places entries for 2, 20, 22, 28-32, 36-38 and 40 King Street. Window counts, colours,
 // shop displays and everything the register doesn't mention are estimates.
-import { Mesher, Wall, lin } from './mesher.js';
+import { Wall, lin } from './mesher.js';
+import { buildUphill } from './uphill.js';
+import { buildMerchants, buildSlip } from './slipside.js';
 import { height, SOUTH, NORTH, WALK, rng } from './layout.js';
 
 const sand = [1.0, .93, .82], pale = [1.18, 1.14, 1.06], brown = [.74, .60, .47];
 const red = [1, .92, .9], dark = [.62, .55, .55], buff = [1.35, 1.35, 1.2], iron = lin(0x23262a), green = lin(0x1f3b31), cream = lin(0xd9ccb0), wine = lin(0x4a1a1c), navy = lin(0x1c2a3f), black = lin(0x141414), slate = lin(0x3d3e44);
 const WARM = [1, .66, .34];
 
-export function buildBlock(lights) {
-  const m = new Mesher(); let seed = 11;
+export function buildBlock(m, lights) {
+  let seed = 11; const beacons = [];
   const rand = rng(77);
   const signs = [];
 
-  function shopLight(wall, x, y, d, power, c = WARM) { const p = wall.at(x, y, d); lights.push({ x: p[0], y: p[1], z: p[2], power, c, nz: wall.out[1], soft: 1.6 }); }
+  function shopLight(wall, x, y, d, power, c = WARM) { const p = wall.at(x, y, d); lights.push({ x: p[0], y: p[1], z: p[2], power, c, nz: wall.out[1], nx: wall.out[0], soft: 1.6 }); }
 
   /** Upper floors: rows of windows. rows: [{ y0, y1, s, t, arch, wide }] with y from the street up. */
   function upper(w, x0, x1, bays, rows, o) {
@@ -73,9 +75,7 @@ export function buildBlock(lights) {
     if (zone) for (const [p, q, s] of [[L, dl, 1], [R, dr, -1]]) {
       const n = [w.out[0] * (q - p) * s + w.dir[0] * rec * s, 0, w.out[1] * (q - p) * s + w.dir[1] * rec * s];
       m.quad('paint', w.at(p, low, -deep), w.at(q, low, back), w.at(q, base, back), w.at(p, base, -deep), col, n, .6);
-      const s0 = m.set('glass'); const k0 = s0.p.length;
       m.glass(w.at(p, base, -deep), w.at(q, base, back), w.at(q, head + .2, back), w.at(p, head + .2, -deep), n, [[1, base - room.y, 4, room.h], [2, base - room.y, 4, room.h], [2, head + .2 - room.y, 4, room.h], [1, head + .2 - room.y, 4, room.h]], [1, kind[1], 4]);
-      void k0;
     }
     // floor of the entry, ceiling with a lamp, door
     m.quad('walk', w.at(L, floor, 0), w.at(R, floor, 0), w.at(R, floor, back), w.at(L, floor, back), [.8, .8, .8], [0, 1, 0], [.8, .8, .5, .5]);
@@ -219,14 +219,8 @@ export function buildBlock(lights) {
     shell(72.6, 94, -46, SOUTH, top + .4, 'brick', [.92, .8, .8], y, [{ side: 'e', open: true, from: y, floors: 3, bay: 3.3, trim: [.8, .5, .42], cornice: lin(0x4c5a52) }]);
     const cs = new Wall(m, [72.6, -46], [0, 1], [-1, 0], 32.9); for (let i = 0; i < 6; i++) shop(cs, 1 + i * 5.3, 6.1 + i * 5.3, y, { col: i % 2 ? iron : green, trim: lin(0x9a8f7c) });
   }
-  // ---- between 20 and 2 King: later office infill, kept plain
-  {
-    const w = south(94, 112), L = w.length, y = height(94) + 5.2;
-    for (let i = 0; i < 3; i++) shop(w, L * i / 3, L * (i + 1) / 3, y, { col: [.10, .10, .11], sign: lin(0x2b2f36), trim: lin(0x77736b), frame: black, pier: .35, base: .25, head: 3.5 });
-    upper(w, 0, L, 6, floors(y, [{ h: 3.7, glass: 2.0, arch: 'flat', wide: .72, bars: 1 }, { h: 3.7, glass: 2.0, arch: 'flat', wide: .72, bars: 1 }, { h: 3.7, glass: 2.0, arch: 'flat', wide: .72, bars: 1 }]), { mat: 'brick', col: buff, trim: pale, frame: black });
-    const top = y + 11.1; w.moulding('stone', 0, L, top - .1, [[0, 0], [.2, .1], [.25, .5], [.35, .6], [0, .7]], pale);
-    shell(94, 112, -46, SOUTH, top + .5, 'brick', buff, y);
-  }
+  const kit = { m, lights, signs, beacons, upper, shop, awning, cornice, shell, floors, south, shopLight, streetAt, seedOf: () => ++seed };
+  buildMerchants(kit); // 12-18 King
   // ---- 2 King, the Domville Building: Second Empire sandstone, Doric below Corinthian, each storey shorter
   {
     const w = south(112, 131.6), L = w.length, f = height(112) + .5, low = height(131.6) - .5, tiers = [5.3, 4.5, 3.7]; let y = f;
@@ -303,6 +297,7 @@ export function buildBlock(lights) {
     const lob = new Wall(m, [94, 24.5], [1, 0], [0, -1], 36.8), ly = height(112) + .2, lk = 12, lw = 36.8 / lk;
     for (let k = 0; k < lk; k++) { m.glass(lob.at(lw * k, ly - .3), lob.at(lw * (k + 1), ly - .3), lob.at(lw * (k + 1), ly + 5), lob.at(lw * k, ly + 5), lob.O, [[lw * k, 0, 36.8, 5.2], [lw * (k + 1), 0, 36.8, 5.2], [lw * (k + 1), 5, 36.8, 5.2], [lw * k, 5, 36.8, 5.2]], [1, 31.7, 10]); lob.block('metal', lw * k - .06, lw * k + .06, ly - .3, ly + 5, 0, .2, iron); }
     lob.block('cast', -.5, 37.3, ly + 5, ly + 7.2, -.2, 1.2, pale); m.quad('roof', [94, ly + 7.2, 24], [131, ly + 7.2, 24], [131, ly + 7.2, 47], [94, ly + 7.2, 47], slate, [0, 1, 0]);
+    const end = new Wall(m, [130.9, 24.5], [0, 1], [1, 0], 22.5); end.panel('cast', 0, 22.5, ly - 4, ly + 7.2, 0, pale); m.quad('walk', [131.6, height(131.6) + WALK, NORTH], [135.7, height(135.7) + WALK, NORTH], [135.7, height(135.7) + WALK, 62], [131, height(131.6) + WALK, 62], [1, 1, 1], [0, 1, 0]);
     for (const x of [6, 18, 30]) shopLight(lob, x, ly + 2.4, .4, 9, [1, .84, .64]);
     const sideW = new Wall(m, [89, NORTH], [0, 1], [1, 0], 30); sideW.panel('cast', 0, 30, 5, deck, .01, pale);
   }
@@ -321,5 +316,6 @@ export function buildBlock(lights) {
     }
     m.quad('roof', [u0, y1, z0], [u1, y1, z0], [u1, y1, z1], [u0, y1, z1], slate, [0, 1, 0]);
   }
-  return { mesher: m, signs };
+  buildUphill(kit); buildSlip(kit);
+  return { signs, beacons };
 }

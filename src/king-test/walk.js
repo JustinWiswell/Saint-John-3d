@@ -1,10 +1,11 @@
 // Looking and walking by touch, mouse or keys, three set views, and a slow hands-free stroll.
 import * as THREE from 'three';
-import { surface, onCross, SOUTH, NORTH } from './layout.js';
+import { surface, keepIn } from './layout.js';
 
 const EYE = 1.68;
 export const VIEWS = {
   street: { x: 6, z: -1.1, eye: 1.55, yaw: 0, pitch: .075 }, walk: { x: 17, z: -10.7, eye: 1.68, yaw: .20, pitch: .06 }, above: { x: -21, z: 2.5, eye: 15, yaw: .0, pitch: -.13 },
+  square: { x: -187, z: 5.8, eye: 1.68, yaw: 3.0, pitch: .10, still: true }, charlotte: { x: -128, z: -1.1, eye: 1.6, yaw: 0, pitch: .05 }, slip: { x: 236, z: 2, eye: 1.68, yaw: .10, pitch: .05, far: 70 },
 };
 export class Walk {
   constructor(camera, el, pad) {
@@ -24,10 +25,9 @@ export class Walk {
   update(dt) {
     const p = this.pos; let [sx, sy] = this.move; const k = this.keys; if (k.has('KeyW') || k.has('ArrowUp')) sy = 1; if (k.has('KeyS') || k.has('ArrowDown')) sy = -1; if (k.has('KeyA') || k.has('ArrowLeft')) sx = -1; if (k.has('KeyD') || k.has('ArrowRight')) sx = 1;
     const v = VIEWS[this.name];
-    if (this.stroll) { this.t += dt; const far = this.name === 'above' ? 60 : 105, s = (1 - Math.cos(Math.min(this.t * .012, 1) * Math.PI)) / 2; p.x = v.x + far * s; this.yaw = v.yaw + Math.sin(this.t * .09) * .13; this.pitch = v.pitch + Math.sin(this.t * .07) * .02; if (this.t > 86) this.go(this.name); }
+    if (this.stroll) { this.t += dt; const far = v.still ? 0 : v.far ?? (this.name === 'above' ? 60 : 105), s = (1 - Math.cos(Math.min(this.t * .012, 1) * Math.PI)) / 2; p.x = v.x + far * s; this.yaw = v.yaw + Math.sin(this.t * .09) * .13; this.pitch = v.pitch + Math.sin(this.t * .07) * .02; if (this.t > 86) this.go(this.name); }
     else if (sx || sy) {
-      const f = 4.2 * dt * (this.eye > 5 ? 2.4 : 1), c = Math.cos(this.yaw), s = Math.sin(this.yaw); const x = p.x + (c * sy + s * sx) * f, z = p.z + (-s * sy + c * sx) * f; p.x = Math.max(-45, Math.min(172, x));
-      const lo = onCross(p.x, -1) ? -40 : SOUTH + .7, hi = onCross(p.x, 1) ? 40 : NORTH - .9; p.z = Math.max(lo, Math.min(hi, z));
+      const f = 4.2 * dt * (this.eye > 5 ? 2.4 : 1), c = Math.cos(this.yaw), s = Math.sin(this.yaw); const x = p.x + (c * sy + s * sx) * f, z = p.z + (-s * sy + c * sx) * f; [p.x, p.z] = keepIn(x, z);
     }
     const g = surface(p.x, p.z) + this.eye; p.y += (g - p.y) * Math.min(1, dt * 9 + (this.t === 0 ? 1 : 0));
     this.c.position.copy(p); const c = Math.cos(this.pitch); this.c.lookAt(p.x + Math.cos(this.yaw) * c, p.y + Math.sin(this.pitch), p.z - Math.sin(this.yaw) * c); this.c.updateMatrixWorld();

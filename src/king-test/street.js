@@ -1,97 +1,108 @@
 // Road, curbs, sidewalks, lamps, benches, planters, parked and moving cars' spots, fallen leaves.
 import * as THREE from 'three';
 import { lin } from './mesher.js';
-import { height, curb, surface, onCross, SOUTH, NORTH, WALK, CROSS, rng } from './layout.js';
+import { height, curb, crown, island, surface, onCross, south, north, NORTH, WALK, CROSS, rng } from './layout.js';
+import { buildPlaces } from './places.js';
 
 const black = lin(0x15171a), white = [.95, .93, .88];
-export function buildStreet(m, lights) {
+/** m: heavy pieces, fine: small things drawn only close by; both pick the section for a spot along the street. */
+export function buildStreet(m, fine, lights) {
   const rand = rng(5);
-  const U0 = -75, U1 = 300, step = 1.5;
+  const U0 = -146, U1 = 184, step = 1.5;
   const strip = (mat, u, v, n0, n1, m0, m1, lift, col, shade = 1, cuts = 1) => { // between u and v, from n0..n1 (at u) and m0..m1 (at v)
     for (let i = 0; i < cuts; i++) {
       const a = i / cuts, b = (i + 1) / cuts, p = (x, n, k) => [x, lift(x, n) + k * 0, n]; const L = (s, t, q) => s + (t - s) * q;
       m.quad(mat, p(u, L(n0, n1, a), 0), p(v, L(m0, m1, a), 0), p(v, L(m0, m1, b), 0), p(u, L(n0, n1, b), 0), col, [0, 1, 0], shade);
     }
   };
-  const roadY = (u, n) => height(u) + .1 * Math.max(0, 1 - (n / 7.4) ** 2), walkY = (u) => height(u) + WALK;
+  const roadY = (u, n) => height(u) + crown(u, n), walkY = (u) => height(u) + WALK;
   for (let u = U0; u < U1; u += step) {
-    const v = u + step, c = curb(u), d = curb(v), mid = u + step / 2;
-    strip('asphalt', u, v, -c, c, -d, d, roadY, [1, 1, 1], 1, 6);
+    const v = u + step, mid = u + step / 2;
+    strip('asphalt', u, v, -curb(u, -1), curb(u), -curb(v, -1), curb(v), roadY, [1, 1, 1], 1, 6);
     for (const side of [-1, 1]) {
-      const line = side < 0 ? (u > 143 ? -44 : SOUTH) : NORTH + (u > 88 && u < 131.6 ? 6 : 0) + (u > 143 ? 24 : 0), x = onCross(mid, side);
+      const line = side < 0 ? south(mid) : north(mid), x = onCross(mid, side), c = curb(u, side), d = curb(v, side);
       if (x) continue;
       const k = .16, band = 2.3; const s = side;
       m.quad('stone', [u, height(u) - .05, s * c], [v, height(v) - .05, s * d], [v, walkY(v), s * d], [u, walkY(u), s * c], [.85, .87, .9], [0, 0, -s], [.6, .6, 1, 1]);
       strip('stone', u, v, s * c, s * (c + k), s * d, s * (d + k), walkY, [.82, .84, .87]);
       strip('paver', u, v, s * (c + k), s * (c + band), s * (d + k), s * (d + band), walkY, [1, 1, 1]);
-      strip('walk', u, v, s * (c + band), line, s * (d + band), line, walkY, [1, 1, 1], 1, 3);
+      strip('walk', u, v, s * (c + band), line, s * (d + band), line, walkY, [1, 1, 1], 1, Math.abs(line) > 30 ? 8 : 3);
+    }
+    const i = island(u) || [.6, .6], j = island(v) || [.6, .6]; if (i[1] - i[0] + j[1] - j[0] > .1) { // the island below Prince William
+      strip('paver', u, v, i[0], i[1], j[0], j[1], walkY, [1, 1, 1], 1, 3);
+      for (const e of [0, 1]) m.quad('stone', [u, height(u) - .05, i[e]], [v, height(v) - .05, j[e]], [v, walkY(v), j[e]], [u, walkY(u), i[e]], [.85, .87, .9], [0, 0, e ? 1 : -1], [.6, .6, 1, 1]);
     }
   }
   // cross streets with their own walks
-  for (const q of CROSS) for (const s of q.sides) for (let a = 4.5; a < 150; a += 4) {
+  for (const q of CROSS) for (const s of q.sides) for (let a = 4.5; a < (q.u > 180 && s > 0 ? 12 : 150); a += 4) {
     const h = q.half; const f = (n) => height(q.u) + (Math.abs(n) > 24 ? 0 : 0), z0 = s * a, z1 = s * (a + 4);
     for (let i = 0; i < 4; i++) { const x0 = q.u - h - .8 + 2 * (h + .8) * i / 4, x1 = q.u - h - .8 + 2 * (h + .8) * (i + 1) / 4; const y = (x, n) => height(x) * Math.max(0, 1 - (Math.abs(n) - 7) / 14) + f(n) * Math.min(1, (Math.abs(n) - 7) / 14); m.quad('asphalt', [x0, y(x0, z0), z0], [x1, y(x1, z0), z0], [x1, y(x1, z1), z1], [x0, y(x0, z1), z1], [1, 1, 1], [0, 1, 0]); }
-    if (a > 12.5) for (const e of [-1, 1]) { const x0 = q.u + e * h, x1 = q.u + e * (h + 2.6), y = height(q.u) + WALK; if (a < 24) continue; m.quad('walk', [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], [1, 1, 1], [0, 1, 0]); m.quad('stone', [x0, y - .2, z0], [x0, y - .2, z1], [x0, y, z1], [x0, y, z0], [.8, .8, .8], [-e, 0, 0]); }
+    if (a > 12.5) for (const e of [-1, 1]) { const x0 = q.u + e * h, x1 = q.u + e * (h + 2.6), y = height(q.u) + WALK; if (a < 24 || q.u > 180 || (q.u < -100 && (e < 0 || a < 60))) continue; m.quad('walk', [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], [1, 1, 1], [0, 1, 0]); m.quad('stone', [x0, y - .2, z0], [x0, y - .2, z1], [x0, y, z1], [x0, y, z0], [.8, .8, .8], [-e, 0, 0]); }
     if (a < 13) for (const e of [-1, 1]) { const x0 = q.u + e * h; m.quad('stone', [x0, height(x0) - .1, z0], [x0, height(x0) - .1, z1], [x0, walkY(x0), z1], [x0, walkY(x0), z0], [.8, .8, .8], [-e, 0, 0]); }
   }
   // painted lines, laid just over the road
   const mark = (u0, u1, n0, n1, col) => { for (let u = u0; u < u1 - .01; u += 1) { const v = Math.min(u1, u + 1); m.quad('mark', [u, roadY(u, n0) + .012, n0], [v, roadY(v, n0) + .012, n0], [v, roadY(v, n1) + .012, n1], [u, roadY(u, n1) + .012, n1], col, [0, 1, 0], .7 + .3 * rand()); } };
   const yellow = lin(0xd9a520).map((x) => x * .8), paint = white.map((x) => x * .72);
-  for (const [a, b] of [[-70, -10], [10, 56], [76, 129], [152, 235]]) { mark(a, b, -.16, -.05, yellow); mark(a, b, .05, .16, yellow); }
-  for (const [u, dir] of [[7.2, 1], [-7.2, 1], [59, 1], [73, 1], [132.4, 1], [147.6, 1]]) for (let n = -4.3; n < 4.4; n += .95) mark(u - 1.3 * dir, u + 1.3 * dir, n - .24, n + .24, paint);
+  for (const [a, b] of [[-131, -10], [10, 56], [76, 129]]) { mark(a, b, -.16, -.05, yellow); mark(a, b, .05, .16, yellow); }
+  for (const [u, dir] of [[-131.2, 1], [7.2, 1], [-7.2, 1], [59, 1], [73, 1], [132.4, 1], [147.6, 1]]) for (let n = -4.3; n < 4.4; n += .95) mark(u - 1.3 * dir, u + 1.3 * dir, n - .24, n + .24, paint);
   mark(10.2, 10.6, -4.4, -.3, paint); mark(128.2, 128.6, .3, 4.4, paint);
-  for (const [a, b] of [[16, 50], [82, 123]]) for (const s of [-1, 1]) for (let u = a; u <= b; u += 6.6) mark(u - .05, u + .05, s > 0 ? 4.9 : -7.1, s > 0 ? 7.1 : -4.9, paint);
+  for (const [a, b] of [[-118, -20], [16, 50], [82, 123]]) for (const s of [-1, 1]) for (let u = a; u <= b; u += 6.6) mark(u - .05, u + .05, s > 0 ? 4.9 : -7.1, s > 0 ? 7.1 : -4.9, paint);
 
   // ---- things on the walks
   const lampAt = [];
   const poles = [];
-  for (const u of [-34, -14, 11, 29, 47, 65, 83, 101, 119, 135.5, 152, 172, 194, 218]) for (const s of [-1, 1]) {
+  for (const u of [-128, -110, -92, -74, -56, -38, -14, 11, 29, 47, 65, 83, 101, 119, 135.5, 152, 172]) for (const s of [-1, 1]) {
     if (onCross(u, s) || (u === 65 && s < 0)) continue; poles.push([u + (s > 0 ? 0 : 2.5), s]);
   }
-  for (const [u, s] of poles) {
-    const n = s * (curb(u) + .75), y = surface(u, n + s * .01);
+  for (const [u, s] of poles) lamp(u, s * (curb(u, s) + .75), u > -132 && u < 150);
+  function lamp(u, n, baskets) {
+    const y = surface(u, n);
     m.lathe('metal', u, y, n, [[.24, 0], [.24, .12], [.17, .2], [.16, .75], [.1, .9], [.075, 1.1], [.06, 3.9], [.1, 3.95], [.1, 4.05], [.05, 4.1], [.05, 4.35], [.13, 4.42], [.17, 4.5]], black, 10);
     m.lathe('glow', u, y + 4.5, n, [[.13, 0], [.2, .1], [.235, .26], [.2, .46], [.1, .62]], [9, 6.0, 3.1], 12);
     m.lathe('metal', u, y + 5.1, n, [[.16, -.02], [.13, .06], [.05, .12], [.05, .2], [.0, .3]], black, 10);
-    if (u > 5 && u < 150) for (const e of [-1, 1]) { // arm with a hanging basket each side
+    if (baskets) for (const e of [-1, 1]) { // arm with a hanging basket each side
       m.box('metal', Math.min(u, u + e * .62), Math.max(u, u + e * .62), y + 3.42, y + 3.46, n - .015, n + .015, black); m.box('metal', u + e * .6 - .008, u + e * .6 + .008, y + 3.05, y + 3.44, n - .008, n + .008, black);
-      m.lathe('plain', u + e * .6, y + 2.74, n, [[.05, 0], [.17, .1], [.23, .3]], lin(0x3a2b1c), 9); foliage(u + e * .6, y + 3.02, n, .33, 120, .75);
+      fine.lathe('plain', u + e * .6, y + 2.74, n, [[.05, 0], [.17, .1], [.23, .3]], lin(0x3a2b1c), 9); foliage(u + e * .6, y + 3.02, n, .33, 120, .75);
     }
     lights.push({ x: u, y: y + 4.5, z: n, power: 13, c: [1, .69, .38], soft: 1.1 });
     lampAt.push([u, y + 4.78, n]);
   }
-  function foliage(x, y, z, r, count, flat = 1) { // small leaves and flowers
+  function foliage(x, y, z, r, count, flat = 1, size = 1) { // small leaves and flowers
     for (let i = 0; i < count; i++) {
       const a = rand() * 6.283, t = Math.acos(1 - 1.35 * rand()), R = r * (.7 + .4 * rand()); const d = [Math.cos(a) * Math.sin(t), Math.cos(t) * flat, Math.sin(a) * Math.sin(t)]; const p = [x + d[0] * R, y + d[1] * R, z + d[2] * R];
-      const s = .022 + .026 * rand(), b = rand() * 6.283, U = [Math.cos(b) * s, s * .5 * (rand() - .5), Math.sin(b) * s], V = [-Math.sin(b) * s * .8, s * .8, Math.cos(b) * s * .8 * .3];
+      const s = (.022 + .026 * rand()) * size, b = rand() * 6.283, U = [Math.cos(b) * s, s * .5 * (rand() - .5), Math.sin(b) * s], V = [-Math.sin(b) * s * .8, s * .8, Math.cos(b) * s * .8 * .3];
       const col = rand() < .26 ? [[.42, .025, .04], [.50, .16, .03], [.34, .05, .12], [.46, .36, .28]][i % 4] : [.035 + .04 * rand(), .075 + .06 * rand(), .02]; const n = [d[0], Math.abs(d[1]) + .3, d[2]], l = Math.hypot(...n), N = n.map((v) => v / l);
-      const c = (e, f) => p.map((v, k) => v + U[k] * e + V[k] * f); m.smooth('leafy', [c(0, -1.5), c(.8, 0), c(0, 1.5), c(-.8, 0)], [N, N, N, N], col, .55 + .45 * d[1]);
+      const c = (e, f) => p.map((v, k) => v + U[k] * e + V[k] * f); fine.smooth('leafy', [c(0, -1.5), c(.8, 0), c(0, 1.5), c(-.8, 0)], [N, N, N, N], col, .55 + .45 * d[1]);
     }
   }
   // planters by the curb, benches facing the street, tree grates
   const trees = [];
-  for (const s of [-1, 1]) for (const u of [20, 38, 53.5, 90, 109, 126, 158, 182, 205, -24, -44]) {
-    if (onCross(u, s) || (s > 0 && u === 53.5)) continue; const n = s * (curb(u) + 1.25), y = surface(u, n); trees.push([u, y, n, s]);
+  // real street trees from the lidar above Germain and below Prince William; illustrative between them
+  const spots = []; for (const s of [-1, 1]) for (const u of [20, 38, 53.5, 90, 109, 126]) if (!onCross(u, s) && !(s > 0 && u === 53.5)) spots.push([u, s * (curb(u) + 1.25)]);
+  spots.push([-68, 8.6, 12.1], [-50, 8.6, 14.4], [-66, -8.6, 12], [-48, -8.6, 12], [150.5, -16, 14.6], [172, -16.4, 8.2], [151, -33.5, 12.4], [170, -40, 8.9], [175.5, .6, 12.5], [158, 34, 13.1]);
+  for (const [u, n, h] of spots) {
+    const y = surface(u, n); trees.push([u, y, n, h || 0]);
     m.quad('metal', [u - .75, y + .012, n - .75], [u + .75, y + .012, n - .75], [u + .75, y + .012, n + .75], [u - .75, y + .012, n + .75], [.05, .045, .04], [0, 1, 0]);
     for (let k = -4; k <= 4; k++) m.quad('metal', [u - .75, y + .02, n + k * .16 - .04], [u + .75, y + .02, n + k * .16 - .04], [u + .75, y + .02, n + k * .16 + .04], [u - .75, y + .02, n + k * .16 + .04], [.12, .11, .10], [0, 1, 0]);
   }
-  for (const [u, s] of [[5.8, -1], [14.6, -1], [24.5, 1], [43, 1], [56.6, -1], [76.5, -1], [79, 1], [98, 1], [113.5, -1], [123, 1], [130, -1], [57, 1], [70, 1]]) {
+  for (const [u, s] of [[5.8, -1], [14.6, -1], [24.5, 1], [43, 1], [56.6, -1], [76.5, -1], [79, 1], [98, 1], [113.5, -1], [123, 1], [130, -1], [57, 1], [70, 1], [-9.5, -1], [-9.5, 1], [-27, -1], [-36, 1], [-58, -1], [-60, 1], [-79, -1], [-97, -1], [-113, -1], [-127, -1], [-127, 1]]) {
     const n = s * (curb(u) + 1.1), y = surface(u, n);
     m.lathe('metal', u, y, n, [[.36, 0], [.5, .1], [.62, .62], [.68, .66], [.68, .74], [.56, .74], [.5, .62]], lin(0x202226), 18); foliage(u, y + .72, n, .70, 560, .85);
   }
   const wood = lin(0x6b3f22);
-  for (const [u, s] of [[33.5, 1], [34, -1], [94.5, -1], [104.5, 1], [86.5, 1], [16.8, 1]]) {
-    const n = s * (curb(u) + 1.5), y = surface(u, n), f = -s; // back to the road
-    for (let k = 0; k < 4; k++) m.box('plain', u - .85, u + .85, y + .44, y + .475, n - .21 + k * .12, n - .11 + k * .12, wood);
-    for (let k = 0; k < 3; k++) m.box('plain', u - .85, u + .85, y + .58 + k * .13, y + .67 + k * .13, n + f * .27 - .02, n + f * .27 + .02, wood);
-    for (const e of [-.78, .78]) { m.box('metal', u + e - .03, u + e + .03, y, y + .46, n - .22, n + .26, black); m.box('metal', u + e - .03, u + e + .03, y + .4, y + .98, n + f * .27 - .03, n + f * .27 + .03, black); }
+  for (const [u, s] of [[33.5, 1], [34, -1], [94.5, -1], [104.5, 1], [86.5, 1], [16.8, 1], [-32, -1], [-43, 1], [-73, -1], [-105, -1]]) bench(u, s * (curb(u) + 1.5), -s); // back to the road
+  function bench(u, n, f, y = surface(u, n)) {
+    for (let k = 0; k < 4; k++) fine.box('plain', u - .85, u + .85, y + .44, y + .475, n - .21 + k * .12, n - .11 + k * .12, wood);
+    for (let k = 0; k < 3; k++) fine.box('plain', u - .85, u + .85, y + .58 + k * .13, y + .67 + k * .13, n + f * .27 - .02, n + f * .27 + .02, wood);
+    for (const e of [-.78, .78]) { fine.box('metal', u + e - .03, u + e + .03, y, y + .46, n - .22, n + .26, black); fine.box('metal', u + e - .03, u + e + .03, y + .4, y + .98, n + f * .27 - .03, n + f * .27 + .03, black); }
   }
   // street name signs, worded like the real corners
   const signs = [];
-  for (const [u, s, name] of [[6.4, -1, 'GERMAIN ST'], [58.4, -1, 'CANTERBURY ST'], [132.6, -1, 'PRINCE WILLIAM ST'], [-6.2, 1, 'GERMAIN ST'], [132.6, 1, 'CHIPMAN HILL']]) {
-    const n = s * (curb(u) + .5), y = surface(u, n); m.lathe('metal', u, y, n, [[.045, 0], [.045, 3.05]], black, 8);
+  for (const [u, s, name] of [[-133.2, -1, 'CHARLOTTE ST'], [-133.2, 1, 'CHARLOTTE ST'], [183, -1, 'WATER ST'], [6.4, -1, 'GERMAIN ST'], [58.4, -1, 'CANTERBURY ST'], [132.6, -1, 'PRINCE WILLIAM ST'], [-6.2, 1, 'GERMAIN ST'], [132.6, 1, 'CHIPMAN HILL']]) {
+    const n = s * (curb(u, s) + .5), y = surface(u, n); m.lathe('metal', u, y, n, [[.045, 0], [.045, 3.05]], black, 8);
     signs.push({ x: u, y: y + 2.72, z: n, name: 'KING ST', turn: 0 }, { x: u, y: y + 2.96, z: n, name, turn: 1 });
   }
+  buildPlaces({ m, fine, lights, lamp, bench, foliage, trees, rand, lampAt });
   return { lampAt, trees, signs, rand };
 }
 
@@ -102,13 +113,13 @@ export function leaves(trees, material) {
   const pts = [[0, -.5], [.16, -.22], [.46, -.3], [.36, -.02], [.5, .22], [.2, .2], [0, .55], [-.2, .2], [-.5, .22], [-.36, -.02], [-.46, -.3], [-.16, -.22]]; const pos = [0, .0, 0]; const idx = [];
   pts.forEach(([x, z]) => pos.push(x, .12 * Math.abs(x), z)); for (let i = 0; i < 12; i++) idx.push(0, 1 + (i + 1) % 12, 1 + i);
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(13).fill([0, 1, 0]).flat(), 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(new Array(13).fill([1, 1, 1, 1]).flat(), 4)); g.setIndex(idx);
-  const N = 2600, mesh = new THREE.InstancedMesh(g, material, N), tint = new Float32Array(N * 3); const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  const N = 4600, mesh = new THREE.InstancedMesh(g, material, N), tint = new Float32Array(N * 3); const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
   const cols = [[.50, .20, .03], [.62, .33, .05], [.42, .08, .03], [.30, .13, .05], [.66, .45, .09], [.36, .20, .08]];
   for (let i = 0; i < N; i++) {
     let u, n; const k = r();
-    if (k < .5) { const t = trees[Math.floor(r() * trees.length)]; u = t[0] + (r() + r() - 1) * 4.5; n = t[2] + (r() + r() - 1) * 3.6; }
-    else if (k < .8) { u = -30 + r() * 170; const s = r() < .5 ? -1 : 1; n = s * (curb(u) - .05 - Math.abs(r() + r() - 1) * .8); }
-    else { u = -30 + r() * 170; n = -12.5 + r() * 30; }
+    if (k < .62) { const t = trees[Math.floor(r() * trees.length)], w = Math.max(1, t[3] / 11); u = t[0] + (r() + r() - 1) * 4.5 * w; n = t[2] + (r() + r() - 1) * 3.6 * w; }
+    else if (k < .86) { u = -132 + r() * 310; const s = r() < .5 ? -1 : 1; n = s * (curb(u, s) - .05 - Math.abs(r() + r() - 1) * .8); }
+    else { u = -132 + r() * 272; n = -12.5 + r() * 28; }
     const s = .075 + .075 * r(), slope = Math.atan(height(u) - height(u + 1));
     e.set((r() - .5) * .5, r() * 6.28, (r() - .5) * .5 - slope); q.setFromEuler(e); M.compose(new THREE.Vector3(u, surface(u, n) + .022, n), q, new THREE.Vector3(s, s, s)); mesh.setMatrixAt(i, M);
     const c = cols[Math.floor(r() * 6)], b = .6 + .7 * r(); tint.set(c.map((v) => v * b), i * 3);
@@ -135,10 +146,10 @@ export function backdrop(data, material, groundMaterial, waterMaterial) {
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(n.map((v) => v * 127)), 3, true)); g.setAttribute('wall', new THREE.Float32BufferAttribute(w, 4)); g.setIndex(idx);
   const far = new THREE.Mesh(g, material); far.material.side = THREE.DoubleSide; group.push(far);
   const { u0, n0, step, nu, nn, h } = data.grid, gp = [], gi = [], gc = [], gn = [];
-  for (let j = 0; j < nn; j++) for (let i = 0; i < nu; i++) { const u = u0 + i * step, v = n0 + j * step; const near = u > -100 && u < 330 && Math.abs(v) < 160; gp.push(u, h[j * nu + i] / 10 - (near ? 2.6 : .3), v); gc.push(.05, .05, .045, .8); gn.push(0, 1, 0); if (i < nu - 1 && j < nn - 1) { const k = j * nu + i; gi.push(k, k + nu, k + 1, k + 1, k + nu, k + nu + 1); } }
+  for (let j = 0; j < nn; j++) for (let i = 0; i < nu; i++) { const u = u0 + i * step, v = n0 + j * step; const near = u > -330 && u < 345 && Math.abs(v) < 160; gp.push(u, h[j * nu + i] / 10 - (near ? (u > 175 ? 7 : 2.6) : .3), v); gc.push(.05, .05, .045, .8); gn.push(0, 1, 0); if (i < nu - 1 && j < nn - 1) { const k = j * nu + i; gi.push(k, k + nu, k + 1, k + 1, k + nu, k + nu + 1); } }
   const t = new THREE.BufferGeometry(); t.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3)); t.setAttribute('normal', new THREE.Float32BufferAttribute(gn, 3)); t.setAttribute('color', new THREE.Float32BufferAttribute(gc, 4)); t.setIndex(gi); group.push(new THREE.Mesh(t, groundMaterial));
   const water = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000).rotateX(-Math.PI / 2).translate(1500, 1.4, 0), waterMaterial); group.push(water);
   // lights along the far streets and shores
-  const r = rng(3), pts = [], cl = []; for (let i = 0; i < 1500; i++) { const a = Math.floor(r() * nu * nn), i0 = a % nu, j0 = Math.floor(a / nu), y = h[a] / 10; if (y < 2) continue; const u = u0 + (i0 + r()) * step, v = n0 + (j0 + r()) * step; if (u < 240 && Math.abs(v) < 150) continue; pts.push(u, y + 6 + 3 * r(), v); cl.push(...(r() < .8 ? [1, .62, .30] : [.8, .85, 1])); }
+  const r = rng(3), pts = [], cl = []; for (let i = 0; i < 1500; i++) { const a = Math.floor(r() * nu * nn), i0 = a % nu, j0 = Math.floor(a / nu), y = h[a] / 10; if (y < 2) continue; const u = u0 + (i0 + r()) * step, v = n0 + (j0 + r()) * step; if (u < 400 && Math.abs(v) < 150) continue; pts.push(u, y + 6 + 3 * r(), v); cl.push(...(r() < .8 ? [1, .62, .30] : [.8, .85, 1])); }
   return { group, pts, cl };
 }

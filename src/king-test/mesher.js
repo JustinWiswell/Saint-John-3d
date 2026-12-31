@@ -153,3 +153,15 @@ export class Wall {
       [[a - q.x, s - q.y, q.w, q.h], [b - q.x, s - q.y, q.w, q.h], [b - q.x, top - q.y, q.w, q.h], [a - q.x, top - q.y, q.w, q.h]], k);
   }
 }
+
+/** Several meshers side by side along the street, so what's behind you or far off can be skipped. */
+export class Split {
+  constructor(cuts) { this.cuts = cuts; this.parts = [...cuts, 0].map(() => new Mesher()); }
+  at(u) { let i = 0; while (i < this.cuts.length && u >= this.cuts[i]) i++; return this.parts[i]; }
+  quad(mat, a, b, c, ...rest) { this.at((a[0] + c[0]) / 2).quad(mat, a, b, c, ...rest); }
+  smooth(mat, pts, ...rest) { this.at(pts[0][0]).smooth(mat, pts, ...rest); }
+  glass(a, b, c, ...rest) { this.at((a[0] + c[0]) / 2).glass(a, b, c, ...rest); }
+  box(mat, x0, x1, ...rest) { this.at((x0 + x1) / 2).box(mat, x0, x1, ...rest); }
+  lathe(mat, x, ...rest) { this.at(x).lathe(mat, x, ...rest); }
+  meshes(materials) { return this.parts.flatMap((p) => p.meshes(materials)); }
+}

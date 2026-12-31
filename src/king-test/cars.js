@@ -1,7 +1,17 @@
 // Cars: bodies from Slop Toronto (MIT; public/king/CREDITS.md), paint, glass and lamps drawn here.
 import * as THREE from 'three';
 import { COMMON, shared } from './shade.js';
-import { height, curb, rng } from './layout.js';
+import { height, crown, rng } from './layout.js';
+
+// Driving lines, as [u, n]: down King from Charlotte's north side and off up St. Patrick Street, and up
+// King from Water Street's south side and off along Charlotte. Both turns are right turns.
+const DOWN = [[-137.4, 120], [-137.4, 9], [-136.4, 5.2], [-133.6, 3], [-129, 2.35], [138, 2.35], [148, 4.2], [160, 9], [172, 9.6], [182, 9.8], [188, 12], [193, 17.5], [201, 28], [215, 48], [231, 72], [262, 114]];
+const UP = [[192.2, -120], [192.2, -13], [190.5, -9.4], [186, -8], [172, -8], [160, -7.4], [148, -3.8], [138, -2.35], [-131, -2.35], [-135.6, -3.2], [-137.8, -6], [-138.4, -10], [-138.4, -120]];
+function track(points) { // rounded and measured, one point every metre
+  let p = points; for (let k = 0; k < 3; k++) p = p.flatMap((a, i) => { const b = p[i + 1]; return b ? [[a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25], [a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75]] : []; });
+  const out = [p[0]]; let need = 1; for (let i = 0; i < p.length - 1; i++) { let [x, z] = p[i]; const [X, Z] = p[i + 1]; let l = Math.hypot(X - x, Z - z); while (l >= need) { x += (X - x) * need / l; z += (Z - z) * need / l; l -= need; need = 1; out.push([x, z]); } need -= l; }
+  return { length: out.length - 1, at(s) { const i = Math.max(0, Math.min(out.length - 2, Math.floor(s))), f = s - i, a = out[i], b = out[i + 1], q = out[Math.max(0, i - 2)], r = out[Math.min(out.length - 1, i + 3)]; return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, Math.atan2(r[1] - q[1], r[0] - q[0])]; } };
+}
 
 const VERT = /* glsl */`
 attribute vec4 skin4; attribute vec3 paint; attribute vec4 state; // state: lamps, brakes, wheel turn, seed
@@ -77,44 +87,48 @@ export async function loadCars(base) {
   const r = rng(21), kinds = Object.keys(list), cars = [];
   const add = (o) => { const c = { seed: r(), paint: PAINT[Math.floor(r() * PAINT.length)], brake: 0, turn: 0, ...o }; c.kind ??= kinds[Math.floor(r() * 3.4)]; cars.push(c); return c; };
   // parked: nose downhill on the north side, uphill on the south
-  for (const [a, b] of [[16, 50], [82, 123]]) for (const s of [-1, 1]) for (let u = a + 3.3; u < b; u += 6.6) if (r() < .78) add({ u: u + (r() - .5) * .7, n: s * (6.05 + (r() - .5) * .12), dir: s, lamps: 0 });
-  for (const u of [-52, -44, -30, 160, 171, 183]) for (const s of [-1, 1]) if (r() < .6) add({ u, n: s * 6.05, dir: s, lamps: 0 });
+  for (const [a, b] of [[-118, -20], [16, 50], [82, 123]]) for (const s of [-1, 1]) for (let u = a + 3.3; u < b; u += 6.6) if (r() < .78) add({ u: u + (r() - .5) * .7, n: s * (6.05 + (r() - .5) * .12), dir: s, lamps: 0 });
   // moving, right-hand traffic: downhill on the north side of the line
-  const LOOP = 330;
-  for (let i = 0; i < 4; i++) { add({ at: 62 + i * 83 + r() * 14, n: 2.35, dir: 1, lamps: 1, v: 7.2 }); add({ at: 38 + i * 83 + r() * 16, n: -2.35, dir: -1, lamps: 1, v: 6.4 }); }
-  add({ kind: 'suv', paint: PAINT[5], at: 292, n: -2.35, dir: -1, lamps: 1, v: 6.4 });
-  const meshes = [];
+  const down = track(DOWN), up = track(UP), each = (t, v, first, gap) => { const n = Math.floor(t.length / gap); for (let i = 0; i < n; i++) add({ at: first + i * t.length / n + r() * 14, track: t, lamps: 1, v }); };
+  each(down, 7.2, 14, 74); each(up, 6.4, 40, 74); cars.at(-3).kind = 'suv'; cars.at(-3).paint = PAINT[5];
+  const meshes = [], fleets = [];
   for (const k of kinds) {
     const s = list[k], mine = cars.filter((c) => c.kind === k); if (!mine.length) continue;
     const g = new THREE.BufferGeometry(); const pos = new Int16Array(bin, s.pos, s.vertices * 3), P = new Float32Array(pos.length); for (let i = 0; i < pos.length; i++) P[i] = pos[i] / 1000;
     g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('skin4', new THREE.BufferAttribute(new Int8Array(bin, s.nor, s.vertices * 4), 4, true)); g.setIndex(new THREE.BufferAttribute(new Uint16Array(bin, s.idx, s.indices), 1));
-    g.setAttribute('paint', new THREE.InstancedBufferAttribute(new Float32Array(mine.flatMap((c) => c.paint)), 3)); const st = new THREE.InstancedBufferAttribute(new Float32Array(mine.length * 4), 4).setUsage(THREE.DynamicDrawUsage); g.setAttribute('state', st);
+    const coat = new THREE.InstancedBufferAttribute(new Float32Array(mine.length * 3), 3).setUsage(THREE.DynamicDrawUsage); g.setAttribute('paint', coat); const st = new THREE.InstancedBufferAttribute(new Float32Array(mine.length * 4), 4).setUsage(THREE.DynamicDrawUsage); g.setAttribute('state', st);
     const v3 = (a) => a.map((q) => new THREE.Vector3(...q)), v2 = (a) => new THREE.Vector2(...a), v4 = (a) => new THREE.Vector4(...a), V = (a) => new THREE.Vector3(...a);
     const mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { ...shared, uSide: { value: v3(s.side) }, uFront: { value: v3(s.front) }, uRear: { value: v3(s.rear) }, uPillar: { value: v2(s.pillars) }, uWheel: { value: v2(s.wheel) }, uEnds: { value: v2(s.ends) }, uPlates: { value: v2(s.plates) }, uHandles: { value: v2(s.handles) }, uDoors: { value: V(s.doors) }, uBelt: { value: v4(s.belt) }, uHead: { value: v4(s.head) }, uTail: { value: v4(s.tail) }, uGrille: { value: V(s.grille) }, uIntake: { value: V(s.intake) }, uClad: { value: s.cladding } } });
-    const mesh = new THREE.InstancedMesh(g, mat, mine.length); mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; mine.forEach((c, i) => { c.mesh = mesh; c.i = i; c.st = st; c.spec = s; }); meshes.push(mesh);
+    const mesh = new THREE.InstancedMesh(g, mat, mine.length); mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; mine.forEach((c) => { c.spec = s; }); meshes.push(mesh); fleets.push({ mesh, st, coat, mine });
   }
   // soft shadow under every car, headlight pools ahead of the moving ones
-  const quad = new THREE.PlaneGeometry(1, 1, 1, 6).rotateX(-Math.PI / 2);
+  const quad = new THREE.PlaneGeometry(1, 1, 1, 8).rotateX(-Math.PI / 2);
   const decal = (n, frag, extra) => { const x = new THREE.InstancedMesh(quad, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, vertexShader: 'varying vec2 vU; varying vec3 vP; void main(){vU=uv;vec4 p=instanceMatrix*vec4(position,1.);vP=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}', fragmentShader: frag, ...extra }), n); x.frustumCulled = false; x.instanceMatrix.setUsage(THREE.DynamicDrawUsage); return x; };
   const shadow = decal(cars.length, 'varying vec2 vU; varying vec3 vP; void main(){vec2 p=abs(vU-.5)*2.;float a=(1.-smoothstep(.62,1.,p.x))*(1.-smoothstep(.80,1.,p.y));gl_FragColor=vec4(0.,0.,0.,a*.86);}', {}); shadow.renderOrder = 2;
   const moving = cars.filter((c) => c.v);
   const beam = decal(moving.length, `varying vec2 vU; varying vec3 vP; uniform sampler2D uMap; void main(){ float y=vU.y, x=(vU.x-.5)*7.; float d=y*15.+.6;
     float a=0.; for(int i=-1;i<2;i+=2){float o=x-float(i)*.62; float w=.42+d*.115; a+=exp(-o*o/(w*w))*smoothstep(.0,.10,y)*exp(-y*3.1)*smoothstep(1.,.8,y);} a+=.5*exp(-pow((x)/1.6,2.))*exp(-pow((y-.22)*7.,2.));
-    a*=smoothstep(3.5,2.3,abs(x)); vec3 t=texture2D(uMap,vec2(vP.x,-vP.z)/4.).rgb; gl_FragColor=vec4(vec3(1.,.93,.78)*a*t*2.9,1.);}`, { blending: THREE.AdditiveBlending, uniforms: { uMap: { value: null } } }); beam.renderOrder = 3;
+    a*=smoothstep(3.5,2.3,abs(x)); vec3 t=texture2D(uMap,vec2(vP.x,-vP.z)/4.).rgb; gl_FragColor=vec4(vec3(1.,.93,.78)*a*t*2.9,1.);}`, { blending: THREE.AdditiveBlending, uniforms: { uMap: { value: null }, uGround: shared.uGround }, vertexShader: 'uniform sampler2D uGround; varying vec2 vU; varying vec3 vP; void main(){vU=uv;vec4 p=instanceMatrix*vec4(position,1.);p.y=texture2D(uGround,vec2(((p.x+320.)/660.*255.+.5)/256.,.5)).r+.13;vP=p.xyz;gl_Position=projectionMatrix*viewMatrix*p;}' }); // lies on the hill, bends and all
+  beam.renderOrder = 3;
   const M = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YZX'), P = new THREE.Vector3(), S = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
   const glows = moving.length * 4; const lampPos = new Float32Array(glows * 3);
   function place(c) {
-    const h = height(c.u), pitch = Math.atan((height(c.u + 1.5) - height(c.u - 1.5)) / 3) * c.dir; const lift = .1 * Math.max(0, 1 - (c.n / 7.4) ** 2);
-    e.set(-pitch, c.dir > 0 ? Math.PI / 2 : -Math.PI / 2, 0); e.order = 'YXZ'; q.setFromEuler(e); P.set(c.u, h + lift, c.n); M.compose(P, q, one); c.mesh.setMatrixAt(c.i, M); c.st.setXYZW(c.i, c.lamps, c.brake, c.turn, c.seed); c.mesh.instanceMatrix.needsUpdate = true; c.st.needsUpdate = true; c.m4 = M.clone();
+    const h = height(c.u), a = c.way ?? (c.dir > 0 ? 0 : Math.PI), pitch = Math.atan((height(c.u + 1.5) - height(c.u - 1.5)) / 3 * Math.cos(a)); const lift = crown(c.u, c.n);
+    e.set(-pitch, Math.PI / 2 - a, 0); e.order = 'YXZ'; q.setFromEuler(e); P.set(c.u, h + lift, c.n); M.compose(P, q, one); (c.m4 ??= new THREE.Matrix4()).copy(M);
     P.y += .025; S.set(2.35, 1, c.spec.ends[0] - c.spec.ends[1] + .5); shadow.setMatrixAt(cars.indexOf(c), M.compose(P, q, S)); shadow.instanceMatrix.needsUpdate = true;
   }
   const v = new THREE.Vector3();
-  function update(t) {
+  const look = new THREE.Vector3();
+  function show(camera) { // only the cars in front of the camera are drawn
+    if (camera) camera.getWorldDirection(look); const flat = Math.hypot(look.x, look.z) || 1, edge = camera ? Math.cos(Math.min(1.5, Math.atan(Math.tan(camera.fov * Math.PI / 360) * Math.hypot(1, camera.aspect)) + .15)) : -2;
+    for (const { mesh, st, coat, mine } of fleets) { let k = 0; for (const c of mine) { if (camera && Math.abs(look.y) < .5) { const x = c.u - camera.position.x, z = c.n - camera.position.z, d = Math.hypot(x, z); if (d > 9 && (x * look.x + z * look.z) / flat < edge * d) continue; } mesh.setMatrixAt(k, c.m4); st.setXYZW(k, c.lamps, c.brake, c.turn, c.seed); coat.setXYZ(k++, ...c.paint); } mesh.count = k; mesh.visible = k > 0; mesh.instanceMatrix.needsUpdate = st.needsUpdate = coat.needsUpdate = true; }
+  }
+  function update(t, camera) {
     moving.forEach((c, i) => {
-      const s = ((c.at + c.v * t) % LOOP + LOOP) % LOOP; c.u = c.dir > 0 ? -72 + s : 258 - s; c.turn = -s / .35; c.brake = c.dir > 0 && c.u > 100 && c.u < 138 ? 1 : 0; place(c);
-      const d = 15, f = c.dir * (c.spec.ends[0] - .1), mid = c.u + f + c.dir * d / 2, sl = Math.atan((height(mid + d / 2) - height(mid - d / 2)) / d) * c.dir; e.set(-sl, c.dir > 0 ? -Math.PI / 2 : Math.PI / 2, 0); e.x = sl; q.setFromEuler(e); P.set(mid, (height(mid - d / 2) + height(mid + d / 2)) / 2 + .13, c.n); S.set(7, 1, d); beam.setMatrixAt(i, M.compose(P, q, S));
+      const T = c.track.length, s = ((c.at + c.v * t) % T + T) % T; [c.u, c.n, c.way] = c.track.at(s); c.turn = -s / .35; c.brake = c.track === down && ((c.u > 100 && c.u < 138) || (c.u > 170 && c.u < 186)) ? 1 : 0; place(c);
+      const d = 15, cs = Math.cos(c.way), sn = Math.sin(c.way), f = c.spec.ends[0] - .1 + d / 2, mid = c.u + cs * f, h0 = height(mid - cs * d / 2), h1 = height(mid + cs * d / 2); e.set(Math.atan((h1 - h0) / d), -Math.PI / 2 - c.way, 0); q.setFromEuler(e); P.set(mid, (h0 + h1) / 2 + .13, c.n + sn * f); S.set(7, 1, d); beam.setMatrixAt(i, M.compose(P, q, S));
       const L = c.spec; [[L.head[0], L.head[1], L.ends[0]], [-L.head[0], L.head[1], L.ends[0]], [L.tail[0], L.tail[1], L.ends[1]], [-L.tail[0], L.tail[1], L.ends[1]]].forEach((a, j) => { v.set(...a).applyMatrix4(c.m4); lampPos.set([v.x, v.y, v.z], (i * 4 + j) * 3); });
-    }); beam.instanceMatrix.needsUpdate = true;
+    }); beam.instanceMatrix.needsUpdate = true; show(camera);
   }
   cars.forEach((c) => { if (!c.v) place(c); }); update(0);
   return { group: [...meshes, shadow, beam], update, beam, lampPos, moving, cars };

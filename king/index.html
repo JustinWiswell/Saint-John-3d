@@ -12,6 +12,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#1a1722;font:15px/1.4 
 .top{position:fixed;left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));text-shadow:0 1px 4px #000a;pointer-events:none}
 .top b{display:block;font-size:17px}.top span{opacity:.85;font-size:13px}
 .bar{position:fixed;right:max(12px,env(safe-area-inset-right));bottom:max(14px,env(safe-area-inset-bottom));display:flex;gap:8px;justify-content:flex-end}
+.bar.places{bottom:calc(max(18px,env(safe-area-inset-bottom)) + 108px)}@media(min-width:760px){.bar.places{bottom:max(14px,env(safe-area-inset-bottom));right:calc(max(12px,env(safe-area-inset-right)) + 250px)}}
 .bar.second{bottom:auto;top:max(12px,env(safe-area-inset-top))}
 .bar button,.bar a,#about button{font:inherit;font-size:14px;color:#fff;background:#14141ccc;border:1px solid #ffffff38;border-radius:999px;min-height:44px;padding:0 13px;display:inline-flex;align-items:center;text-decoration:none;cursor:pointer}
 .bar button[aria-pressed=true]{background:#f3e3c4;color:#241a10}
@@ -28,6 +29,9 @@ html,body{margin:0;height:100%;overflow:hidden;background:#1a1722;font:15px/1.4 
 <canvas id="view" aria-label="3D view of King Street at dusk. Drag to look around."></canvas>
 <div class="top"><b>King Street at dusk</b><span id="fps">Test page</span></div>
 <div id="pad" role="application" aria-label="Walk: drag in the direction you want to go"><i></i></div>
+<nav class="bar places" aria-label="Go to">
+  <button data-view="square" aria-pressed="false">King’s Square</button><button data-view="charlotte" aria-pressed="false">Top of King</button><button data-view="slip" aria-pressed="false">Market Slip</button>
+</nav>
 <nav class="bar">
   <button data-view="street" aria-pressed="true">Street</button><button data-view="walk" aria-pressed="false">Sidewalk</button><button data-view="above" aria-pressed="false">Above</button>
 </nav>
@@ -35,8 +39,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:#1a1722;font:15px/1.4 
 <div id="loading"><h1>King Street at dusk</h1><p id="word">Loading…</p><div id="track"><div id="bar"></div></div></div>
 <dialog id="about">
   <h2>What’s real here</h2>
-  <p>The street’s slope and width, the building footprints and the skyline come from open map data. Storeys, stonework, arches and columns on the heritage fronts follow the Canadian Register of Historic Places.</p>
-  <p>Shop displays, colours, window counts, trees, lamps, cars and people are illustrative.</p>
+  <p>The street’s slope and width, the building footprints and the skyline come from open map data, from King’s Square to Market Slip. Building heights uphill of Germain, the trees in King’s Square and the crane over 91 King are placed from the NRCan lidar survey. Storeys, stonework, arches and columns on the heritage fronts follow the Canadian Register of Historic Places.</p>
+  <p>Shop displays, awnings, colours, window counts, lamps, cars and people are illustrative. So are the street trees between Germain and Prince William, and the fronts without a register entry.</p>
   <h2>Credits</h2>
   <p>Car bodies from <a href="https://github.com/johnfewell/slop-toronto">Slop Toronto</a> (MIT, © Mr.doob, John Fewell). People from <a href="https://github.com/microsoft/Microsoft-Rocketbox">Microsoft Rocketbox</a> (MIT, © Microsoft). Trees made with <a href="https://github.com/dgreenheck/ez-tree">EZ-Tree</a> (MIT, © Daniel Greenheck). Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, GeoNB, NRCan and the City of Saint John. <a href="./CREDITS.md">Licences</a>.</p>
   <button id="close">Close</button>
