@@ -129,11 +129,14 @@ export function mergeBuildings(geonb, osm, cell = 50) {
       }
     }
   });
-  const covered = (x, y) => {
+  const covered = (x, y, institution) => {
     for (const idx of grid.get(`${Math.floor(x / c)},${Math.floor(y / c)}`) || []) {
       const p = polys[idx];
       if (x < p.minX || x > p.maxX || y < p.minY || y > p.maxY) continue;
-      if (pointInFlat(x, y, p.pts)) return true;
+      if (pointInFlat(x, y, p.pts)) {
+        if (institution) geonb[idx].osmInstitution = institution;
+        return true;
+      }
     }
     return false;
   };
@@ -142,7 +145,7 @@ export function mergeBuildings(geonb, osm, cell = 50) {
     let sx = 0; let sy = 0;
     const n = pts.length / 2;
     for (let i = 0; i < pts.length; i += 2) { sx += pts[i]; sy += pts[i + 1]; }
-    return !covered(sx / n, sy / n);
+    return !covered(sx / n, sy / n, b.osmInstitution);
   });
   return { buildings: geonb.concat(extra), osmAdded: extra.length };
 }

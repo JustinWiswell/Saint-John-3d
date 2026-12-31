@@ -53,6 +53,13 @@ export function parseMetres(value) {
   return Number.isFinite(n) ? n : null;
 }
 
+function institutionTags(t) {
+  if (t.building === 'school' || t.amenity === 'school') return { osmInstitution: 'campus' };
+  if (['chapel','church','cathedral'].includes(t.building) ||
+      (t.amenity === 'place_of_worship' && t.religion === 'christian')) return { osmInstitution: 'chapel' };
+  return {};
+}
+
 export function buildingHeight(tags = {}) {
   const h = parseMetres(tags.height);
   if (h && h > 1 && h < 400) return h;
@@ -459,7 +466,7 @@ export function processOverpass(raw, config) {
       } else if (t.building && t.building !== 'no') {
         if (t.location === 'underground') continue;
         const min = parseMetres(t.min_height) || 0;
-        addArea(buildings, ll, [], { z: Math.round(buildingHeight(t) * 10) / 10, ...(min > 0 ? { m: min } : {}) });
+        addArea(buildings, ll, [], { ...institutionTags(t), z: Math.round(buildingHeight(t) * 10) / 10, ...(min > 0 ? { m: min } : {}) });
       } else if (t.natural === 'coastline') {
         coast.push(ll);
       } else if (t.natural === 'water' || t.waterway === 'riverbank') {
@@ -471,7 +478,7 @@ export function processOverpass(raw, config) {
       const { outers, inners } = relRings(el);
       for (const o of outers) {
         if (t.building) {
-          addArea(buildings, o, inners, { z: Math.round(buildingHeight(t) * 10) / 10 });
+          addArea(buildings, o, inners, { ...institutionTags(t), z: Math.round(buildingHeight(t) * 10) / 10 });
         } else {
           addArea(water, o, inners);
         }

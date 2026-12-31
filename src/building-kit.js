@@ -687,7 +687,7 @@ export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, sty
 }
 
 /** One flat piece per roof face: the outline cut by the face's limits. */
-function addPitchedRoof(b, outer, ridge, roof, tile) {
+export function addPitchedRoof(b, outer, ridge, roof, tile) {
   for (const face of ridge.faces) {
     let part = outer;
     for (const f of face.limits) { part = clipHalf(part, f); if (part.length < 3) break; }
