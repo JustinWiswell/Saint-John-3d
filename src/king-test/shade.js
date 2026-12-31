@@ -88,6 +88,9 @@ void main(){
   #ifdef TEXTURED
     vec2 q=uv/uTile;
     vec3 tex=texture2D(uMap,q).rgb; tex*=tex; // stored about gamma 2
+    #ifdef ASHLAR
+      tex=mix(vec3(dot(tex,vec3(.3,.6,.1))),tex,.18)*1.12; // the same stone, weathered grey
+    #endif
     vec3 b=texture2D(uBumpMap,q).rgb;
     c*=tex*(.72+.56*broad.r);
     vec3 up=flatOn?vec3(0.,0.,-1.):vec3(0.,1.,0.);

@@ -122,7 +122,7 @@ async function start() {
 
   const materials = {
     brick: opaque({ ...T('brick'), tile: 1.76, rough: .85, shine: .03, bumpiness: 1.1, defines: { FACADE: 1 } }), stone: opaque({ ...T('stone'), tile: 2.4, rough: .75, shine: .035, defines: { FACADE: 1 } }),
-    cast: opaque({ ...T('walk'), tile: 3, rough: .8, shine: .03, bumpiness: .7, defines: { FACADE: 1 } }),
+    ashlar: opaque({ ...T('stone'), tile: 2.4, rough: .75, shine: .035, defines: { FACADE: 1, ASHLAR: 1 } }), cast: opaque({ ...T('walk'), tile: 3, rough: .8, shine: .03, bumpiness: .7, defines: { FACADE: 1 } }),
     asphalt: opaque({ ...T('asphalt'), tile: 4, rough: .62, shine: .05, bumpiness: .55, defines: { ROAD: 1 } }), grass: opaque({ ...T('asphalt'), tile: 1.7, rough: .95, shine: .01, bumpiness: 1.6, defines: { GRASS: 1 } }), sand: opaque({ ...T('asphalt'), tile: 2.2, rough: .95, shine: .01, bumpiness: .8 }), walk: opaque({ ...T('walk'), tile: 3, rough: .62, shine: .04 }), paver: opaque({ ...T('paver'), tile: 1.6, rough: .55, shine: .045, bumpiness: 1.2 }),
     paint: opaque({ rough: .35, shine: .05, side: THREE.DoubleSide }), metal: opaque({ rough: .3, shine: .10 }), plain: opaque({ rough: .7 }), roof: opaque({ rough: .8 }), slope: opaque({ rough: .06, shine: .10 }), cloth: opaque({ rough: .9, shine: .02, side: THREE.DoubleSide }), leafy: opaque({ rough: .8, side: THREE.DoubleSide }),
     mark: opaque({ rough: .6, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), glow: opaque({ glow: 1 }), glass: glassMaterial(),

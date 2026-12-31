@@ -5,7 +5,7 @@ import { Wall, lin } from './mesher.js';
 import { height, SOUTH, NORTH_UP as NORTH, WALK } from './layout.js';
 
 const sand = [1.0, .93, .82], pale = [1.18, 1.14, 1.06], brown = [.74, .60, .47], red = [1, .92, .9], dark = [.62, .55, .55], buff = [1.35, 1.35, 1.2], rose = [1.12, .82, .72];
-const iron = lin(0x23262a), green = lin(0x1f3b31), cream = lin(0xd9ccb0), wine = lin(0x4a1a1c), navy = lin(0x1c2a3f), black = lin(0x141414), slate = lin(0x3d3e44), white = [1.7, 1.66, 1.56];
+const iron = lin(0x23262a), green = lin(0x1f3b31), cream = lin(0xd9ccb0), wine = lin(0x4a1a1c), navy = lin(0x1c2a3f), black = lin(0x141414), slate = lin(0x3d3e44), white = [1.7, 1.66, 1.56], grey = [.94, .95, .96], ash = [1.2, 1.2, 1.19];
 
 export function buildUphill(k) {
   const { m, signs, upper, shop, cornice, shell, floors, south, shopLight, lights, streetAt, awning, seedOf } = k;
@@ -26,25 +26,26 @@ export function buildUphill(k) {
   }
 
   // ======== south side, Germain to Charlotte
-  { // 44 King, the bank: two tall storeys, big Corinthian columns, brickwork, emblems under bracketed ledges
+  { // 44 King, the bank: two tall storeys, big Corinthian columns, all grey stone (Justin), emblems under bracketed ledges
     const a = -20.9, b = -7.5, w = south(a, b), L = w.length, f = up(b, .55) + .35, roof = 31.2, low = up(b, -1), n = 5, bw = L / n, y2 = f + 5.1;
-    w.block('stone', 0, L, low, f, -.3, .25, brown);
+    w.block('ashlar', 0, L, low, f, -.3, .25, grey);
     for (let i = 0; i < n; i++) {
       const c = bw * (i + .5), mid = i === 2;
-      w.opening(bw * i, bw * (i + 1), f, y2, { a: c - .8, b: c + .8, s: mid ? f + .05 : f + 1.0, t: f + 3.3, arch: 'round', mat: 'brick', col: red, trim: sand, band: .2, key: true, sill: !mid, deep: .4, frame: iron, bars: [c], room: { x: bw * i, y: f, w: bw, h: 4.8 }, kind: [mid ? 1 : 0, seedOf() + .4, 6] });
-      w.opening(bw * i, bw * (i + 1), y2, roof - 1.7, { a: c - .72, b: c + .72, s: y2 + .95, t: y2 + 2.75, arch: 'flat', mat: 'brick', col: red, trim: sand, band: .16, sill: true, frame: iron, bars: [c], room: { x: bw * i, y: y2, w: bw, h: 3.4 }, kind: [0, seedOf() + .7, 5] });
-      w.block('stone', c - .95, c + .95, y2 + .62, y2 + .8, 0, .34, sand); for (const e of [-.72, .72]) w.block('stone', c + e - .09, c + e + .09, y2 + .3, y2 + .62, 0, .26, sand);
-      w.block('stone', c - .34, c + .34, y2 - .1, y2 + .5, 0, .1, pale); const p = w.at(c, y2 + .2, .1); m.lathe('metal', p[0], p[1] - .2, p[2], [[.02, 0], [.2, .1], [.2, .3], [.02, .4]], [.55, .4, .16], 10);
+      w.opening(bw * i, bw * (i + 1), f, y2, { a: c - .8, b: c + .8, s: mid ? f + .05 : f + 1.0, t: f + 3.3, arch: 'round', mat: 'ashlar', trimMat: 'ashlar', col: grey, trim: ash, band: .2, key: true, sill: !mid, deep: .4, frame: iron, bars: [c], room: { x: bw * i, y: f, w: bw, h: 4.8 }, kind: [mid ? 1 : 0, seedOf() + .4, 6] });
+      w.opening(bw * i, bw * (i + 1), y2, roof - 1.7, { a: c - .72, b: c + .72, s: y2 + .95, t: y2 + 2.75, arch: 'flat', mat: 'ashlar', trimMat: 'ashlar', col: grey, trim: ash, band: .16, sill: true, frame: iron, bars: [c], room: { x: bw * i, y: y2, w: bw, h: 3.4 }, kind: [0, seedOf() + .7, 5] });
+      w.block('ashlar', c - .95, c + .95, y2 + .62, y2 + .8, 0, .34, ash); for (const e of [-.72, .72]) w.block('ashlar', c + e - .09, c + e + .09, y2 + .3, y2 + .62, 0, .26, ash);
+      w.block('ashlar', c - .34, c + .34, y2 - .1, y2 + .5, 0, .1, ash); const p = w.at(c, y2 + .2, .1); m.lathe('metal', p[0], p[1] - .2, p[2], [[.02, 0], [.2, .1], [.2, .3], [.02, .4]], [.55, .4, .16], 10);
     }
-    { const c = L / 2, g = up(w.at(c, 0, 0)[0], WALK), rise = f - g, q = Math.max(1, Math.round(rise / .18)); for (let j = 0; j < q; j++) w.block('stone', c - 1.1, c + 1.1, g - .4, f - rise * j / q, .2, .55 + j * .3, pale); } // steps to the door
+    { const c = L / 2, g = up(w.at(c, 0, 0)[0], WALK), rise = f - g, q = Math.max(1, Math.round(rise / .18)); for (let j = 0; j < q; j++) w.block('ashlar', c - 1.1, c + 1.1, g - .4, f - rise * j / q, .2, .55 + j * .3, ash); } // steps to the door
     for (let i = 1; i < n; i++) { // the columns stand between the bays
       const p = w.at(bw * i, 0, .55), H = roof - 1.75 - f; const foot = up(p[0], WALK) - .35; // each pedestal runs down into the sloping sidewalk
-      w.block('stone', bw * i - .5, bw * i + .5, foot, f + .3, .05, 1.05, pale); w.block('stone', bw * i - .56, bw * i + .56, foot, up(p[0], WALK) + .32, .05, 1.11, sand);
-      m.lathe('stone', p[0], f, p[2], [[.48, .3], [.5, .42], [.42, .52], [.45, .62], [.38, .72], [.385, H * .35], [.33, H - 1.0], [.38, H - .95]], pale, 24, 1, .3); m.lathe('stone', p[0], f, p[2], [[.32, H - .95], [.43, H - .7], [.36, H - .62], [.5, H - .36], [.44, H - .3], [.6, H - .06]], pale, 16, .92, .38);
+      w.block('ashlar', bw * i - .5, bw * i + .5, foot, f + .3, .05, 1.05, ash); w.block('ashlar', bw * i - .56, bw * i + .56, foot, up(p[0], WALK) + .32, .05, 1.11, grey);
+      m.lathe('ashlar', p[0], f, p[2], [[.48, .3], [.5, .42], [.42, .52], [.45, .62], [.38, .72], [.385, H * .35], [.33, H - 1.0], [.38, H - .95]], ash, 24, 1, .3); m.lathe('ashlar', p[0], f, p[2], [[.32, H - .95], [.43, H - .7], [.36, H - .62], [.5, H - .36], [.44, H - .3], [.6, H - .06]], ash, 16, .92, .38);
       lights.push({ x: p[0], y: f + .5, z: p[2] + .8, power: 2.6, c: [1, .72, .42], soft: .5 });
     }
-    w.block('stone', 0, L, roof - 1.75, roof - .8, -.1, 1.15, sand); signs.push({ wall: w, x: L / 2, y: roof - 1.27, h: .4, text: '44 KING STREET', ink: '#4a3826', out: 1.165 }); cornice(w, 0, L, roof - .8, pale, { h: 1.0, d: 1.5, mat: 'stone', gap: .8 });
-    shell(a, b, -44, SOUTH, roof, 'brick', red, f, [{ side: 'w', from: f + .4, floors: 2, bay: 3.5, arch: 'round', trim: sand, cornice: pale }]);
+    w.block('ashlar', 0, L, roof - 1.75, roof - .8, -.1, 1.15, grey); signs.push({ wall: w, x: L / 2, y: roof - 1.27, h: .4, text: '44 KING STREET', ink: '#4a3826', out: 1.165 }); cornice(w, 0, L, roof - .8, ash, { h: 1.0, d: 1.5, mat: 'ashlar', gap: .8 });
+    m.quad('walk', [b, height(b) + WALK, SOUTH + .1], [-4, height(-4) + WALK, SOUTH + .1], [-4, height(-4) + WALK, -26], [b, height(b) + WALK, -26], [1, 1, 1], [0, 1, 0]);
+    shell(a, b, -44, SOUTH, roof, 'ashlar', grey, f, [{ side: 'w', from: f + .4, floors: 2, bay: 3.5, arch: 'round', trim: ash, cornice: ash }]);
   }
   { // 46-52 King, the Holman Building: triple windows under decorative heads, three doors, columns, cornices
     const a = -33.4, b = -20.9, r = front(south(a, b), a, b, { roof: 34.1, floors: 2, bays: 1, shops: 3, shop: 4.9, shopCol: [green, black, wine], doors: [1.6, 2.05, 2.4], shopTrim: sand, col: [1.05, .86, .8], cornice: lin(0x6b5a44), deep: .8, cap: 1.4, arch: 'flat', wide: .01, trim: null });

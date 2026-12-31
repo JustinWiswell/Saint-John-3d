@@ -141,7 +141,7 @@ export class Wall {
     m.quad(mat, this.at(b, s), this.at(b, t), this.at(b, t, -deep), this.at(b, s, -deep), col, this.neg(X), [.8, .8, .35, .35]);
     m.quad(mat, this.at(a, s), this.at(b, s), this.at(b, s, -deep), this.at(a, s, -deep), col, [0, 1, 0], [.8, .8, .4, .4]);
     if (w.sill) this.block(w.trimMat || 'stone', a - .12, b + .12, s - .13, s + .02, -.05, .10, w.trim || col);
-    if (w.key) this.block('stone', mid - .13, mid + .13, t + rise - .04, t + rise + .36, 0, .12, w.trim);
+    if (w.key) this.block(w.trimMat || 'stone', mid - .13, mid + .13, t + rise - .04, t + rise + .36, 0, .12, w.trim);
     // sash: outer frame, meeting rail, bars
     const f = w.frame || [.055, .045, .04], z = -deep + .05, F = .055, top = t + rise;
     if (!w.noFrame) {

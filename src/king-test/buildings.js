@@ -221,33 +221,52 @@ export function buildBlock(m, lights) {
   }
   const kit = { m, lights, signs, beacons, upper, shop, awning, cornice, shell, floors, south, shopLight, streetAt, seedOf: () => ++seed };
   buildMerchants(kit); // 12-18 King
-  // ---- 2 King, the Domville Building: Second Empire sandstone, Doric below Corinthian, each storey shorter
+  // ---- 2 King, the Domville Building (Bank of Montreal), from Justin's photo: three storeys of grey-buff stone,
+  // seven bays on each street with the door across the cut corner, and a dark metal parapet at the lidar height
   {
-    const w = south(112, 131.6), L = w.length, f = height(112) + .5, low = height(131.6) - .5, tiers = [5.3, 4.5, 3.7]; let y = f;
-    w.block('stone', 0, L, low, f, -.2, .3, brown); const n = 6, bw = L / n;
-    tiers.forEach((h, k) => {
-      for (let i = 0; i < n; i++) {
-        const a = bw * i, c = a + bw / 2, r = bw * .27; seed++; const t = y + h - 1.25 - r; const mid = i === 3 && k === 0;
-        w.opening(a, a + bw, y, y + h, { a: c - r, b: c + r, s: mid ? y + .05 : y + .85, t, arch: 'round', mat: 'stone', col: sand, trim: pale, band: .24, key: true, sill: !mid, deep: .42, frame: lin(0x2f2a22), bars: [c], room: { x: a - .1, y, w: bw + .2, h }, kind: [k ? 0 : 1, k ? seed + rand() : 9.1, k ? 4.4 : 7] });
-        if (!k) shopLight(w, c, y + 2.2, .3, 2.6);
+    let wall3, pale3; const granite = [.9, 1.0, 1.04], seam = lin(0x3a3c38);
+    const f = height(112) + .55, low = height(131.6) - .6, tiers = [4.55, 3.9, 3.3], roof = 24.7, A = [127.5, SOUTH], B = [131.6, -17.4], D = Math.hypot(B[0] - A[0], B[1] - A[1]), dir = [(B[0] - A[0]) / D, (B[1] - A[1]) / D];
+    const king = south(112, 127.5), corner = new Wall(m, A, dir, [-dir[1], dir[0]], D), prince = new Wall(m, B, [0, -1], [1, 0], 28.6);
+    const column = (w, x, y, H, base, k) => { // a pedestal, a round shaft and its capital
+      const p = w.at(x, 0, .24); w.block('ashlar', x - .34, x + .34, y, y + base, 0, .60, k ? pale3 : granite);
+      m.lathe('ashlar', p[0], y, p[2], k ? [[.3, base], [.24, base + .12], [.2, H - .62], [.25, H - .5], [.23, H - .42], [.34, H - .1]] : [[.36, base], [.29, base + .14], [.25, H - .34], [.31, H - .24], [.37, H - .1]], pale3, 14, 1, k ? .15 : 0); w.block('ashlar', x - .36, x + .36, y + H - .1, y + H, 0, .62, pale3);
+    };
+    for (const [w, n] of [[king, 7], [prince, 7], [corner, 1]]) { // the west faces catch the sunset, so their stone is mixed cooler to stay grey
+      wall3 = w === king ? [1.10, 1.07, .98] : [1.12, 1.34, 1.42]; pale3 = w === king ? [1.3, 1.26, 1.15] : [1.38, 1.64, 1.72];
+      const L = w.length, door = w === corner, edge = door ? 1.1 : .75, bw = (L - edge * 2) / n; let y = f; const sill = door ? height(129.6) + WALK + .85 : f;
+      if (!door) w.block('ashlar', 0, L, low, f, -.2, .3, granite); else { for (const [a, b] of [[0, L / 2 - 1.15], [L / 2 + 1.15, L]]) w.block('ashlar', a, b, low, f, -.2, .3, granite); w.panel('ashlar', L / 2 - 1.15, L / 2 + 1.15, low, sill, 0, granite);  for (let q = 0; q < 5; q++) w.block('ashlar', L / 2 - 1.5, L / 2 + 1.5, low, sill - .17 * q, .0, .62 + .32 * q, granite); }
+      if (w === prince) for (let i = 0; i < n; i++) { const c = edge + bw * (i + .5); w.panel('paint', c - .5, c + .5, height(131.6) + .4, f - .35, .305, lin(0x1b1d20)); } // basement lights
+      tiers.forEach((h, k) => {
+        w.panel('ashlar', 0, edge, y, y + h, 0, wall3); w.panel('ashlar', L - edge, L, y, y + h, 0, wall3);
+        for (let i = 0; i < n; i++) {
+          const a = edge + bw * i, c = a + bw / 2, r = Math.min(k ? .62 : .78, bw * .27); seed++; const room = { x: a - .1, y, w: bw + .2, h };
+          if (door && !k) { w.panel('ashlar', a, c - 1.15, y, y + h, 0, wall3); w.panel('ashlar', c + 1.15, a + bw, y, y + h, 0, wall3); w.opening(c - 1.15, c + 1.15, sill, y + h, { a: c - 1.02, b: c + 1.02, s: sill + .02, t: y + h - 1.0, arch: 'flat', mat: 'ashlar', col: wall3, trim: pale3, trimMat: 'ashlar', band: .1, deep: .7, frame: lin(0x24211c), rails: [sill + 2.3, sill + 2.45, y + h - 2.1], bars: [c], room: { x: a, y: sill, w: bw, h: y + h - sill }, kind: [0, 3.2, 7] }); }
+          else w.opening(a, a + bw, y, y + h, k ? { a: c - r, b: c + r, s: y + .72, t: y + h - .98 - r, arch: 'round', mat: 'ashlar', col: wall3, trim: pale3, trimMat: 'ashlar', band: .22, key: true, sill: true, deep: .4, frame: lin(0x24211c), room, kind: [0, seed + rand(), 4.4] } : { a: c - r * 1.05, b: c + r * 1.05, s: y + .62, t: y + h - 1.0, arch: 'flat', mat: 'ashlar', col: wall3, trim: pale3, trimMat: 'ashlar', band: .1, deep: .4, frame: lin(0x24211c), rails: [y + h - 1.9], room, kind: [0, seed + rand(), 6] });
+          if (!k) shopLight(w, c, y + (door ? 3 : 2.2), w === king ? .5 : 1.3, door ? 8 : w === king ? 1.5 : 3.4, w === king ? undefined : [1, .84, .62]);
+        }
+        const H = h - .62, base = k ? .55 : .3; for (let i = 0; i <= n; i++) column(w, edge + bw * i, y, H, base, k); if (!door) for (const x of [.3, L - .3]) column(w, x, y, H, base, k);
+        w.block('ashlar', 0, L, y + H, y + H + .3, 0, .5, wall3); w.moulding('ashlar', -.12, L + .12, y + h - .34, [[.5, 0], [.56, .08], [.78, .18], [.82, .30], [.0, .38]], pale3); y += h;
+      });
+      for (let i = 0, q = Math.round(L / .34); i < q; i++) { const x = L * (i + .25) / q; w.block('ashlar', x, x + .17, y + .02, y + .2, 0, .62, pale3); } // dentils
+      w.moulding('ashlar', -.2, L + .2, y + .18, [[.5, 0], [.7, .06], [.9, .16], [.94, .30], [.2, .36]], pale3); w.block('metal', 0, L, y + .4, roof, -.3, .18, seam); for (let i = 0, q = Math.round(L / .5); i <= q; i++) { const x = L * i / q; w.block('metal', x - .03, x + .03, y + .4, roof + .02, .18, .24, seam); } w.block('metal', -.05, L + .05, roof, roof + .08, -.3, .28, seam);
+    }
+    { // the round pediment over the door with its coat of arms
+      const w = corner, c = D / 2, py = f + tiers[0] + .02; for (let i = 0; i < 12; i++) { const P = Math.PI * i / 12, Q = Math.PI * (i + 1) / 12, e = (t, r) => [c + Math.cos(t) * 1.75 * r, py + Math.sin(t) * .85 * r]; w.beam('ashlar', [...e(P, 1), .95], [...e(Q, 1), .95], .2, pale3); m.quad('ashlar', w.at(c, py, .85), w.at(c, py, .85), w.at(...e(Q, 1), .85), w.at(...e(P, 1), .85), wall3, w.O); m.quad('ashlar', w.at(...e(P, 1.05), 0), w.at(...e(Q, 1.05), 0), w.at(...e(Q, 1.05), .98), w.at(...e(P, 1.05), .98), pale3, [0, 1, 0]); }
+      w.block('ashlar', c - 1.85, c + 1.85, py - .14, py + .04, 0, 1.0, pale3); const p = w.at(c, py, .95); m.lathe('ashlar', p[0], py + .12, p[2], [[.05, 0], [.24, .1], [.3, .34], [.22, .6], [.05, .8]], pale3, 10, .95);
+      signs.push({ wall: w, x: c, y: py - .36, h: .34, text: 'BANK OF MONTREAL', ink: '#2d261c', out: .56 }, { wall: w, x: c, y: f + 11.75 - .47, h: .36, text: 'BANK OF MONTREAL', ink: '#4a4334', out: .51 });
+    }
+    const ring = [[112, SOUTH], A, B, [131.6, -46], [112, -46]]; for (let i = 1; i < 4; i++) m.quad('roof', [112, roof - .5, SOUTH], [ring[i][0], roof - .5, ring[i][1]], [ring[i + 1][0], roof - .5, ring[i + 1][1]], [112, roof - .5, SOUTH], slate, [0, 1, 0]);
+    const side = new Wall(m, [112, -46], [0, 1], [-1, 0], 32.9); wall3 = [1.1, 1.07, .98]; side.panel('ashlar', 0, 32.9, low, roof, 0, wall3); m.quad('ashlar', [112, low, -46], [131.6, low, -46], [131.6, roof, -46], [112, roof, -46], wall3, [0, 0, -1]);
+    m.quad('walk', [127.4, height(127.4) + WALK + .004, SOUTH + .1], [131.7, height(131.7) + WALK + .004, SOUTH + .1], [131.7, height(131.7) + WALK + .004, -17.6], [131.6, height(131.6) + WALK + .004, -17.6], [1, 1, 1], [0, 1, 0]); m.quad('walk', [131.4, height(131.6) + WALK, SOUTH + .1], [135.6, height(135.6) + WALK, SOUTH + .1], [135.6, height(135.6) + WALK, -46], [131.4, height(131.6) + WALK, -46], [1, 1, 1], [0, 1, 0]); m.quad('ashlar', [135.6, height(135.6) - .3, SOUTH], [135.6, height(135.6) - .3, -46], [135.6, height(135.6) + WALK, -46], [135.6, height(135.6) + WALK, SOUTH], granite, [1, 0, 0]);
+    { // the street clock in its granite planter
+      const u = 128.4, n = -8.6, y = height(u) + WALK, black = lin(0x101211), gold = lin(0x9a7a34); m.box('ashlar', u - 1.5, u + 1.5, y - .3, y + .55, n - 1, n + 1, granite); m.box('plain', u - 1.3, u + 1.3, y + .5, y + .6, n - .8, n + .8, [.05, .08, .03]);
+      m.box('metal', u - .26, u + .26, y + .55, y + 1.75, n - .26, n + .26, black); m.lathe('metal', u, y, n, [[.3, 1.75], [.2, 1.9], [.11, 2.1], [.1, 3.3], [.2, 3.42], [.3, 3.6]], black, 12); m.box('metal', u - .4, u + .4, y + 3.6, y + 4.55, n - .4, n + .4, black); m.lathe('metal', u, y + 4.55, n, [[.42, 0], [.3, .14], [.1, .24], [.05, .5], [.0, .6]], gold, 10);
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { // four faces reading twenty to six
+        const P = (a, r, o) => [u + dx * o + dz * Math.sin(a) * r, y + 4.08 + Math.cos(a) * r, n + dz * o - dx * Math.sin(a) * r], O = [dx, 0, dz]; for (let i = 0; i < 20; i++) { const a = i / 20 * 6.283, b = (i + 1) / 20 * 6.283; m.quad('glow', P(0, 0, .44), P(0, 0, .44), P(b, .4, .44), P(a, .4, .44), [1.5, 1.35, 1.05], O); m.quad('metal', P(a, .4, .46), P(b, .4, .46), P(b, .48, .46), P(a, .48, .46), black, O); }
+        const hand = (a, l, t) => { const q = t / l; m.quad('metal', P(a - 1.57, t, .45), P(a + 1.57, t, .45), P(a + q * .5, l, .45), P(a - q * .5, l, .45), black, O); }; hand(4.19, .33, .018); hand(2.97, .22, .026); for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283; m.quad('metal', P(a - .03, .31, .45), P(a + .03, .31, .45), P(a + .025, .37, .45), P(a - .025, .37, .45), black, O); }
       }
-      for (let i = 0; i <= n; i++) {
-        const x = Math.min(L - .42, Math.max(.42, bw * i)), p = w.at(x, 0, .26), H = h - .75;
-        w.block('stone', x - .42, x + .42, y, y + .4, 0, .66, pale);
-        m.lathe('stone', p[0], y, p[2], k ? [[.34, .4], [.27, .52], [.23, H - .8], [.3, H - .6], [.27, H - .5], [.38, H - .12]] : [[.38, .4], [.3, .55], [.25, H - .4], [.34, H - .25], [.4, H - .12]], pale, 14, 1, k ? .15 : 0);
-        w.block('stone', x - .42, x + .42, y + H - .12, y + H + .02, 0, .68, pale);
-      }
-      y += h; const last = k === 2;
-      if (!last) w.moulding('stone', -.1, L + .1, y - .75, [[.5, 0], [.55, .3], [.66, .36], [.8, .48], [.84, .62], [.0, .75]], pale);
-    });
-    cornice(w, 0, L, y - .75, pale, { h: 1.5, d: 1.05, mat: 'stone', gap: .82 });
-    // curved pediment with the lion's head over the door
-    const c = bw * 3.5, py = f + 5.35; for (let i = 0; i < 12; i++) { const A = Math.PI * i / 12, B = Math.PI * (i + 1) / 12; w.beam('stone', [c + Math.cos(A) * 1.35, py + Math.sin(A) * .85, .9], [c + Math.cos(B) * 1.35, py + Math.sin(B) * .85, .9], .24, pale); m.quad('stone', w.at(c, py, .82), w.at(c, py, .82), w.at(c + Math.cos(B) * 1.3, py + Math.sin(B) * .8, .82), w.at(c + Math.cos(A) * 1.3, py + Math.sin(A) * .8, .82), sand, w.O); }
-    const p = w.at(c, py + .12, .9); m.lathe('stone', p[0], p[1], p[2], [[.05, 0], [.24, .08], [.3, .26], [.24, .46], [.05, .55]], pale, 10, .95);
-    // mansard roof with dormers
-    const top = y + .8; const mr = lin(0x34353b); m.quad('roof', w.at(0, top, .1), w.at(L, top, .1), w.at(L - .8, top + 2.6, -1.3), w.at(.8, top + 2.6, -1.3), mr, [0, .5, 1]);
-    for (let i = 0; i < 4; i++) { const x = L * (i + .5) / 4; w.block('paint', x - .62, x + .62, top + .2, top + 2.1, -1.3, 0, cream); seed++; m.glass(w.at(x - .42, top + .4, .01), w.at(x + .42, top + .4, .01), w.at(x + .42, top + 1.8, .01), w.at(x - .42, top + 1.8, .01), w.O, [[1, .8, 3, 2.6], [1.84, .8, 3, 2.6], [1.84, 2.2, 3, 2.6], [1, 2.2, 3, 2.6]], [0, seed, 3]); }
-    shell(112, 131.6, -46, SOUTH, top, 'stone', sand, f, [{ side: 'w', from: height(131.6) + 5.5, floors: 2, bay: 3.4, arch: 'round', trim: pale, cornice: pale }]);
+      lights.push({ x: u, y: y + 4.1, z: n, power: 2, c: [1, .86, .62], soft: 1 });
+    }
   }
 
   // ---- Brunswick Square: brick piers, projecting glass bays, pale upper band and the towers above
