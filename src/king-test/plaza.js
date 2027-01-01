@@ -11,7 +11,6 @@ import { LAMP_TILE } from '../building-kit.js';
 import { COMMON, shared } from './shade.js';
 import { height, toBlock, WALK } from './layout.js';
 
-export const PATIO = { n: 19.75, sign: WALK + 4.0 }; // the front edge of the patios, and where their names stand
 const spot = (u, v) => toBlock(...plazaXZ(u, v));
 const ground = { heightAt: (x, z) => height(toBlock(x, z)[0]) + WALK - .25 }; // the map's pieces sit .28 above the ground they are given
 

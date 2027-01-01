@@ -104,7 +104,7 @@ export function buildUphill(k) {
     const a = -34.4, b = -22.5, z = NORTH - 2, w = new Wall(m, [a, z], [1, 0], [0, -1], b - a), L = w.length, g = up(b, .25), roof = 40.9, n = 5, h = (roof - 1 - g - 4.4) / 4, pn = 6;
     for (let f = 0; f < n; f++) for (let i = 0; i < pn; i++) { const s = f ? g + 4.4 + (f - 1) * h : g, t = g + 4.4 + f * h, l = L * i / pn, r = L * (i + 1) / pn; m.glass(w.at(l, s, 0), w.at(r, s, 0), w.at(r, t, 0), w.at(l, t, 0), w.O, [[l, 0, L, t - s], [r, 0, L, t - s], [r, t - s, L, t - s], [l, t - s, L, t - s]], [f ? 0 : 1, f * 3.7 + 12.2 + (f ? Math.floor(i / 2) * 5.3 : 0), 8]); w.block('metal', l - .04, l + .04, s, t, 0, .12, iron); if (!i) w.block('cast', 0, L, t - .28, t + .22, -.1, .16, f === 4 ? pale : lin(0x7f8a8e)); }
     w.block('brick', -.02, .7, g - 1.6, roof, -.2, .3, rose); w.block('brick', L - .7, L + .02, g - 1.6, roof, -.2, .3, rose); w.block('cast', 0, L, roof - 1, roof + .3, -.2, .35, pale); w.panel('cast', 0, L, g - 2, g, .02, brown);
-    signs.push({ wall: w, x: L / 2, y: g + 4.4, h: .36, text: 'CREDIT UNION', lit: true, out: .2 }); shopLight(w, L / 2, g + 2, .4, 9, [1, .84, .64]); shell(a, b, z, 46.5, roof - .05, 'brick', rose, g);
+    shopLight(w, L / 2, g + 2, .4, 9, [1, .84, .64]); shell(a, b, z, 46.5, roof - .05, 'brick', rose, g);
     void awning;
   }
   front(northUp(-47.5, -34.4), -47.5, -34.4, { roof: 36.9, floors: 2, bays: 5, shops: 2, shopCol: [wine, iron], awnings: [null, aw(0x1e4a3a)], col: [.92, .8, .8], arch: 'seg', wide: .56, cornice: lin(0x4c5a52), bars: 2 });
