@@ -79,7 +79,8 @@ export function buildPlaces({ m, fine, lights, lamp, bench, planter, foliage, tr
 
   // ---- the head of Market Slip: the gathering space with its stage, planting, patios and tidal steps
   const E = WEST.edge, south = city ? WEST.south : WEST.plaza, ey = top(E); // inside the map, the map's own ground carries on past the gathering space
-  slab('walk', 195, E, south, 11, grey, WALK); slab('walk', 207, E, 11, 31, grey, WALK); slab('walk', 195, 207, 11, 27, grey, -.03); curbU(195, south, 11, -1);
+  slab('walk', 195, E, south, 11, grey, WALK); slab('walk', 207, E, 11, 31, grey, WALK); slab('walk', 195, 207, 11, 27, grey, -.03); curbU(195, south, 11, -1); curbU(207, 11, 31, -1); curbU(184, 11.5, 45, 1);
+  for (let u = 195; u < 207; u += 3) m.quad('stone', [u, height(u) - .1, 11], [u + 3, height(u + 3) - .1, 11], [u + 3, top(u + 3), 11], [u, top(u), 11], [.82, .84, .87], [0, 0, 1]); // the curb where Water Street bends away
   for (let n = south; n < 30; n += 4) m.quad('cast', [E, -1, n], [E, -1, Math.min(30, n + 4)], [E, ey, Math.min(30, n + 4)], [E, ey, n], [.7, .68, .64], [1, 0, 0]);
   for (let u = E; u < (city ? 400 : 358); u += 6) { // the walk past the restaurants; the south wharf
     for (const [a, b, mat, col] of [[14, 31, 'walk', grey], [-62, -30, 'cast', [.8, .78, .74]]]) { if (a < 0 && !city) continue; m.quad(mat, [u, ey, a], [u + 6, ey, a], [u + 6, ey, b], [u, ey, b], col, [0, 1, 0]); const s = a > 0 ? a : b, o = a > 0 ? -1 : 1; m.quad('cast', [u, -1, s], [u + 6, -1, s], [u + 6, ey, s], [u, ey, s], [.62, .60, .56], [0, 0, o]); }

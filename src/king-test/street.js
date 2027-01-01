@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { lin } from './mesher.js';
 import { stalls, NOSE, TAIL, height, curb, crown, island, surface, onCross, south, north, NORTH, WALK, CROSS, rng } from './layout.js';
 import { buildPlaces } from './places.js';
-import { spot, CROSSWALKS } from './paths.js';
+import { spot, CROSSWALKS, WATER_CROSSINGS } from './paths.js';
 
 const black = lin(0x15171a), white = [.95, .93, .88];
 /** m: heavy pieces, fine: small things drawn only close by; both pick the section for a spot along the street. */
@@ -38,7 +38,7 @@ export function buildStreet(m, fine, lights, city = true) {
   for (const q of CROSS) for (const s of q.sides) for (let a = 4.5; a < (q.u > 180 && s > 0 ? 12 : city ? 150 : 84); a += 4) { // (inside the map, as far as the map makes room)
     const h = q.half; const z0 = s * a, z1 = s * (a + 4);
     for (let i = 0; i < 4; i++) { const x0 = q.u - h - .8 + 2 * (h + .8) * i / 4, x1 = q.u - h - .8 + 2 * (h + .8) * (i + 1) / 4; const y = (x, n) => height(x) * Math.max(0, 1 - (Math.abs(n) - 7) / 14) + (city ? height(q.u) : height(x)) * Math.min(1, (Math.abs(n) - 7) / 14); m.quad('asphalt', [x0, y(x0, z0), z0], [x1, y(x1, z0), z0], [x1, y(x1, z1), z1], [x0, y(x0, z1), z1], [1, 1, 1], [0, 1, 0]); }
-    if (a > 12.5) for (const e of [-1, 1]) { const x0 = q.u + e * h, x1 = q.u + e * (h + 2.6), y = height(city ? q.u : x0) + WALK; if (a < 24 || q.u > 180 || (q.u < -100 && (e < 0 || a < 60))) continue; m.quad('walk', [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], [1, 1, 1], [0, 1, 0]); m.quad('stone', [x0, y - .2, z0], [x0, y - .2, z1], [x0, y, z1], [x0, y, z0], [.8, .8, .8], [-e, 0, 0]); }
+    if (a > 12.5) for (const e of [-1, 1]) { const x0 = q.u + e * h, x1 = q.u + e * (h + 2.6), y = height(city ? q.u : x0) + WALK; if (a < 24 || q.u > 180 || (q.u < -100 && (e < 0 || a < 60))) continue; m.quad(!city && q.u < -100 && e > 0 && s > 0 && a > 44 ? 'paver' : 'walk', [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], [1, 1, 1], [0, 1, 0]); m.quad('stone', [x0, y - .2, z0], [x0, y - .2, z1], [x0, y, z1], [x0, y, z0], [.8, .8, .8], [-e, 0, 0]); }
     if (a < 13) for (const e of [-1, 1]) { const x0 = q.u + e * h; m.quad('stone', [x0, height(x0) - .1, z0], [x0, height(x0) - .1, z1], [x0, walkY(x0), z1], [x0, walkY(x0), z0], [.8, .8, .8], [-e, 0, 0]); }
   }
   // painted lines, laid just over the road
@@ -46,6 +46,11 @@ export function buildStreet(m, fine, lights, city = true) {
   const yellow = lin(0xd9a520).map((x) => x * .8), paint = white.map((x) => x * .72);
   for (const [a, b] of [[-131, -64], [-58, -10], [10, 56], [76, 129]]) { mark(a, b, -.16, -.05, yellow); mark(a, b, .05, .16, yellow); }
   for (const u of CROSSWALKS) for (let n = -4.3; n < 4.4; n += .95) mark(u - 1.3, u + 1.3, n - .24, n + .24, paint);
+  for (const [[a, b], [c, d]] of WATER_CROSSINGS) { // bars along the way the cars go
+    const l = Math.hypot(c - a, d - b), x = (c - a) / l, z = (d - b) / l, at = (s, o) => { const u = a + x * s - z * o, n = b + z * s + x * o; return [u, roadY(u, n) + .035, n]; };
+    for (let s = .8; s < l - .6; s += .95) m.quad('mark', at(s, -1.4), at(s + .48, -1.4), at(s + .48, 1.4), at(s, 1.4), paint, [0, 1, 0], .7 + .3 * rand());
+  }
+  strip('asphalt', U1, 195.2, -4.6, 4.6, -4.6, 4.6, (u) => height(u) + .01, [1, 1, 1], 1, 2); // Water Street across the foot of King
   mark(10.2, 10.6, -4.4, -.3, paint); mark(128.2, 128.6, .3, 4.4, paint);
   for (const { u, s } of stalls()) for (let i = 0; i < 5; i++) { // each line runs back from the curb at 45 degrees
     const n0 = TAIL + (NOSE - TAIL) * i / 5, n1 = TAIL + (NOSE - TAIL) * (i + 1) / 5, x0 = u - s * (NOSE - n0), x1 = u - s * (NOSE - n1), p = (x, n) => [x, roadY(x, n) + .012, s * n]; m.quad('mark', p(x0 - .07, n0), p(x0 + .07, n0), p(x1 + .07, n1), p(x1 - .07, n1), paint, [0, 1, 0], .75 + .25 * rand());

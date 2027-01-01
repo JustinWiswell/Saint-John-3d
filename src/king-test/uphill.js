@@ -13,7 +13,7 @@ export function buildUphill(k) {
   const up = (u, h) => height(u) + h; const aw = (hex) => [...lin(hex), 1];
   /** An ordinary commercial front: shops, then rows of windows, then a cornice at the lidar roof. */
   function front(w, a, b, o) {
-    const L = w.length, y = up((a + b) / 2, o.shop ?? 4.7), roof = o.roof, body = roof - y - (o.cap ?? 1.2), h = body / o.floors, n = o.shops ?? 1, back = w.out[1] > 0 ? [-42, SOUTH] : [NORTH, 46.5];
+    const L = w.length, y = up((a + b) / 2, o.shop ?? 4.7), roof = o.roof, body = roof - y - (o.cap ?? 1.2), h = body / o.floors, n = o.shops ?? 1, back = w.out[1] > 0 ? [-42, SOUTH] : [NORTH, 47.7];
     for (let i = 0; i < n; i++) shop(w, L * i / n, L * (i + 1) / n, y, { col: o.shopCol?.[i] || iron, sign: o.shopCol?.[i], trim: o.shopTrim || cream, awning: o.awnings?.[i] || null, door: o.doors?.[i], frame: black, ...o.front });
     const st = { mat: o.mat || 'brick', col: o.col || red, trim: o.trim === undefined ? sand : o.trim, frame: o.frame || lin(0x2d2018) };
     upper(w, 0, L, o.bays, floors(y, Array.from({ length: o.floors }, (_, i) => ({ h, glass: h * (o.glass ?? .54), sill: h * .2, arch: Array.isArray(o.arch) ? o.arch[i] : o.arch || 'seg', wide: o.wide || .54, bars: o.bars && i < o.bars, trim: st.trim === null ? null : undefined }))), st);
@@ -98,20 +98,20 @@ export function buildUphill(k) {
     for (let i = 0; i < 2; i++) shop(w, L * i / 2, L * (i + 1) / 2, y, { col: black, sign: lin(0x2b2f36), trim: lin(0x77736b), frame: black, pier: .4, base: .25, head: 3.5 });
     const st = { mat: 'cast', col: sand, trim: null, frame: black }; const rows = floors(y, Array.from({ length: n }, () => ({ h, glass: 1.75, sill: .95, arch: 'flat', wide: .8, bars: 1, trim: null }))); upper(w, 0, L, 5, rows, st);
     for (let i = 0; i <= 5; i++) { const x = Math.min(L - .3, L * i / 5); w.block('cast', x, x + .3, y, roof, 0, .22, pale); } w.block('cast', 0, L, roof - 1, roof + .4, -.2, .3, pale);
-    shell(a, b, NORTH, 46.5, roof, 'cast', sand, y, [{ side: 'w', from: y, floors: n, bay: 3, arch: 'flat', trim: pale, open: false }]);
+    shell(a, b, NORTH, 47.7, roof, 'cast', sand, y, [{ side: 'w', from: y, floors: n, bay: 3, arch: 'flat', trim: pale, open: false }]);
   }
   {
     const a = -34.4, b = -22.5, z = NORTH - 2, w = new Wall(m, [a, z], [1, 0], [0, -1], b - a), L = w.length, g = up(b, .25), roof = 40.9, n = 5, h = (roof - 1 - g - 4.4) / 4, pn = 6;
     for (let f = 0; f < n; f++) for (let i = 0; i < pn; i++) { const s = f ? g + 4.4 + (f - 1) * h : g, t = g + 4.4 + f * h, l = L * i / pn, r = L * (i + 1) / pn; m.glass(w.at(l, s, 0), w.at(r, s, 0), w.at(r, t, 0), w.at(l, t, 0), w.O, [[l, 0, L, t - s], [r, 0, L, t - s], [r, t - s, L, t - s], [l, t - s, L, t - s]], [f ? 0 : 1, f * 3.7 + 12.2 + (f ? Math.floor(i / 2) * 5.3 : 0), 8]); w.block('metal', l - .04, l + .04, s, t, 0, .12, iron); if (!i) w.block('cast', 0, L, t - .28, t + .22, -.1, .16, f === 4 ? pale : lin(0x7f8a8e)); }
     w.block('brick', -.02, .7, g - 1.6, roof, -.2, .3, rose); w.block('brick', L - .7, L + .02, g - 1.6, roof, -.2, .3, rose); w.block('cast', 0, L, roof - 1, roof + .3, -.2, .35, pale); w.panel('cast', 0, L, g - 2, g, .02, brown);
-    shopLight(w, L / 2, g + 2, .4, 9, [1, .84, .64]); shell(a, b, z, 46.5, roof - .05, 'brick', rose, g);
+    shopLight(w, L / 2, g + 2, .4, 9, [1, .84, .64]); shell(a, b, z, 47.7, roof - .05, 'brick', rose, g);
     void awning;
   }
   front(northUp(-47.5, -34.4), -47.5, -34.4, { roof: 36.9, floors: 2, bays: 5, shops: 2, shopCol: [wine, iron], awnings: [null, aw(0x1e4a3a)], col: [.92, .8, .8], arch: 'seg', wide: .56, cornice: lin(0x4c5a52), bars: 2 });
   front(northUp(-60, -47.5), -60, -47.5, { roof: 35.1, floors: 2, bays: 6, shops: 2, shop: 4.3, front: { head: 2.7 }, shopCol: [navy, lin(0x3a2a20)], awnings: [aw(0x7c1f22), null], col: red, trim: pale, arch: ['seg', 'round'], cornice: cream, cap: 1 });
   front(northUp(-77, -60), -77, -60, { roof: 39.7, floors: 3, bays: 6, shops: 3, shopCol: [black, green, lin(0x2b2f36)], awnings: [null, null, aw(0x2a4d6b)], col: buff, trim: pale, frame: black, mat: 'brick', arch: 'flat', wide: .7, cornice: pale, cap: 1.1, deep: .45, capping: { mat: 'stone', gap: 1.6 } });
   { // 81-91 King: the old Woolworth's block is gone. The latest lidar shows bare ground and a tower crane.
-    const a = -132.7, b = -77, dirt = lin(0x5a4a3a), y0 = 26.6; m.quad('plain', [a, 28.8, NORTH], [b, y0, NORTH], [b, y0, 46.5], [a, 29.2, 46.5], dirt, [0, 1, 0]);
+    const a = -132.7, b = -77, dirt = lin(0x5a4a3a), y0 = 26.6; m.quad('plain', [a, 28.8, NORTH], [b, y0, NORTH], [b, y0, 47.7], [a, 29.2, 47.7], dirt, [0, 1, 0]);
     const art = [lin(0x24506e), lin(0xb9552b), lin(0x2f5d49), lin(0xc9b98c), lin(0x6d2b45)];
     for (const w of [new Wall(m, [a, NORTH - .6], [1, 0], [0, -1], b - a), new Wall(m, [a - .3, NORTH - .6], [0, 1], [-1, 0], 30)]) {
       const n = Math.round(w.length / 2.44), s = w.length / n; for (let i = 0; i < n; i++) { const x = s * i, g = Math.min(streetAt(w, x), streetAt(w, x + s)), t = g + 2.55; w.block('paint', x, x + s - .02, g - .5, t, -.06, .02, i % 4 === 1 ? art[(i >> 2) % 5] : lin(0x39424a), i % 2 ? .95 : 1); w.block('paint', x, x + s, t, t + .1, -.08, .06, lin(0x8b7a5c)); if (i % 4 === 1) { w.panel('paint', x + .3, x + s - .3, g + .5, t - .5, .03, art[(i + 2 >> 1) % 5].map((v) => v * 1.4)); } if (i % 6 === 3) { w.block('metal', x - .05, x + .05, t, t + .5, 0, .35, black); const p = w.at(x, t + .42, .32); m.lathe('glow', p[0], p[1], p[2], [[.04, 0], [.09, .06], [.04, .12]], [8, 6, 3.6], 8); lights.push({ x: p[0], y: p[1] - .1, z: p[2], power: 2.6, c: [1, .8, .55], soft: .8 }); } }

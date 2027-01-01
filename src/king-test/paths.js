@@ -1,6 +1,6 @@
 // Justin's rule: posts, lamps, planters, benches and trees never stand where people walk or cars drive.
 // Everything placed on the ground asks `spot` for a place. It moves to the nearest free one, or is left out.
-import { TRAIL } from '../waterfront.js';
+import { TO_WATER_ST, TRAIL, WATER_ST_WALK } from '../waterfront.js';
 import { plazaXZ } from '../market-plaza.js';
 import { toBlock, CROSS, SQUARE, WEST, curb, north, onRoad, south } from './layout.js';
 
@@ -9,7 +9,9 @@ export const WATER_ST = [[189.5, 11], [193, 17], [202, 27], [216, 47], [232, 71]
 export const CLEAR = 11.3; // on King the walk is kept open from here to the fronts; furniture stays by the curb
 /** Market Slip: the way past the patios, and the red Harbour Passage path. */
 export const PATIO_WALK = [205, 309, 15.1, 17.1];
-const RED = TRAIL.map(([u, v]) => toBlock(...plazaXZ(u, v)));
+const RED = [[TRAIL, 1.6], [TO_WATER_ST, 1], [WATER_ST_WALK, 1.3]].map(([line, half]) => ({ half, line: line.map(([u, v]) => toBlock(...plazaXZ(u, v))) })); // half: metres kept clear to each side
+/** Crossings of Water Street, from walk to walk (the City's curb ramps): King's south side, and the red path to King's north side. */
+export const WATER_CROSSINGS = [[[183.6, -15.5], [195.6, -15.5]], [[207, 15.6], [192.2, 25.6]]];
 const { u0, u1, n: N, bu, bn } = SQUARE;
 export const SQUARE_WALKS = [[u1, -N + 1.5], [u1, N - 1.5], [u0, -N + 1.5], [u0, N - 1.5], [u1, bn], [u0, bn], [bu, -N], [bu, N]];
 const STAGE = [253, 278, -15, -1];
@@ -29,7 +31,7 @@ export function pathAt(u, n) {
   const bend = u > 180 && n > 12; // Water Street swings away here
   if (!bend && (onRoad(u, n) || CROSS.some((c) => c.sides.includes(s) && d > curb(u, s) && Math.abs(u - c.u) < c.half + .1))) return 'drive';
   for (let i = 1; i < WATER_ST.length; i++) if (toLine(u, n, WATER_ST[i - 1], WATER_ST[i]) < 6) return 'drive';
-  if (u >= 195) return inside(PATIO_WALK, u, n) || RED.some((p, i) => i && toLine(u, n, RED[i - 1], p) < 1.6) ? 'walk' : null;
+  if (u >= 195) return inside(PATIO_WALK, u, n) || RED.some(({ line, half }) => line.some((p, i) => i && toLine(u, n, line[i - 1], p) < half)) ? 'walk' : null;
   if (CROSSWALKS.some((c) => Math.abs(u - c) < 1.5) && d < CLEAR) return 'walk'; // crossings and the way onto them
   if (!bend && CROSS.some((c) => c.sides.includes(s) && Math.abs(u - c.u) < c.half + 1.2) && d > CLEAR) return 'walk';
   if (d > Math.abs(s < 0 ? south(u) : north(u)) - (s > 0 && u < 0 ? 2.2 : .9)) return null; // the fronts and their columns

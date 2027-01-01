@@ -46,7 +46,7 @@ export function installStreetCut(toBlock) {
           const float above = 1.0; // the ground's own layers are drawn a little towards the eye
         #endif
         vec2 m = texture2D( kingMask[ 0 ], b ).rg;
-        if ( ( m.r > 0.5 && ( m.r > 0.8 || p.y < texture2D( kingMask[ 1 ], b ).r + 3.0 ) && ( z < kingRange.y * 0.98 || p.y > texture2D( kingMask[ 1 ], b ).r + above ) ) || ( m.g > 0.5 && p.y > texture2D( kingMask[ 1 ], b ).r + above ) ) return true;
+        if ( ( m.r > 0.5 && ( m.r > 0.8 || p.y < texture2D( kingMask[ 1 ], b ).r + 3.0 ) && ( z < kingRange.y * 0.98 || p.y > texture2D( kingMask[ 1 ], b ).r + above ) ) || ( m.g > 0.5 && p.y > texture2D( kingMask[ 1 ], b ).r + ( m.g < 0.8 ? 1.2 : above ) ) ) return true;
       }
     #endif
     return false;

@@ -14,7 +14,7 @@ import { gpuOnly } from '../gpu-only.js';
 
 const FETCH = 620, SHOW = 340, LEAVE = 400; // metres from the street to the camera
 const BLEND = .9; // seconds the old and the new street take to melt into each other
-const SITE = (u, n) => u > -142 && u < -76.9 && n > 0 && n < 62; // 81-91 King: torn down in 2021, so nothing of the map's old block comes back
+const SITE = (u, n) => u > -142 && u < -76.9 && n > 0 && n < 48; // 81-91 King: torn down in 2021, so nothing of the map's old block comes back
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
 export class KingStreet {
@@ -97,7 +97,7 @@ export class KingStreet {
     const out = mask.image.data, { w, h } = MASK, cell = (u1 - u0) / w, built = new Uint8Array(w * h);
     for (let j = 0, k = 0; j < h; j++) for (let i = 0; i < w; i++, k++) { out[k * 2] = px[k * 4 + 1] > 127 ? 255 : 0; out[k * 2 + 1] = 0; built[k] = px[k * 4] / 2 > height(u0 + (i + .5) * cell) + 3.5 ? 1 : 0; }
     // the map's buildings here: only what stands under a detailed building (or in the street) goes, the rest of each stays standing
-    const tall = this.mapHeights(), closing = [], stay = [], over = []; this.cutBuildings = 0;
+    const tall = this.mapHeights(), closing = [], stay = [], over = [], market = Math.round((48.2 - n0) / cell) * w; // South Market Street and the City Market start here, right behind the buildings of upper King: only what sticks out overhead goes (half way), not the paving this.cutBuildings = 0;
     for (const b of this.world.bldByIndex || []) {
       if (!b) continue; const [cu, cn] = toBlock((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2); if (cu < u0 - 60 || cu > u1 + 60 || cn < n0 - 60 || cn > n1 + 60) continue;
       const ring = []; for (let i = 0; i < b.pts.length; i += 2) { const [u, n] = toBlock(b.pts[i], b.pts[i + 1]); ring.push([(u - u0) / cell, (n - n0) / cell]); }
@@ -105,7 +105,7 @@ export class KingStreet {
       const { cells, keep } = remains(ring, w, h, (i, j) => { const u = u0 + (i + .5) * cell, n = n0 + (j + .5) * cell; const k = j * w + i; return (built[k] && !(tower && tall[k] > px[k * 4] / 2 + 14)) || (n > SOUTH - 1 && n < (u < 0 ? NORTH_UP : NORTH) + 1) || SITE(u, n); });
       if (!cells.length) continue; if (b.lift > 2) { over.push(cells); continue; } // a walkway over the street
       const kept = cells.filter((k) => keep.has(k)); stay.push(kept); if (kept.length === cells.length) continue; this.cutBuildings++;
-      for (const i of cells) if (!keep.has(i)) for (let a = -3; a < 4; a++) for (let c = -3; c < 4; c++) { const k = i + a * w + c; if (k >= 0 && k < w * h) out[k * 2 + 1] = 255; } // and the cornices and steps that stick out
+      for (const i of cells) if (!keep.has(i)) for (let a = -3; a < 4; a++) for (let c = -3; c < 4; c++) { const k = i + a * w + c; if (k >= 0 && k < w * h) out[k * 2 + 1] = Math.max(out[k * 2 + 1], k >= market && k % w < 660 && Math.max(Math.abs(a), Math.abs(c)) > 1 ? 160 : 255); } // and the cornices and steps that stick out
       closing.push(...openSides(cells, keep, w, (k) => Math.min(tall[k], b.top)).map((e) => ({ e, b })));
     }
     for (const c of stay) for (const i of c) out[i * 2] = out[i * 2 + 1] = 0;

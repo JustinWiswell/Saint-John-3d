@@ -91,6 +91,10 @@ function tools(b,ground) {
 
 // The red path's centreline. apron: false when the ground has its own paving (King Street's close-up).
 export const TRAIL=[[-50,4],[-27,4],[-10,5],[-3,12],[-4,19],[-9,30],[-1,40],[-2,50],[-10,53],[-28,53],[-49,53]];
+// It carries on past the patios to Water Street, where the City's brick walk comes down from the north
+// and the two crossings to King Street begin (the City's sidewalk lines).
+export const TO_WATER_ST=[[-3.2,14.4],[2,13.8],[40,13.8],[84,13.8],[92.3,14.6]];
+export const WATER_ST_WALK=[[74.7,-8.4],[77.2,-5.1],[91,15]];
 export function stage(b,{base,top,apron=true},ground) {
   const {grade,at,post,pad,tape}=tools(b,ground);
   const foot=b.footDm;
@@ -115,6 +119,14 @@ export function stage(b,{base,top,apron=true},ground) {
     for(let j=1;j<=steps;j++) samples.push([x+dx*j/steps,z+dz*j/steps]);
   }
   tape(samples,3.6,.15,0xc54e4b);
+  for(const [line,h,wide] of [[TO_WATER_ST,.155,2],[WATER_ST_WALK,.16,2.6]]){
+    const way=[];
+    for(let i=1;i<line.length;i++){
+      const [a,c]=line[i-1],dx=line[i][0]-a,dz=line[i][1]-c,n=Math.ceil(Math.hypot(dx,dz)/2);
+      for(let j=i>1?1:0;j<=n;j++) way.push([a+dx*j/n,c+dz*j/n]);
+    }
+    tape(way,wide,h,0xc54e4b);
+  }
   pad(rink,.14,0xe8dac2);
   tape(rink,.28,.19,0x918777,true);
   for(const [i,ring] of beds.entries()){
