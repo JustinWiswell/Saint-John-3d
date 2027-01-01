@@ -13,6 +13,7 @@ import { loadCars } from './cars.js';
 import { loadPeople } from './people.js';
 import { rng } from './layout.js';
 import { setHour } from './hour.js';
+import { gardenMesh } from './plaza.js';
 
 function texture(base, renderer, name) {
   return new Promise((ok, no) => new THREE.TextureLoader().load(`${base}${name}.webp`, (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); t.colorSpace = THREE.NoColorSpace; ok(t); }, undefined, no));
@@ -101,7 +102,7 @@ export async function makeStreet(renderer, { base, pixels, step = async () => {}
 
   await step(.3, 'Laying King Street…');
   const lights = [], cuts = [-142, -72, 2, 70, 136, 236]; const mesher = new Split(cuts), fine = new Split([-170, -142, -106, -72, -36, 2, 36, 70, 104, 136, 180, 236, 280]); bakeGround();
-  const { signs, beacons } = buildBlock(mesher, lights), street = buildStreet(mesher, fine, lights);
+  const { signs, beacons } = buildBlock(mesher, lights), street = buildStreet(mesher, fine, lights, city);
   await step(.45, 'Lighting the lamps…'); bakeLight(lights);
   // the sky once into a small cube, for reflections
   const dome = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 20), skyMaterial()); dome.frustumCulled = false; dome.renderOrder = 1;
@@ -114,7 +115,7 @@ export async function makeStreet(renderer, { base, pixels, step = async () => {}
     paint: opaque({ rough: .35, shine: .05, side: THREE.DoubleSide }), metal: opaque({ rough: .3, shine: .10 }), plain: opaque({ rough: .7 }), roof: opaque({ rough: .8 }), slope: opaque({ rough: .06, shine: .10 }), cloth: opaque({ rough: .9, shine: .02, side: THREE.DoubleSide }), leafy: opaque({ rough: .8, side: THREE.DoubleSide }),
     mark: opaque({ rough: .6, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }), glow: opaque({ glow: 1 }), glass: glassMaterial(),
   };
-  const big = mesher.meshes(materials); for (const mesh of big) scene.add(mesh); await step(.5); const small = fine.meshes(materials); small.forEach((o) => scene.add(o)); scene.add(signBoards(signs, street.signs)); scene.add(dome);
+  const big = mesher.meshes(materials); for (const mesh of big) scene.add(mesh); await step(.5); const small = fine.meshes(materials); small.forEach((o) => scene.add(o)); scene.add(signBoards(signs, street.signs)); scene.add(gardenMesh(street.garden)); scene.add(dome);
   const leafMat = opaque({ rough: .6, side: THREE.DoubleSide }); leafMat.vertexShader = leafMat.vertexShader.replace('attribute vec4 color;', 'attribute vec4 color; attribute vec3 tint;').replace('vC=color;', 'vC=vec4(tint,1.);'); scene.add(leaves(street.trees, leafMat));
   if (city) {
     await step(.6, 'Raising the rest of Uptown…');

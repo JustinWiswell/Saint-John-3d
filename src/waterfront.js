@@ -32,7 +32,7 @@ const terraces=[
   [42,52,0x71432a,0x45603f,0xe0bf80,[44.2,49.7]],
   [52.3,61.6,0x743126,0xbc7038,0xf2ddb0,[54.6]]
 ];
-const beds=[
+export const beds=[
   [[-2,16],[14,16],[13,21],[7,25],[-1,21]],
   [[7,26],[16,22],[14,31],[19,34],[19,44],[6,38],[10,31]],
   [[0,39],[7,39],[15,48],[3,53]],
@@ -89,12 +89,14 @@ function tools(b,ground) {
   return {grade,at,post,pad,tape};
 }
 
-export function stage(b,{base,top},ground) {
+// The red path's centreline. apron: false when the ground has its own paving (King Street's close-up).
+export const TRAIL=[[-50,4],[-27,4],[-10,5],[-3,12],[-4,19],[-9,30],[-1,40],[-2,50],[-10,53],[-28,53],[-49,53]];
+export function stage(b,{base,top,apron=true},ground) {
   const {grade,at,post,pad,tape}=tools(b,ground);
   const foot=b.footDm;
   b.footDm=0; // ground materials should not receive wall-foot occlusion
   // Paved apron with the shoreline and diagonal street kept clear.
-  for(let v=0;v<58;v+=3){
+  for(let v=0;v<58&&apron;v+=3){
     const next=Math.min(v+3,58);
     const lo=t=>t<16?-20+t*.6875:t<40?-9:-9-(t-40)*.46;
     const hi=t=>Math.min(96,67+t*.79);
@@ -104,7 +106,7 @@ export function stage(b,{base,top},ground) {
       if(tile.every(q=>q[1]>4)) face(b,tile,[0xe0dbcf,0xe3dfd5,0xdedbd4,0xd9d7cc][(i*31+v/3)%4]);
     }
   }
-  const trail=smooth([[-50,4],[-27,4],[-10,5],[-3,12],[-4,19],[-9,30],[-1,40],[-2,50],[-10,53],[-28,53],[-49,53]],2,false);
+  const trail=smooth(TRAIL,2,false);
   // Resolve the grade break at the west quay even on the straight runs.
   const samples=[trail[0]];
   for(let i=1;i<trail.length;i++){
@@ -195,11 +197,11 @@ export function stage(b,{base,top},ground) {
   return {eave:peak-.75};
 }
 
-const trees=[[1,19],[11,29],[5,46],[18,49],[48,47],[61,41],[75,19],[91,37],[77,31],
+export const trees=[[1,19],[11,29],[5,46],[18,49],[48,47],[61,41],[75,19],[91,37],[77,31],
     [1,55],[10,55],[23,55],[34,55],[47,55],[56,55],[68,55],[79,55],[91,55]];
 
 // The plaza's lamp posts (plaza u, v). night.js lights them: plazaLampHeads.
-const PLAZA_LAMPS=[[-7,11],[3,14],[19,13],[32,14],[48,14],[62,14],[8,35],[23,44],[46,42],[73,43],[88,44],[68,26],[84,25]];
+export const PLAZA_LAMPS=[[-7,11],[3,14],[19,13],[32,14],[48,14],[62,14],[8,35],[23,44],[46,42],[73,43],[88,44],[68,26],[84,25]];
 /** World [x, y, z] of each plaza lamp head (where its glow and pool go at night). */
 export function plazaLampHeads(ground){
   return PLAZA_LAMPS.map(([u,v])=>{
@@ -210,7 +212,8 @@ export function plazaLampHeads(ground){
 }
 
 // Street furniture shares the existing near-only, double-sided block batch.
-export function plazaDetails(b,ground) {
+// own: false leaves out the tree trunks and lamp posts (King Street's close-up brings its own).
+export function plazaDetails(b,ground,{own=true}={}) {
   const {at,post,tape}=tools(b,ground);
   function disc(u,v,h,r,r2,rise,col,n=8,alt=col) {
     const centre=at(u,v,h);
@@ -229,7 +232,7 @@ export function plazaDetails(b,ground) {
       }
     }
   }
-  for(const [i,[u,v]] of trees.entries()){
+  if(own) for(const [i,[u,v]] of trees.entries()){
     const h=3.2+(i*7%5)*.29;
     post([u,v,.3],[u,v,h],.19,0x604533);
     for(const s of [-1,1]) {
@@ -242,7 +245,7 @@ export function plazaDetails(b,ground) {
     post([u-1.2,10.5,.72],[u+1.2,10.5,.72],.38,0x547334);
     for(let k=-2;k<=2;k++) disc(u+k*.45,10.5,.83,.22,.09,.23,k%2?0xf5a333:0xce3852,5);
   }
-  for(const [u,v] of PLAZA_LAMPS){
+  if(own) for(const [u,v] of PLAZA_LAMPS){
     post([u,v,0],[u,v,5],.11,steel);
     post([u,v,4.9],[u+.94,v,5.15],.13,steel);
     post([u+.4,v,4.93],[u+.94,v,5.07],.105,light,LAMP_TILE);
@@ -317,7 +320,7 @@ export function gardenDetails(b,ground){
 
 // Three intersecting leaf sprays with a tilted upper layer. Vary elevation,
 // pigment and orientation, while retaining clear paths between planting beds.
-export function planting(b,ground){
+export function planting(b,ground,{crowns=true}={}){
   const {at}=tools(b,ground);
   const rand=sequence(284);
   function clump(u,v,h,r,rise,colour,grass=false){
@@ -338,7 +341,7 @@ export function planting(b,ground){
       b.tri(n,n+1,n+2); b.tri(n,n+2,n+3);
     }
   }
-  for(const [i,[u,v]] of trees.entries()){
+  if(crowns) for(const [i,[u,v]] of trees.entries()){
     const h=3.2+(i*7%5)*.29;
     for(let k=0;k<7;k++){
       const a=k*2.4+i,r=k===6?0:.65+rand()*.42;

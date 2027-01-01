@@ -1,17 +1,18 @@
 // Justin's rule: posts, lamps, planters, benches and trees never stand where people walk or cars drive.
 // Everything placed on the ground asks `spot` for a place. It moves to the nearest free one, or is left out.
-import { CROSS, SQUARE, WEST, curb, north, onRoad, south } from './layout.js';
+import { TRAIL } from '../waterfront.js';
+import { plazaXZ } from '../market-plaza.js';
+import { toBlock, CROSS, SQUARE, WEST, curb, north, onRoad, south } from './layout.js';
 
 export const CROSSWALKS = [-131.2, -61, -7.2, 7.2, 59, 73, 132.4, 147.6];
 export const WATER_ST = [[189.5, 11], [193, 17], [202, 27], [216, 47], [232, 71], [263, 113], [296, 160]]; // its bend north, 12 m wide
 export const CLEAR = 11.3; // on King the walk is kept open from here to the fronts; furniture stays by the curb
-/** Brick walks across the ground at Market Slip: [u0, u1, n0, n1]. */
-export const SLIP_WALKS = [
-  ...[-40, -20, 0, 20].map((n) => [n > 11 ? 210 : 197, WEST.edge - .8, n - 1.6, n + 1.6]),
-  ...[205, 235, 265, 318].map((u) => [u - 1.6, u + 1.6, WEST.south, u < 210 ? 10 : 21.6]), [293.4, 296.6, WEST.south, -18.4], [293.4, 296.6, -7.2, 21.6]];
+/** Market Slip: the way past the patios, and the red Harbour Passage path. */
+export const PATIO_WALK = [205, 309, 15.1, 17.1];
+const RED = TRAIL.map(([u, v]) => toBlock(...plazaXZ(u, v)));
 const { u0, u1, n: N, bu, bn } = SQUARE;
 export const SQUARE_WALKS = [[u1, -N + 1.5], [u1, N - 1.5], [u0, -N + 1.5], [u0, N - 1.5], [u1, bn], [u0, bn], [bu, -N], [bu, N]];
-const SAND = [265.7, 305.3, -18.2, -7.4], STAGE = [271, 281.4, 7.3, 15.2], KIOSKS = [[215.4, 220.4, 6.4, 10.9], [225.5, 230.5, 3.2, 7.7]];
+const STAGE = [253, 278, -15, -1];
 
 const toLine = (u, n, a, b) => { const x = b[0] - a[0], z = b[1] - a[1], t = Math.max(0, Math.min(1, ((u - a[0]) * x + (n - a[1]) * z) / (x * x + z * z))); return Math.hypot(u - a[0] - x * t, n - a[1] - z * t); };
 const inside = ([a, b, c, d], u, n) => u > a && u < b && n > c && n < d;
@@ -28,7 +29,7 @@ export function pathAt(u, n) {
   const bend = u > 180 && n > 12; // Water Street swings away here
   if (!bend && (onRoad(u, n) || CROSS.some((c) => c.sides.includes(s) && d > curb(u, s) && Math.abs(u - c.u) < c.half + .1))) return 'drive';
   for (let i = 1; i < WATER_ST.length; i++) if (toLine(u, n, WATER_ST[i - 1], WATER_ST[i]) < 6) return 'drive';
-  if (u >= 195) return SLIP_WALKS.some((r) => inside(r, u, n)) || (n > 26.6 && n < 29) ? 'walk' : null;
+  if (u >= 195) return inside(PATIO_WALK, u, n) || RED.some((p, i) => i && toLine(u, n, RED[i - 1], p) < 1.6) ? 'walk' : null;
   if (CROSSWALKS.some((c) => Math.abs(u - c) < 1.5) && d < CLEAR) return 'walk'; // crossings and the way onto them
   if (!bend && CROSS.some((c) => c.sides.includes(s) && Math.abs(u - c.u) < c.half + 1.2) && d > CLEAR) return 'walk';
   if (d > Math.abs(s < 0 ? south(u) : north(u)) - (s > 0 && u < 0 ? 2.2 : .9)) return null; // the fronts and their columns
@@ -41,7 +42,7 @@ const rect = (u, n, a, b, m) => [u - a - m, u + a + m, n - b - m, n + b + m];
 function free(u, n, a, b) {
   const r = rect(u, n, a, b, .12), i = Math.max(1, Math.ceil((r[1] - r[0]) / .3)), j = Math.max(1, Math.ceil((r[3] - r[2]) / .3));
   for (let x = 0; x <= i; x++) for (let z = 0; z <= j; z++) { const p = r[0] + (r[1] - r[0]) * x / i, q = r[2] + (r[3] - r[2]) * z / j; if (pathAt(p, q) || (p > -145.6 && p < 143 && Math.abs(q) > CLEAR)) return false; }
-  return ![...placed.map((p) => rect(p.u, p.n, p.a, p.b, .15)), SAND, STAGE, ...KIOSKS].some((q) => q[0] < r[1] && q[1] > r[0] && q[2] < r[3] && q[3] > r[2]);
+  return ![...placed.map((p) => rect(p.u, p.n, p.a, p.b, .15)), STAGE].some((q) => q[0] < r[1] && q[1] > r[0] && q[2] < r[3] && q[3] > r[2]);
 }
 const RINGS = []; for (let x = -7; x <= 7; x += .25) for (let z = -7; z <= 7; z += .25) { const d = Math.hypot(x, z); if (d <= 7) RINGS.push([x, z, d]); } RINGS.sort((p, q) => p[2] - q[2]);
 /** The nearest spot to (u, n) for something reaching a along the street and b across it, clear of every path. */

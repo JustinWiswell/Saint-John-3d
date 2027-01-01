@@ -76,6 +76,7 @@ export class KingStreet {
     }
     for (const c of replaced) for (const i of c) for (let a = -3; a < 4; a++) for (let b = -3; b < 4; b++) { const k = i + a * w + b; if (k >= 0 && k < w * h) out[k * 2 + 1] = 255; } // and the cornices and steps that stick out
     for (const c of kept) for (const i of c) out[i * 2] = out[i * 2 + 1] = 0;
+    for (let n = 15; n < 52; n += cell / 2) for (let u = 236.5; u < Math.min(357.5, u1); u += cell / 2) { const k = (Math.floor((n - n0) / cell) * w + Math.floor((u - u0) / cell)) * 2; if (n < 29 && out[k]) continue; if (n > 45.6) { out[k + 1] = 0; continue; } out[k] = n < 29 ? 255 : out[k]; out[k + 1] = 255; } // the warehouse fronts of Market Square; the halls behind them stay the map's
     mask.needsUpdate = true; this.replaced = replaced.length;
   }
 

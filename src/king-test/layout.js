@@ -35,7 +35,7 @@ export function stalls() { const out = []; for (const [a, b] of STALLS) for (con
 export function island(u) { if (u < 153 || u > 181) return null; const w = Math.sqrt(Math.max(0, Math.min(1, (u - 153) / 9) * Math.min(1, (181 - u) / 2.2))); return [-4.0 * w + .6 * (1 - w), 5.0 * w + .6 * (1 - w)]; }
 export const WALK = 0.15; // curb height
 export const SOUTH = -13.1, NORTH = 18.9, NORTH_UP = 16.2; // building lines (NORTH_UP: Charlotte to Germain)
-export const WEST = { edge: 322, south: -62, north: 30 }; // paved ground around Market Slip
+export const WEST = { edge: 310, south: -62, north: 30, plaza: -28 }; // paved ground around Market Slip: the tidal steps start at edge; the gathering space ends at plaza
 export const SQUARE = { u0: -272, u1: -148, n: 55, bu: -209.6, bn: 1.35 }; // King's Square and its bandstand
 export const north = (u) => (u < 0 ? NORTH_UP : u < 89 ? NORTH : u < 131.6 ? NORTH + 6 : 44.5);
 export const south = (u) => (u > 143 ? -44 : SOUTH);

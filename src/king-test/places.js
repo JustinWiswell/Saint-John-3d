@@ -1,16 +1,17 @@
 // The two ends of King Street: King's Square (paths in the shape of the Union Jack, the 1908 bandstand
 // with its copper roof) and the open ground at the head of Market Slip. The bandstand's outline and
 // height, the trees in the square and the island tree come from the lidar and the City's map data; lamps, benches,
-// railings, kiosks and paving patterns are illustrative.
+// railings and paving patterns are illustrative.
 import { lin } from './mesher.js';
 import { height, WALK, SQUARE, WEST } from './layout.js';
-import { spot, SQUARE_WALKS, SLIP_WALKS, WATER_ST } from './paths.js';
+import { spot, SQUARE_WALKS, WATER_ST } from './paths.js';
+import { buildPlaza } from './plaza.js';
 
 const black = lin(0x15171a), grass = [.50, .98, .30], grey = [1, 1, 1], copper = lin(0x5f8f7c), iron = lin(0x24433c), cream = lin(0xe6d9bd);
 // treetops in King's Square: [u, n, height]
 const TREES = [[-240, -56, 17.5], [-226, -52, 17], [-192, -50, 16.2], [-164, -46, 21], [-264, -36, 17.2], [-244, -36, 21], [-155, -36, 20], [-232, -30, 18.7], [-155.5, -27, 18], [-213, -24, 20], [-178, -24, 13.5], [-268, -18, 15.2], [-156, -7, 15.5], [-269, -6, 15.5], [-172, 5, 21], [-263, 10, 12.9], [-224, 16, 10.5], [-177, 22, 11.2], [-206, 22, 20], [-267, 26, 15.9], [-254, 29, 11.6], [-238, 28, 19.2], [-156, 28, 19.5], [-166, 32, 19], [-264, 40, 18.4], [-219, 43, 20], [-200, 42, 16.8], [-260, 51, 18], [-226, 52, 20], [-192, 52, 14.6], [-167, 52, 13.8]];
 
-export function buildPlaces({ m, fine, lights, lamp, bench, planter, foliage, trees, rand, lampAt }) {
+export function buildPlaces({ m, fine, lights, lamp, bench, planter, foliage, trees, rand, lampAt, city }) {
   const top = (u, lift = 0) => height(u) + WALK + lift;
   /** Level-across slab from u0 to u1, following the hill. */
   const slab = (mat, u0, u1, n0, n1, col, lift = 0, du = 4, dn = 6) => {
@@ -74,35 +75,25 @@ export function buildPlaces({ m, fine, lights, lamp, bench, planter, foliage, tr
     const at = (o, v, t) => [o[0] + v[0] * w(t), height(o[0]) + .02, o[1] + v[1] * w(t)]; m.quad('asphalt', at(p, P, k), at(q, Q, k), at(q, Q, k + 1), at(p, P, k + 1), grey, [0, 1, 0]);
   }
   slab('walk', 184, 195, 11.5, 45, grey, -.02); // levels with the road where it bends
-  slab('asphalt', 195, 322, -110, WEST.south, grey, -.02); slab('walk', 143, 184, -48.5, -44, grey, WALK);
+  if (city) slab('asphalt', 195, 322, -110, WEST.south, grey, -.02); slab('walk', 143, 184, -48.5, -44, grey, WALK);
 
-  // ---- the head of Market Slip: brick and concrete paving down to a railing at the water
-  slab('walk', 195, WEST.edge, WEST.south, 11, grey, WALK); slab('walk', 207, WEST.edge, 11, 31, grey, WALK); slab('walk', 195, 207, 11, 27, grey, -.03);
-  SLIP_WALKS.forEach((r, i) => slab('paver', ...r, grey, WALK + (i < 4 ? .02 : .025)));
-  curbU(195, WEST.south, 11, -1);
-  const E = WEST.edge, wood = lin(0x7a6048), ey = top(E); // quay wall, railing, boardwalk past the restaurants, the south wharf
-  for (let n = -30; n < 14; n += 4) m.quad('cast', [E, -1, n], [E, -1, n + 4], [E, ey, n + 4], [E, ey, n], [.7, .68, .64], [1, 0, 0]);
-  for (let n = -30; n < 14; n += 2) { m.box('metal', E - .28, E - .2, ey, ey + 1.1, n - .04, n + .04, black); for (const h of [.35, .7, 1.06]) m.box('metal', E - .26, E - .22, ey + h, ey + h + .04, n, n + 2, black); }
-  for (let u = E; u < 400; u += 6) {
-    for (const [a, b, mat, col] of [[14, 31, 'plain', wood], [-62, -30, 'cast', [.8, .78, .74]]]) { m.quad(mat, [u, ey, a], [u + 6, ey, a], [u + 6, ey, b], [u, ey, b], col, [0, 1, 0]); const s = a > 0 ? a : b, o = a > 0 ? -1 : 1; m.quad('cast', [u, -1, s], [u + 6, -1, s], [u + 6, ey, s], [u, ey, s], [.62, .60, .56], [0, 0, o]); }
-    lights.push(); if (u % 18 < 6) for (const n of [15, -31]) { m.lathe('metal', u, ey, n, [[.12, 0], [.06, .3], [.05, 3.9]], black, 8); m.lathe('glow', u, ey + 3.9, n, [[.1, 0], [.2, .2], [.1, .5]], [9, 6, 3.1], 10); lampAt.push([u, ey + 4.15, n]); }
+  // ---- the head of Market Slip: the gathering space with its stage, planting, patios and tidal steps
+  const E = WEST.edge, south = city ? WEST.south : WEST.plaza, ey = top(E); // inside the map, the map's own ground carries on past the gathering space
+  slab('walk', 195, E, south, 11, grey, WALK); slab('walk', 207, E, 11, 31, grey, WALK); slab('walk', 195, 207, 11, 27, grey, -.03); curbU(195, south, 11, -1);
+  for (let n = south; n < 30; n += 4) m.quad('cast', [E, -1, n], [E, -1, Math.min(30, n + 4)], [E, ey, Math.min(30, n + 4)], [E, ey, n], [.7, .68, .64], [1, 0, 0]);
+  for (let u = E; u < (city ? 400 : 358); u += 6) { // the walk past the restaurants; the south wharf
+    for (const [a, b, mat, col] of [[14, 31, 'walk', grey], [-62, -30, 'cast', [.8, .78, .74]]]) { if (a < 0 && !city) continue; m.quad(mat, [u, ey, a], [u + 6, ey, a], [u + 6, ey, b], [u, ey, b], col, [0, 1, 0]); const s = a > 0 ? a : b, o = a > 0 ? -1 : 1; m.quad('cast', [u, -1, s], [u + 6, -1, s], [u + 6, ey, s], [u, ey, s], [.62, .60, .56], [0, 0, o]); }
+    if (u > 325 && u % 18 < 6) { m.lathe('metal', u, ey, 15, [[.12, 0], [.06, .3], [.05, 3.9]], black, 8); m.lathe('glow', u, ey + 3.9, 15, [[.1, 0], [.2, .2], [.1, .5]], [9, 6, 3.1], 10); lampAt.push([u, ey + 4.15, 15]); }
   }
-  for (const [u, n] of [[203, -16], [203, 7], [222, -21.5], [222, 21.5], [246, -21.5], [246, 21.5], [270, -21.5], [270, 21.5], [294, -21.5], [294, 21.5], [316, -21.5], [316, 21.5], [256, 1.8], [300, 1.8], [222, -42], [262, -42], [302, -42]]) lamp(u, n, false);
-  for (const [u, n, f] of [[212, -18, 1], [234, -18, 1], [258, -18, 1], [282, -18, 1], [240, 17.6, -1], [288, 17.6, -1], [306, -18, 1]]) bench(u, n, f);
-  for (const [u, n] of [[208, -12], [228, -12], [250, 14.5], [262, 14.5], [306, 14.5], [308, -12], [260, -12], [176, -3.0], [163, .5]]) planter(u, n);
-  // the beach volleyball court (a real City lot) with its net, and the open-sided stage beside it
-  slab('sand', 266, 305, -18, -7.5, [2.1, 1.75, 1.25], WALK + .03); for (const n of [-18, -7.6]) m.box('plain', 265.8, 305.2, top(285) - .1, top(285) + .2, n - .1, n + .1, wood); for (const u of [265.8, 305]) m.box('plain', u - .1, u + .1, top(u) - .1, top(u) + .2, -18, -7.6, wood);
-  for (const u of [276, 295]) { for (const n of [-17, -8.6]) m.lathe('metal', u, top(u), n, [[.06, 0], [.06, 2.6]], black, 8); for (let h = 0; h < 5; h++) for (const f of [-.01, .01]) fine.quad('metal', [u + f, top(u) + 1.45 + h * .24, -17], [u + f, top(u) + 1.45 + h * .24, -8.6], [u + f, top(u) + 1.48 + h * .24, -8.6], [u + f, top(u) + 1.48 + h * .24, -17], [.5, .5, .48], [f, 0, 0]); for (let k = 0; k < 28; k++) fine.box('metal', u - .006, u + .006, top(u) + 1.45, top(u) + 2.42, -17 + k * .3, -16.98 + k * .3, [.35, .35, .34]); }
-  { const a = 271.8, b = 280.6, c = 8.1, d = 14.4, y = top(276); m.box('plain', a, b, y - .1, y + .7, c, d, wood); for (const u of [a + .2, b - .2]) for (const n of [c + .2, d - .2]) m.box('metal', u - .12, u + .12, y + .7, y + 6.2, n - .12, n + .12, black); m.box('cast', a - .8, b + .8, y + 6.2, y + 6.9, c - .8, d + .8, [.9, .88, .84]); for (let k = 0; k < 5; k++) for (const n of [c + .6, d - .6]) { const u = a + 1 + k * 1.7; m.quad('glow', [u, y + 6.18, n], [u + .3, y + 6.18, n], [u + .3, y + 6.18, n + .3], [u, y + 6.18, n + .3], [7, 4.8, 2.6], [0, -1, 0]); } for (const u of [a + 2, b - 2]) lights.push({ x: u, y: y + 5.6, z: (c + d) / 2, power: 16, c: [1, .72, .42], soft: 2, down: 1 }); }
-  // two kiosks with their shutters up
-  for (const [u, n, c] of [[217.9, 9.2, lin(0x24506e)], [228, 6, lin(0x7c1f22)]]) { const y = top(u), a = u - 2.4, b = u + 2.4; m.box('paint', a, b, y - .1, y + 1.05, n - 1.6, n + 1.6, c); m.box('paint', a, b, y + 2.45, y + 2.9, n - 1.6, n + 1.6, c); m.box('paint', a, b, y + 1.0, y + 2.5, n + 1.2, n + 1.6, c); for (const e of [a + .1, b - .1]) m.box('paint', e - .1, e + .1, y, y + 2.6, n - 1.6, n + 1.6, c); m.box('plain', a, b, y + 1.05, y + 1.12, n - 1.9, n - 1.2, wood); m.quad('glow', [a + .2, y + 1.1, n + 1.15], [b - .2, y + 1.1, n + 1.15], [b - .2, y + 2.45, n + 1.15], [a + .2, y + 2.45, n + 1.15], [.75, .48, .24], [0, 0, -1]); m.quad('cloth', [a, y + 2.7, n - 1.6], [b, y + 2.7, n - 1.6], [b, y + 2.45, n - 2.7], [a, y + 2.45, n - 2.7], c.map((v) => v * 1.6), [0, 1, -.2]); lights.push({ x: u, y: y + 1.8, z: n - 1.7, power: 5, c: [1, .7, .4], nz: -1, soft: 1.2 }); }
-  // strings of bulbs over the patios
-  for (const [a, b] of [[238, 294], [315, 357]]) { const n = Math.round((b - a) / 7), s = (b - a) / n; for (let i = 0; i <= n; i++) { const u = a + s * i; m.lathe('metal', u, top(u), 22.2, [[.05, 0], [.04, 3.7]], black, 6); if (i === n) continue; for (let j = 1; j < 12; j++) { const t = j / 12, x = u + s * t, y = top(x) + 3.6 - 1.6 * t * (1 - t); m.box('glow', x - .035, x + .035, y - .05, y + .03, 22.165, 22.235, [6, 3.7, 1.5]); } } }
-  // patio tables under umbrellas outside the old warehouses
-  for (let i = 0; i < 9; i++) {
-    const u = 239 + i * 8.6, n = 25 - (i % 2) * 1.2, y = top(u), c = [lin(0x7c1f22), lin(0x1e4a3a), lin(0xd8c8a4)][i % 3]; if (u > 299 && u < 315) continue;
+  if (city) for (const u of [222, 262, 302]) lamp(u, -42, false);
+  for (const [u, n] of [[176, -3.0], [163, .5]]) planter(u, n);
+  // strings of bulbs and a few tables outside the west warehouses
+  for (let i = 0; i <= 4; i++) { const s = 7.5, u = 326 + s * i, base = (x) => top(Math.min(x, 355)); m.lathe('metal', u, base(u), 19.6, [[.05, 0], [.04, 3.7]], black, 6); if (i < 4) for (let j = 1; j < 12; j++) { const t = j / 12, x = u + s * t, y = base(x) + 3.6 - 1.6 * t * (1 - t); m.box('glow', x - .035, x + .035, y - .05, y + .03, 19.565, 19.635, [6, 3.7, 1.5]); } }
+  for (let i = 0; i < 4; i++) {
+    const u = 329.5 + i * 7.5, n = 21.6, y = top(u), c = [lin(0x1e4a3a), lin(0xd8c8a4)][i % 2];
     m.lathe('metal', u, y, n, [[.3, 0], [.3, .05], [.03, .08], [.03, 2.55]], black, 8); m.lathe('cloth', u, y + 2.05, n, [[1.45, 0], [1.4, .1], [.05, .62]], c, 8); m.lathe('plain', u, y + .72, n, [[.5, 0], [.5, .04], [.01, .04]], lin(0x6b3f22), 12);
     for (const a of [.6, 2.7, 4.4]) { const x = u + Math.cos(a) * .95, z = n + Math.sin(a) * .95; fine.box('plain', x - .2, x + .2, y + .43, y + .47, z - .2, z + .2, lin(0x4a2c18)); for (const [e, g] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) fine.box('metal', x + e * .17 - .015, x + e * .17 + .015, y, y + .45, z + g * .17 - .015, z + g * .17 + .015, black); }
     m.lathe('glow', u, y + .77, n, [[.03, 0], [.045, .06], [.02, .13]], [5, 3, 1.2], 6); lights.push({ x: u, y: y + 1.6, z: n, power: 1.1, c: [1, .62, .3], soft: .6 });
   }
+  return buildPlaza({ m, lights, lamp, trees });
 }

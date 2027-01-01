@@ -7,7 +7,7 @@ import { spot, CROSSWALKS } from './paths.js';
 
 const black = lin(0x15171a), white = [.95, .93, .88];
 /** m: heavy pieces, fine: small things drawn only close by; both pick the section for a spot along the street. */
-export function buildStreet(m, fine, lights) {
+export function buildStreet(m, fine, lights, city = true) {
   const rand = rng(5);
   const U0 = -146, U1 = 184, step = 1.5;
   const strip = (mat, u, v, n0, n1, m0, m1, lift, col, shade = 1, cuts = 1) => { // between u and v, from n0..n1 (at u) and m0..m1 (at v)
@@ -109,8 +109,8 @@ export function buildStreet(m, fine, lights) {
     const at = spot('sign', u, s * (curb(u, s) + .5), .06); if (!at) continue; const [x, n] = at, y = surface(x, n); m.lathe('metal', x, y, n, [[.045, 0], [.045, 3.05]], black, 8);
     signs.push({ x, y: y + 2.72, z: n, name: 'KING ST', turn: 0 }, { x, y: y + 2.96, z: n, name, turn: 1 });
   }
-  buildPlaces({ m, fine, lights, lamp, bench, planter, foliage, trees, rand, lampAt });
-  return { lampAt, trees, signs, rand };
+  const garden = buildPlaces({ m, fine, lights, lamp, bench, planter, foliage, trees, rand, lampAt, city });
+  return { lampAt, trees, signs, rand, garden };
 }
 
 /** Fallen leaves: thickest along the curbs and under the trees. */
