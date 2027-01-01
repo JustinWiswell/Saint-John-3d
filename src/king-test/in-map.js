@@ -45,7 +45,7 @@ export class KingStreet {
     try {
       const pause = () => new Promise((r) => { setTimeout(r, 30); }); // the map keeps drawing between the steps
       this.street = await makeStreet(this.renderer, { base: this.base, pixels: this.picture.pixels, step: pause, city: false });
-      for (const o of this.street.solid) gpuOnly(o.geometry); // phones close a page that holds too much memory
+      this.keepRoofs(); for (const o of this.street.solid) gpuOnly(o.geometry); // phones close a page that holds too much memory
       const half = THREE.DataUtils.toHalfFloat, { u0, u1, n0, n1 } = AREA, { width: W, height: H, data } = lift.image;
       for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const u = u0 + (i + .5) / W * (u1 - u0), n = n0 + (j + .5) / H * (n1 - n0), [x, z] = toBlock.back(u, n), k = (j * W + i) * 4; data[k] = half(this.ground.heightAt(x, z)); data[k + 1] = half(this.liftAt(u, n)); data[k + 3] = half(1); }
       lift.needsUpdate = true; shared.uLift.value = lift; shared.uLiftBox.value.set(u0, n0, 1 / (u1 - u0), 1 / (n1 - n0));
@@ -55,6 +55,17 @@ export class KingStreet {
       this.state = 'ready'; this.took = Math.round(performance.now() - began);
     } catch (err) { console.warn('No detailed King Street', err); this.state = 'failed'; }
     this.onState(this.state);
+  }
+
+  /** The roofs' triangles, for roofAt: [u, height, n] three times each. */
+  keepRoofs() {
+    this.roofs = []; for (const { name, geometry: g } of this.street.solid) if (name === 'roof') { const p = g.attributes.position.array, i = g.index.array; for (let k = 0; k < i.length; k += 3) this.roofs.push(Float32Array.from([0, 1, 2].flatMap((c) => [...p.subarray(i[k + c] * 3, i[k + c] * 3 + 3)]))); }
+  }
+  /** Height of the detailed roof over a point of the map, or null where the street has none or isn't showing. */
+  roofAt(x, z) {
+    if (!this.on || !this.roofs) return null; const [u, n] = toBlock(x, z); let best = null;
+    for (const t of this.roofs) { const s = (i, j) => (t[j] - t[i]) * (n - t[i + 2]) - (t[j + 2] - t[i + 2]) * (u - t[i]), a = s(0, 3), b = s(3, 6), c = s(6, 0); if ((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0)) { const k = a + b + c; if (k) best = Math.max(best ?? -1e9, (b * t[1] + c * t[4] + a * t[7]) / k); } }
+    return best === null ? null : best + this.liftAt(u, n);
   }
 
   /** Where the street has its own ground and buildings, and which of the map's buildings it replaces. */

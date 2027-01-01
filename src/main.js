@@ -81,6 +81,14 @@ world.renderer = renderer; // for the building kit's texture sharpness
 const car = new Car(world);
 scene.add(car.object);
 const parcels = new ParcelLayer(scene);
+// How high the roof drawn over (x, z) is: { y, own }. The detailed King Street has its own roofs, one a lot.
+const roofRay = new THREE.Raycaster(); const DOWN = new THREE.Vector3(0, -1, 0);
+parcels.roofAt = (x, z) => {
+  const y = king?.roofAt(x, z); if (y != null) return { y, own: true };
+  roofRay.set(new THREE.Vector3(x, 400, z), DOWN);
+  const hit = roofRay.intersectObjects(world.buildingMeshes.filter((m) => m.visible), false)[0];
+  return hit ? { y: hit.point.y, own: false } : null;
+};
 let propertyOn = false;
 const traffic = new TrafficLayer(scene);
 // Real tides (CHS predictions): the harbour water and the ships follow them, at the clock's time
@@ -746,7 +754,7 @@ function showProperty(x, z, building = null, closer = Infinity, project = null) 
   $('prop-card').scrollTop = 0;
 
   // outline the tapped building too, then bring the lot (and building) into the open part of the screen
-  parcels.showBuilding(building?.ring, building?.top);
+  parcels.showBuilding(building?.ring, building?.top, !!bar, building?.peak);
   let pts = [];
   for (let k = 0; k < p.p.length; k += 2) { const lx = p.p[k] / 10; const lz = -p.p[k + 1] / 10; pts.push(new THREE.Vector3(lx, ground.heightAt(lx, lz), lz)); }
   // Very large lots (the harbour, Courtenay Bay: several km across) would zoom right out to fit.

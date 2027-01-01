@@ -79,6 +79,7 @@ export class ParcelLayer {
     this.scene.add(this.lines);
 
     this.highlight = new THREE.Group();
+    this.raised = [];
     this.highlight.visible = false;
     this.scene.add(this.highlight);
     this.loaded = true;
@@ -132,15 +133,59 @@ export class ParcelLayer {
       color: 0xff2bd6, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false,
     }))));
     this.lot = new Sparkle(this.highlight, shape, onLot);
+    this.shape = shape;
     this.highlight.visible = true;
   }
 
-  /** Trace a building's roof outline with the same glow and sparkles as the lot. */
-  showBuilding(ring, top) {
+  /**
+   * Trace a building's roof outline: a slim white line, so it can't be mistaken for the magenta
+   * property line (a building can span many lots). The property line itself rises to the roof, round
+   * the part of the building that stands on this lot. lot: the ring is the lot itself, raised by the
+   * tax layer, and keeps the lot's look.
+   */
+  showBuilding(ring, top, lot = false, peak = top) {
     if (this.building) { this.building.dispose(); this.building = null; }
     if (!ring || ring.length < 3) return;
-    this.building = new Sparkle(this.highlight, ring.map(([x, z]) => new THREE.Vector2(x, z)), top);
+    const shape = ring.map(([x, z]) => new THREE.Vector2(x, z));
+    this.building = lot ? new Sparkle(this.highlight, shape, top) : new RoofLine(this.highlight, shape, top);
     this.highlight.visible = true;
+    if (!lot && this.shape) this.raise(ring, peak ?? top, this.building);
+  }
+
+  /** Carry the property line up the building to its roof. */
+  async raise(ring, top, building) {
+    let cut;
+    try { cut = (await import('./lot-on-roof.js')).lotOnRoof(this.shape.map((p) => [p.x, p.y]), ring); } catch { return; } // the line on the ground is still there
+    if (this.building !== building || !cut.pieces.length) return; // another tap came first
+    const walls = []; const roof = []; let own = false;
+    const blockTop = top;
+    for (const piece of cut.pieces) {
+      const shape = piece.map(([x, z]) => new THREE.Vector2(x, z));
+      // the detailed King Street has a building, with a roof of its own, on each lot
+      const mid = shape.reduce((s, p) => s.addScaledVector(p, 1 / shape.length), new THREE.Vector2());
+      const step = Math.ceil(shape.length / 6); // a few spots are plenty, however wavy the outline
+      const spots = [mid, ...shape.filter((p, i) => i % step === 0).flatMap((p, i, all) => [p.clone().lerp(mid, 0.5), p.clone().lerp(all[(i + 1) % all.length], 0.5).lerp(mid, 0.08)])];
+      const found = spots.map((p) => this.roofAt?.(p.x, p.y)).filter(Boolean); const street = found.filter((h) => h.own);
+      const roofs = (street.length ? street : found).map((h) => h.y).sort((a, b) => a - b);
+      if (street.length) own = true;
+      // as high as the roof is drawn: the usual height of a flat one, the ridge of a pitched one
+      top = !roofs.length ? blockTop : street.length ? roofs[roofs.length >> 1] + 0.3 : Math.min(blockTop + 0.5, roofs[roofs.length - 1] + 0.15);
+      shape.forEach((a, i) => {
+        const b = shape[(i + 1) % shape.length]; const ya = onLot(a.x, a.y); const yb = onLot(b.x, b.y);
+        walls.push(a.x, ya, a.y, b.x, yb, b.y, b.x, top, b.y, a.x, ya, a.y, b.x, top, b.y, a.x, top, a.y);
+      });
+      for (const t of THREE.ShapeUtils.triangulateShape(shape, [])) for (const i of t) roof.push(shape[i].x, top + 0.1, shape[i].y);
+      this.raised.push(new Sparkle(this.highlight, shape, top));
+    }
+    // one outline is enough where the lot holds the whole building
+    if (cut.whole || own) { building.dispose(); this.building = null; }
+    for (const [pos, opacity] of [[walls, 0.16], [roof, 0.3]]) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      this.highlight.add(new THREE.Mesh(g, onGround(new THREE.MeshBasicMaterial({ toneMapped: false,
+        color: 0xff2bd6, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false,
+      }))));
+    }
   }
 
   /** Keep the glow a similar size on screen at any zoom, and make it pulse gently. */
@@ -152,6 +197,7 @@ export class ParcelLayer {
     const pulse = 0.55 + 0.15 * Math.sin(time * 3);
     this.lot?.update(dt, w, pulse);
     this.building?.update(dt, w, pulse);
+    for (const r of this.raised) r.update(dt, w, pulse);
   }
 
   clearHighlight() {
@@ -162,7 +208,8 @@ export class ParcelLayer {
       o.material?.dispose();
     }
     this.highlight.clear();
-    this.lot = null;
+    this.lot = this.shape = null;
+    this.raised = [];
     this.building = null;
   }
 }
@@ -195,7 +242,7 @@ export function lotFill(shape, pos, lift = -0.1) {
 
 /**
  * A glowing magenta outline with sparkles that rise from it and fade, drifting along it.
- * Used for the selected lot (on the ground) and the selected building (at roof height).
+ * Used for the selected lot (on the ground, or raised by the tax layer) and followed vehicles.
  * y: a height, or a function (x, z) -> height for an outline lying on the ground.
  */
 export class Sparkle {
@@ -301,6 +348,24 @@ export class Sparkle {
   }
 }
 
+/** The selected building's outline at roof height: one slim white line, no glow or sparkles. */
+class RoofLine {
+  constructor(group, shape, y) {
+    Object.assign(this, { group, shape, y, width: 0 });
+    this.line = new THREE.Mesh(new THREE.BufferGeometry(), onGround(new THREE.MeshBasicMaterial({ toneMapped: false,
+      vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide,
+    })));
+    group.add(this.line);
+  }
+  update(dt, w) {
+    if (Math.abs(w - this.width) <= this.width * 0.15) return;
+    this.line.geometry.dispose();
+    this.line.geometry = glowBand(this.shape, w * 0.3, this.y + 0.12, WHITE, WHITE);
+    this.width = w;
+  }
+  dispose() { this.group.remove(this.line); this.line.geometry.dispose(); this.line.material.dispose(); }
+}
+
 let sparkTex = null;
 function sparkTexture() {
   if (sparkTex) return sparkTex;
@@ -321,13 +386,12 @@ function sparkTexture() {
  * A band along a closed ring: bright in the middle (on the property line),
  * fading to nothing on both sides, so it reads as a soft glow.
  */
-function glowBand(ring, w, yv) {
+const MAGENTA = new THREE.Color(0xff1fcf), PINK = new THREE.Color(0xffd6f6), WHITE = new THREE.Color(0xffffff);
+function glowBand(ring, w, yv, glow = MAGENTA, core = PINK) {
   const n = ring.length;
   const pos = [];
   const col = [];
   const idx = [];
-  const glow = new THREE.Color(0xff1fcf);
-  const core = new THREE.Color(0xffd6f6);
   for (let i = 0; i < n; i++) {
     const p = ring[i];
     const a = ring[(i + n - 1) % n];
