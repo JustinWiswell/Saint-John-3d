@@ -35,10 +35,10 @@ export function buildStreet(m, fine, lights, city = true) {
     }
   }
   // cross streets with their own walks
-  for (const q of CROSS) for (const s of q.sides) for (let a = 4.5; a < (q.u > 180 && s > 0 ? 12 : 150); a += 4) {
-    const h = q.half; const f = (n) => height(q.u) + (Math.abs(n) > 24 ? 0 : 0), z0 = s * a, z1 = s * (a + 4);
-    for (let i = 0; i < 4; i++) { const x0 = q.u - h - .8 + 2 * (h + .8) * i / 4, x1 = q.u - h - .8 + 2 * (h + .8) * (i + 1) / 4; const y = (x, n) => height(x) * Math.max(0, 1 - (Math.abs(n) - 7) / 14) + f(n) * Math.min(1, (Math.abs(n) - 7) / 14); m.quad('asphalt', [x0, y(x0, z0), z0], [x1, y(x1, z0), z0], [x1, y(x1, z1), z1], [x0, y(x0, z1), z1], [1, 1, 1], [0, 1, 0]); }
-    if (a > 12.5) for (const e of [-1, 1]) { const x0 = q.u + e * h, x1 = q.u + e * (h + 2.6), y = height(q.u) + WALK; if (a < 24 || q.u > 180 || (q.u < -100 && (e < 0 || a < 60))) continue; m.quad('walk', [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], [1, 1, 1], [0, 1, 0]); m.quad('stone', [x0, y - .2, z0], [x0, y - .2, z1], [x0, y, z1], [x0, y, z0], [.8, .8, .8], [-e, 0, 0]); }
+  for (const q of CROSS) for (const s of q.sides) for (let a = 4.5; a < (q.u > 180 && s > 0 ? 12 : city ? 150 : 84); a += 4) { // (inside the map, as far as the map makes room)
+    const h = q.half; const z0 = s * a, z1 = s * (a + 4);
+    for (let i = 0; i < 4; i++) { const x0 = q.u - h - .8 + 2 * (h + .8) * i / 4, x1 = q.u - h - .8 + 2 * (h + .8) * (i + 1) / 4; const y = (x, n) => height(x) * Math.max(0, 1 - (Math.abs(n) - 7) / 14) + (city ? height(q.u) : height(x)) * Math.min(1, (Math.abs(n) - 7) / 14); m.quad('asphalt', [x0, y(x0, z0), z0], [x1, y(x1, z0), z0], [x1, y(x1, z1), z1], [x0, y(x0, z1), z1], [1, 1, 1], [0, 1, 0]); }
+    if (a > 12.5) for (const e of [-1, 1]) { const x0 = q.u + e * h, x1 = q.u + e * (h + 2.6), y = height(city ? q.u : x0) + WALK; if (a < 24 || q.u > 180 || (q.u < -100 && (e < 0 || a < 60))) continue; m.quad('walk', [x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], [1, 1, 1], [0, 1, 0]); m.quad('stone', [x0, y - .2, z0], [x0, y - .2, z1], [x0, y, z1], [x0, y, z0], [.8, .8, .8], [-e, 0, 0]); }
     if (a < 13) for (const e of [-1, 1]) { const x0 = q.u + e * h; m.quad('stone', [x0, height(x0) - .1, z0], [x0, height(x0) - .1, z1], [x0, walkY(x0), z1], [x0, walkY(x0), z0], [.8, .8, .8], [-e, 0, 0]); }
   }
   // painted lines, laid just over the road

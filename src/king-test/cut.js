@@ -12,7 +12,7 @@ const same = (t) => { t.clone = () => t; return t; }; // three.js copies uniform
 export const depth = same(new THREE.DepthTexture(4, 4, THREE.UnsignedIntType));
 export const mask = same(new THREE.DataTexture(new Uint8Array(MASK.w * MASK.h * 2), MASK.w, MASK.h, THREE.RGFormat)); // r: the street has this ground, g: a building it replaces
 mask.minFilter = mask.magFilter = THREE.LinearFilter; mask.unpackAlignment = 1;
-export const lift = same(new THREE.DataTexture(new Uint16Array(170 * 45 * 4), 170, 45, THREE.RGBAFormat, THREE.HalfFloatType)); // r: the ground's height, g: how far the street is raised to it
+export const lift = same(new THREE.DataTexture(new Uint16Array(340 * 90 * 4), 340, 90, THREE.RGBAFormat, THREE.HalfFloatType)); // r: the ground's height, g: how far the street's buildings are raised to it, b: how far everything on the ground is, a: the height it was modelled at
 
 lift.minFilter = lift.magFilter = THREE.LinearFilter;
 
@@ -46,7 +46,7 @@ export function installStreetCut(toBlock) {
           const float above = 1.0; // the ground's own layers are drawn a little towards the eye
         #endif
         vec2 m = texture2D( kingMask[ 0 ], b ).rg;
-        if ( ( m.r > 0.5 && ( z < kingRange.y * 0.98 || p.y > texture2D( kingMask[ 1 ], b ).r + above ) ) || ( m.g > 0.5 && p.y > texture2D( kingMask[ 1 ], b ).r + above ) ) return true;
+        if ( ( m.r > 0.5 && ( m.r > 0.8 || p.y < texture2D( kingMask[ 1 ], b ).r + 3.0 ) && ( z < kingRange.y * 0.98 || p.y > texture2D( kingMask[ 1 ], b ).r + above ) ) || ( m.g > 0.5 && p.y > texture2D( kingMask[ 1 ], b ).r + above ) ) return true;
       }
     #endif
     return false;

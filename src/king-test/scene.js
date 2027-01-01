@@ -143,7 +143,7 @@ export async function makeStreet(renderer, { base, pixels, step = async () => {}
 
   await step(.72, 'Planting trees and parking cars…');
   const trees = await plantTrees(await treesReady, street.trees, nearTrees, !city); trees.group.forEach((o) => scene.add(o));
-  const cars = await carsReady; cars.beam.material.uniforms.uMap.value = T('asphalt').map; cars.group.forEach((o) => scene.add(o));
+  const cars = await carsReady; if (!city) cars.edge = 82; cars.beam.material.uniforms.uMap.value = T('asphalt').map; cars.group.forEach((o) => scene.add(o));
   const head = [1.9, 1.75, 1.4], tail = [.75, .05, .03]; const carGlow = glowPoints(pixels, cars.lampPos, cars.moving.flatMap(() => [...head, ...head, ...tail, ...tail]), cars.moving.flatMap(() => [1.1, 1.1, .6, .6]), true); scene.add(carGlow);
   await step(.86, 'Inviting a few people…');
   const people = await peopleReady; people.group.forEach((o) => scene.add(o));

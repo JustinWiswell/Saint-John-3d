@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { openSides, remains } from './remains.js';
 import { AREA, MASK, cut, depth, keepOnKing, lift, mask } from './cut.js';
 import { grade, hazeShown, setHour, sharesAt } from './hour.js';
-import { height, NORTH, NORTH_UP, SOUTH, toBlock, ease } from './layout.js';
+import { CROSS, height, NORTH, NORTH_UP, SOUTH, toBlock, ease } from './layout.js';
 import { Picture } from './picture.js';
 import { makeStreet } from './scene.js';
 import { followGround, shared } from './shade.js';
@@ -36,12 +36,18 @@ export class KingStreet {
     return Math.hypot(u - a, n - b, Math.max(0, p.y - this.ground.heightAt(x, z)));
   }
 
-  /** How much the street is raised or lowered at (u, n) to sit on the map's ground. */
+  /** How much a building of the street is raised or lowered at (u, n) to sit on the map's ground. Side streets follow the ground. */
   liftAt(u, n) {
+    if (CROSS.some((q) => q.sides.includes(n < 0 ? -1 : 1) && Math.abs(u - q.u) < q.half + 1.2)) return this.groundLift(u, n);
     const u1 = Math.min(u, 296), open = Math.max(1 - ease(-150, -136, u), ease(134, 150, u)); // the squares follow the ground all the way across; between the fronts it stops at the walls
     const s = SOUTH + (-62 - SOUTH) * open, north = u < 0 ? NORTH_UP : NORTH, t = north + ((u > 0 ? 30 : 62) - north) * open, n1 = clamp(n, s, t);
-    let sum = 0, k = 0; for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) { const w = (2 - Math.abs(i)) * (2 - Math.abs(j)), a = u1 + i * 4, [x, z] = toBlock.back(a, clamp(n1 + j * 4, s, t)); sum += w * (this.ground.heightAt(x, z) - height(a)); k += w; }
-    return clamp(sum / k, -5, 5);
+    return this.around(u1, n1, s, t);
+  }
+  /** The same for what lies on the ground: it follows it all the way to where the map takes over. */
+  groundLift(u, n) { return u > 200 && n < 30 ? this.liftAt(u, n) : this.around(Math.min(u, 296), clamp(n, -88, 88), -88, 88, 4 - 2 * ease(20, 34, Math.abs(n)) * (1 - Math.max(ease(-136, -150, u), ease(150, 160, u)))); }
+  around(u1, n1, s, t, far = 4) {
+    let sum = 0, k = 0; for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) { const w = (2 - Math.abs(i)) * (2 - Math.abs(j)), a = u1 + i * far, [x, z] = toBlock.back(a, clamp(n1 + j * far, s, t)); sum += w * (this.ground.heightAt(x, z) - height(a)); k += w; }
+    return clamp(sum / k, -9, 9);
   }
 
   async load() {
@@ -51,7 +57,7 @@ export class KingStreet {
       this.street = await makeStreet(this.renderer, { base: this.base, pixels: this.picture.pixels, step: pause, city: false });
       this.keepRoofs(); for (const o of this.street.solid) gpuOnly(o.geometry); // phones close a page that holds too much memory
       const half = THREE.DataUtils.toHalfFloat, { u0, u1, n0, n1 } = AREA, { width: W, height: H, data } = lift.image;
-      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const u = u0 + (i + .5) / W * (u1 - u0), n = n0 + (j + .5) / H * (n1 - n0), [x, z] = toBlock.back(u, n), k = (j * W + i) * 4; data[k] = half(this.ground.heightAt(x, z)); data[k + 1] = half(this.liftAt(u, n)); data[k + 3] = half(1); }
+      for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const u = u0 + (i + .5) / W * (u1 - u0), n = n0 + (j + .5) / H * (n1 - n0), [x, z] = toBlock.back(u, n), k = (j * W + i) * 4; data[k] = half(this.ground.heightAt(x, z)); data[k + 1] = half(this.liftAt(u, n)); data[k + 2] = half(this.groundLift(u, n)); data[k + 3] = half(height(u)); }
       lift.needsUpdate = true; shared.uLift.value = lift; shared.uUnder.value = 1; shared.uLiftBox.value.set(u0, n0, 1 / (u1 - u0), 1 / (n1 - n0));
       await pause(); this.drawMask(); await pause(); this.drawShadows(); followGround(this.street.scene); await pause();
       this.fit(); const was = this.renderer.getRenderTarget(); this.renderer.setRenderTarget(this.picture.main); this.track(); this.setLight();
@@ -91,18 +97,19 @@ export class KingStreet {
     const out = mask.image.data, { w, h } = MASK, cell = (u1 - u0) / w, built = new Uint8Array(w * h);
     for (let j = 0, k = 0; j < h; j++) for (let i = 0; i < w; i++, k++) { out[k * 2] = px[k * 4 + 1] > 127 ? 255 : 0; out[k * 2 + 1] = 0; built[k] = px[k * 4] / 2 > height(u0 + (i + .5) * cell) + 3.5 ? 1 : 0; }
     // the map's buildings here: only what stands under a detailed building (or in the street) goes, the rest of each stays standing
-    const tall = this.mapHeights(), closing = [], stay = []; this.cutBuildings = 0;
+    const tall = this.mapHeights(), closing = [], stay = [], over = []; this.cutBuildings = 0;
     for (const b of this.world.bldByIndex || []) {
       if (!b) continue; const [cu, cn] = toBlock((b.minX + b.maxX) / 2, (b.minZ + b.maxZ) / 2); if (cu < u0 - 60 || cu > u1 + 60 || cn < n0 - 60 || cn > n1 + 60) continue;
       const ring = []; for (let i = 0; i < b.pts.length; i += 2) { const [u, n] = toBlock(b.pts[i], b.pts[i + 1]); ring.push([(u - u0) / cell, (n - n0) / cell]); }
       const tower = b.top - b.bottom > 45; // stands out above the detailed buildings at its foot: all of it stays
       const { cells, keep } = remains(ring, w, h, (i, j) => { const u = u0 + (i + .5) * cell, n = n0 + (j + .5) * cell; const k = j * w + i; return (built[k] && !(tower && tall[k] > px[k * 4] / 2 + 14)) || (n > SOUTH - 1 && n < (u < 0 ? NORTH_UP : NORTH) + 1) || SITE(u, n); });
-      if (!cells.length) continue;
+      if (!cells.length) continue; if (b.lift > 2) { over.push(cells); continue; } // a walkway over the street
       const kept = cells.filter((k) => keep.has(k)); stay.push(kept); if (kept.length === cells.length) continue; this.cutBuildings++;
       for (const i of cells) if (!keep.has(i)) for (let a = -3; a < 4; a++) for (let c = -3; c < 4; c++) { const k = i + a * w + c; if (k >= 0 && k < w * h) out[k * 2 + 1] = 255; } // and the cornices and steps that stick out
       closing.push(...openSides(cells, keep, w, (k) => Math.min(tall[k], b.top)).map((e) => ({ e, b })));
     }
     for (const c of stay) for (const i of c) out[i * 2] = out[i * 2 + 1] = 0;
+    for (const c of over) for (const i of c) for (let a = -3; a < 4; a++) for (let d = -3; d < 4; d++) { const k = (i + a * w + d) * 2; if (k >= 0 && k < w * h * 2) { if (out[k]) out[k] = 160; out[k + 1] = 0; } } // half way: the street below it, the walkway above
     for (let n = 15; n < 52; n += cell / 2) for (let u = 236.5; u < Math.min(357.5, u1); u += cell / 2) { const k = (Math.floor((n - n0) / cell) * w + Math.floor((u - u0) / cell)) * 2; if (n < 29 && out[k]) continue; if (n > 45.6) { out[k + 1] = 0; continue; } out[k] = n < 29 ? 255 : out[k]; out[k + 1] = 255; } // the warehouse fronts of Market Square; the halls behind them stay the map's
     mask.needsUpdate = true; this.closeSides(closing, cell);
   }

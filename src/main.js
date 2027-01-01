@@ -1346,7 +1346,7 @@ async function startKing() {
   try {
     const [{ KingStreet }, { Walk }] = await Promise.all([import('./king-test/in-map.js'), import('./king-test/walk.js')]);
     king = new KingStreet({ renderer, scene, camera, world, ground, sky, base: `${import.meta.env.BASE_URL}king/`, onState: showWalkButton });
-    kingLift = (u, n) => king.liftAt(u, n);
+    kingLift = (u, n) => king.groundLift(u, n);
     kingWalk = Object.assign(new Walk(new THREE.PerspectiveCamera(), canvas, $('walk-pad')), { on: false, lift: kingLift });
   } catch (err) { console.warn('No detailed King Street', err); }
 }

@@ -137,11 +137,12 @@ export async function loadCars(base) {
   }
   function update(t, camera) {
     moving.forEach((c, i) => {
-      const T = c.track.length, s = ((c.at + c.v * t) % T + T) % T; [c.u, c.n, c.way] = c.track.at(s); c.turn = -s / .35; c.sink = api.others.some(([u, n]) => Math.hypot(u - c.u, n - c.n) < 13) ? -500 : 0; c.brake = c.track === down && ((c.u > 100 && c.u < 138) || (c.u > 170 && c.u < 186)) ? 1 : 0; place(c);
+      const T = c.track.length, s = ((c.at + c.v * t) % T + T) % T; [c.u, c.n, c.way] = c.track.at(s); c.turn = -s / .35; c.sink = api.others.some(([u, n]) => Math.hypot(u - c.u, n - c.n) < 13) || Math.abs(c.n) > api.edge ? -500 : 0; c.brake = c.track === down && ((c.u > 100 && c.u < 138) || (c.u > 170 && c.u < 186)) ? 1 : 0; place(c);
       const d = 15, cs = Math.cos(c.way), sn = Math.sin(c.way), f = c.spec.ends[0] - .1 + d / 2, mid = c.u + cs * f, h0 = height(mid - cs * d / 2), h1 = height(mid + cs * d / 2); e.set(Math.atan((h1 - h0) / d), -Math.PI / 2 - c.way, 0); q.setFromEuler(e); P.set(mid, (h0 + h1) / 2 + .13 + c.sink, c.n + sn * f); S.set(7, 1, d); beam.setMatrixAt(i, M.compose(P, q, S));
       const L = c.spec; [[L.head[0], L.head[1], L.ends[0]], [-L.head[0], L.head[1], L.ends[0]], [L.tail[0], L.tail[1], L.ends[1]], [-L.tail[0], L.tail[1], L.ends[1]]].forEach((a, j) => { v.set(...a).applyMatrix4(c.m4); lampPos.set([v.x, v.y, v.z], (i * 4 + j) * 3); });
     }); beam.instanceMatrix.needsUpdate = true; show(camera);
   }
-  const api = { others: [] }; cars.forEach((c) => { if (!c.v) place(c); }); update(0);
+  const api = { others: [], edge: 1e9 }; // edge: how far up the side streets they drive
+  cars.forEach((c) => { if (!c.v) place(c); }); update(0);
   return Object.assign(api, { group: [...meshes, shadow, beam], meshes, update, beam, lampPos, moving, cars });
 }

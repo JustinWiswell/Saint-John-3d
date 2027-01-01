@@ -147,13 +147,14 @@ void main(){
   gl_FragColor=vec4(haze(col,vP),1.);
 }`;
 
-// The street is modelled level from side to side; the real ground tilts. Inside the map every vertex
+// The street is modelled level from side to side; the real ground tilts, and off King Street it climbs and falls. Inside the map every vertex
 // goes up or down with it, after the light has been worked out on the level.
-const LIFT = 'uniform sampler2D uLift; uniform vec4 uLiftBox; vec4 lifted(vec4 p){p.y+=texture2D(uLift,(p.xz-uLiftBox.xy)*uLiftBox.zw).g;return p;}\n';
+// Buildings move as one piece (g); what lies or stands on the ground, and the feet of their walls, follow it everywhere (b).
+const LIFT = (feet) => `uniform sampler2D uLift; uniform vec4 uLiftBox; vec4 lifted(vec4 p){vec4 t=texture2D(uLift,(p.xz-uLiftBox.xy)*uLiftBox.zw);p.y+=${feet ? 'p.y-t.a<1.2?t.b:t.g' : 't.b'};return p;}\n`;
 export function followGround(scene) {
   scene.traverse((o) => { const m = o.material; if (!m?.isShaderMaterial || /mat3\(viewMatrix\)/.test(m.vertexShader) || m.vertexShader.includes('lifted(')) return;
     const v = m.vertexShader.replace(/viewMatrix\*(instanceMatrix\*vec4\(position,1\.\)|vec4\(position,1\.\)|p)(?![\w*])/g, 'viewMatrix*lifted($1)'); if (v === m.vertexShader) console.warn('King Street: a part does not follow the ground');
-    m.vertexShader = LIFT + v; Object.assign(m.uniforms, { uLift: shared.uLift, uLiftBox: shared.uLiftBox }); });
+    m.vertexShader = LIFT(m.vertexShader === OPAQUE_VERTEX || /attribute vec4 room/.test(m.vertexShader)) + v; Object.assign(m.uniforms, { uLift: shared.uLift, uLiftBox: shared.uLiftBox }); });
 }
 
 const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); white.needsUpdate = true;
@@ -321,7 +322,7 @@ export function skyMaterial() {
     vertexShader: `varying vec3 vD; void main(){vD=position;vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.);gl_Position=p.xyww;}`,
     fragmentShader: `${COMMON}${SKY} varying vec3 vD; void main(){vec3 d=normalize(vD);vec3 c=skyDome(d);
       c=mix(fogColour(normalize(vec3(d.x,0.,d.z))),c,smoothstep(-.01,.05,d.y));
-      c=mix(c,uFloor*vec3(.34,.42,.22),uUnder*smoothstep(-.02,-.12,d.y)); // inside the map: ground, so the edges of leaves seen from above don't shine
+      c=mix(c,uFloor*vec3(.34,.42,.22),uUnder*(1.-smoothstep(-.02,.0,d.y))); // inside the map: ground, so the edges of leaves seen from above don't shine
       gl_FragColor=vec4(c,1.);}`,
   });
 }
