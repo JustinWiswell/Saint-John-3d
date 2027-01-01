@@ -10,14 +10,14 @@ export const shared = {
   // the light at this hour (hour.js turns these; as they stand here it is dusk)
   uZenith: { value: new THREE.Vector3() }, uWest: { value: new THREE.Vector3() }, uEast: { value: new THREE.Vector3() }, uFloor: { value: new THREE.Vector3() }, uFogA: { value: new THREE.Vector3() }, uFogB: { value: new THREE.Vector3() },
   uSky: { value: Array.from({ length: 11 }, () => new THREE.Vector3()) }, uSun: { value: new THREE.Vector3() }, uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uShadow: { value: null }, uShadowM: { value: new THREE.Matrix4() },
-  uLamp: { value: 1 }, uRoom: { value: 1 }, uLit: { value: .5 }, uWall: { value: 1 }, uHaze: { value: 1 },
+  uLamp: { value: 1 }, uRoom: { value: 1 }, uLit: { value: .5 }, uWall: { value: 1 }, uHaze: { value: 1 }, uUnder: { value: 0 },
   // how far the ground really tilts across the street (only inside the map; see in-map.js)
   uLift: { value: null }, uLiftBox: { value: new THREE.Vector4(0, 0, 0, 0) },
 };
 
 export const COMMON = /* glsl */`
 uniform sampler3D uLight, uLightDir; uniform vec3 uGridMin, uGridSize;
-uniform samplerCube uEnv; uniform sampler2D uNoise,uGround,uShadow; uniform float uTime,uLamp,uRoom,uLit,uWall,uHaze;
+uniform samplerCube uEnv; uniform sampler2D uNoise,uGround,uShadow; uniform float uTime,uLamp,uRoom,uLit,uWall,uHaze,uUnder;
 uniform vec3 uZenith,uWest,uEast,uFloor,uFogA,uFogB,uSun,uSunDir; uniform mat4 uShadowM;
 float ground(float x){return texture2D(uGround,vec2(((x+320.)/660.*255.+.5)/256.,.5)).r;}
 float hash(float n){return fract(sin(n*91.345)*47453.5453);}
@@ -121,6 +121,7 @@ void main(){
     c*=1.+.20*smoothstep(.35,.0,abs(lane-.85));
     float damp=smoothstep(.50,.72,broad.b+.25*texture2D(uNoise,uv/5.3).r-.10);
     rough=mix(rough,.30,damp*.8); c*=1.-.38*damp;
+    c*=mix(vec3(1.),vec3(.50,.53,.62),uUnder*smoothstep(26.,62.,abs(vP.z))); // inside the map: the side streets darken to the map's own asphalt where they meet it
   #endif
   #ifdef GRASS
     vec4 blades=texture2D(uNoise,uv*vec2(1.9,2.3)), patchy=texture2D(uNoise,uv/3.1);
@@ -319,7 +320,9 @@ export function skyMaterial() {
     uniforms: { ...shared }, side: THREE.BackSide, depthWrite: false,
     vertexShader: `varying vec3 vD; void main(){vD=position;vec4 p=projectionMatrix*mat4(mat3(viewMatrix))*vec4(position,1.);gl_Position=p.xyww;}`,
     fragmentShader: `${COMMON}${SKY} varying vec3 vD; void main(){vec3 d=normalize(vD);vec3 c=skyDome(d);
-      c=mix(fogColour(normalize(vec3(d.x,0.,d.z))),c,smoothstep(-.01,.05,d.y));gl_FragColor=vec4(c,1.);}`,
+      c=mix(fogColour(normalize(vec3(d.x,0.,d.z))),c,smoothstep(-.01,.05,d.y));
+      c=mix(c,uFloor*vec3(.34,.42,.22),uUnder*smoothstep(-.02,-.12,d.y)); // inside the map: ground, so the edges of leaves seen from above don't shine
+      gl_FragColor=vec4(c,1.);}`,
   });
 }
 

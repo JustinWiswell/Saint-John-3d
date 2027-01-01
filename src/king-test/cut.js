@@ -18,7 +18,7 @@ lift.minFilter = lift.magFilter = THREE.LinearFilter;
 
 const plain = () => ({ x: 0, y: 0, z: 0, w: 0 });
 export const cut = {
-  kingOn: { value: plain() }, // x: how much of the street shows (0 to 1), y, z: 1 / canvas size
+  kingOn: { value: plain() }, // x: 1 while the map is drawn round the street, w: how much of the map's own sky shows over the street's, y, z: 1 / canvas size
   kingLens: { value: plain() }, // the camera's projection
   kingRange: { value: plain() }, // near and far of the street's camera
   kingDepth: { value: [depth] }, kingMask: { value: [mask, lift] },
@@ -33,8 +33,8 @@ export function installStreetCut(toBlock) {
   uniform vec4 kingOn, kingLens, kingRange; uniform sampler2D kingDepth[ 1 ], kingMask[ 2 ];
   bool kingHides() {
     float w = vFragDepth - 1.0; vec2 s = gl_FragCoord.xy * kingOn.yz;
-    if ( kingOn.x < 0.999 && fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) >= kingOn.x ) return false;
-    float z = texture2D( kingDepth[ 0 ], s ).r; z = kingRange.x * kingRange.y / ( kingRange.y - z * ( kingRange.y - kingRange.x ) );
+    float z = texture2D( kingDepth[ 0 ], s ).r; // (where the street shows only sky, the map's ground stays)
+    z = kingRange.x * kingRange.y / ( kingRange.y - z * ( kingRange.y - kingRange.x ) );
     if ( z < w - 0.03 - w * 0.003 ) return true;
     #ifndef KING_KEEP
       vec3 p = cameraPosition + vec3( ( s * 2.0 - 1.0 + kingLens.zw ) * w * kingLens.xy, - w ) * mat3( viewMatrix );
@@ -46,7 +46,7 @@ export function installStreetCut(toBlock) {
           const float above = 1.0; // the ground's own layers are drawn a little towards the eye
         #endif
         vec2 m = texture2D( kingMask[ 0 ], b ).rg;
-        if ( m.r > 0.5 || ( m.g > 0.5 && p.y > texture2D( kingMask[ 1 ], b ).r + above ) ) return true;
+        if ( ( m.r > 0.5 && ( z < kingRange.y * 0.98 || p.y > texture2D( kingMask[ 1 ], b ).r + above ) ) || ( m.g > 0.5 && p.y > texture2D( kingMask[ 1 ], b ).r + above ) ) return true;
       }
     #endif
     return false;

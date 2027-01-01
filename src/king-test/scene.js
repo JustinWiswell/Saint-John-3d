@@ -40,9 +40,25 @@ function treeMaterial(map) {
   });
 }
 
-async function plantTrees(gltfs, spots, near) {
+/** The same tree for far away: every third spray of leaves, each grown to cover for the two that went. Twigs go too. */
+function fewerLeaves(g, every = 3) {
+  const P = g.attributes.position.array, U = g.attributes.uv, N = g.attributes.normal, I = g.index.array, root = Int32Array.from({ length: P.length / 3 }, (_, i) => i), find = (i) => { while (root[i] !== i) i = root[i] = root[root[i]]; return i; };
+  for (let k = 0; k < I.length; k += 3) { const a = find(I[k]); root[find(I[k + 1])] = a; root[find(I[k + 2])] = a; }
+  const parts = new Map(); for (let k = 0; k < I.length; k += 3) { const r = find(I[k]); if (!parts.has(r)) parts.set(r, []); parts.get(r).push(I[k], I[k + 1], I[k + 2]); }
+  const pos = [], uv = [], nor = [], idx = []; let n = 0;
+  for (const [r, tris] of parts) {
+    const leaf = U.getX(r) < .7995, seen = new Map(), mid = [0, 0, 0]; if (leaf && n++ % every) continue;
+    const own = [...new Set(tris)]; for (const i of own) for (let c = 0; c < 3; c++) mid[c] += P[i * 3 + c] / own.length;
+    if (!leaf) { let size = 0; for (const i of own) size = Math.max(size, Math.hypot(P[i * 3] - mid[0], P[i * 3 + 1] - mid[1], P[i * 3 + 2] - mid[2])); if (size < 1.2) continue; }
+    for (const i of own) { const k = leaf ? Math.sqrt(every) * .94 : 1; seen.set(i, pos.length / 3); for (let c = 0; c < 3; c++) pos.push(mid[c] + (P[i * 3 + c] - mid[c]) * k); uv.push(U.getX(i), U.getY(i)); nor.push(N.getX(i), N.getY(i), N.getZ(i)); }
+    for (const i of tris) idx.push(seen.get(i));
+  }
+  const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); o.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); o.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); o.setIndex(idx); return o;
+}
+
+async function plantTrees(gltfs, spots, near, green) {
   const list = []; const r = rng(31); const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), E = new THREE.Euler();
-  const colours = [[.62, .34, .05], [.60, .20, .035], [.50, .085, .03], [.66, .44, .07], [.56, .27, .04]];
+  const colours = green ? [[.085, .115, .035], [.065, .10, .035], [.10, .12, .035], [.075, .11, .045], [.11, .12, .035]] : [[.62, .34, .05], [.60, .20, .035], [.50, .085, .03], [.66, .44, .07], [.56, .27, .04]]; // the map's trees are green
   const groups = [[], []]; spots.forEach((s, i) => groups[i % 3 === 2 ? 1 : 0].push([...s, i]));
   const tall = [];
   gltfs.forEach((file, k) => {
@@ -51,14 +67,15 @@ async function plantTrees(gltfs, spots, near) {
       g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', src.attributes.normal); g.setAttribute('uv', src.attributes.uv); g.setIndex(src.index);
       g.computeBoundingBox(); tall[k] = Math.max(tall[k] || 0, g.boundingBox.max.y * 1.08);
       const map = o.material.map; map.colorSpace = THREE.NoColorSpace; map.anisotropy = 4; map.needsUpdate = true;
-      const mesh = new THREE.InstancedMesh(g, treeMaterial(map), mine.length); mesh.frustumCulled = false; g.setAttribute('leaf', new THREE.InstancedBufferAttribute(new Float32Array(mine.length * 4), 4)); return mesh;
-    });
+      return { g, map };
+    }); levels.push({ g: fewerLeaves(levels[1].g), map: levels[1].map });
+    for (const [l, { g, map }] of levels.entries()) { const mesh = levels[l] = new THREE.InstancedMesh(g, treeMaterial(map), mine.length); mesh.frustumCulled = false; g.setAttribute('leaf', new THREE.InstancedBufferAttribute(new Float32Array(mine.length * 4), 4)); }
     const items = mine.map(([u, y, n, h]) => { const s = h ? h / tall[k] : 1.0 + r() * .28; E.set(0, r() * 6.28, 0); return { u, n, m: M.compose(new THREE.Vector3(u, y - .05, n), Q.setFromEuler(E), new THREE.Vector3(s, s * 1.08, s)).clone(), c: [...colours[Math.floor(r() * 5)], r()] }; });
     list.push({ levels, items });
   });
   const look = new THREE.Vector3();
   const update = (camera) => { const eye = camera.position; camera.getWorldDirection(look); const edge = Math.cos(Math.min(1.5, Math.atan(Math.tan(camera.fov * Math.PI / 360) * Math.hypot(1, camera.aspect)) + .3)), flat = Math.hypot(look.x, look.z) || 1; // leaves out trees behind you
-    for (const { levels, items } of list) { const n = [0, 0]; for (const t of items) { const x = t.u - eye.x, z = t.n - eye.z, d = Math.hypot(x, z); if (d > 14 && Math.abs(look.y) < .5 && (x * look.x + z * look.z) / flat < edge * d) continue; const k = d < near ? 0 : 1; levels[k].setMatrixAt(n[k], t.m); levels[k].geometry.attributes.leaf.setXYZW(n[k]++, ...t.c); } levels.forEach((l, k) => { l.count = n[k]; l.visible = n[k] > 0; l.instanceMatrix.needsUpdate = true; l.geometry.attributes.leaf.needsUpdate = true; }); } };
+    for (const { levels, items } of list) { const n = [0, 0, 0]; for (const t of items) { const x = t.u - eye.x, z = t.n - eye.z, d = Math.hypot(x, z), far = Math.hypot(d, eye.y - 20); if (d > 14 && Math.abs(look.y) < .5 && (x * look.x + z * look.z) / flat < edge * d) continue; const k = far > 75 ? 2 : far < near ? 0 : 1; levels[k].setMatrixAt(n[k], t.m); levels[k].geometry.attributes.leaf.setXYZW(n[k]++, ...t.c); } levels.forEach((l, k) => { l.count = n[k]; l.visible = n[k] > 0; l.instanceMatrix.needsUpdate = true; l.geometry.attributes.leaf.needsUpdate = true; }); } };
   return { group: list.flatMap((l) => l.levels), update };
 }
 
@@ -125,7 +142,7 @@ export async function makeStreet(renderer, { base, pixels, step = async () => {}
   scene.add(glowPoints(pixels, beacons.flat(), beacons.flatMap(() => [1.6, .10, .05]), beacons.map(() => 1.5))); scene.add(glowPoints(pixels, street.lampAt.flat(), street.lampAt.flatMap(() => [1.1, .68, .33]), street.lampAt.map(() => 2.3)));
 
   await step(.72, 'Planting trees and parking cars…');
-  const trees = await plantTrees(await treesReady, street.trees, nearTrees); trees.group.forEach((o) => scene.add(o));
+  const trees = await plantTrees(await treesReady, street.trees, nearTrees, !city); trees.group.forEach((o) => scene.add(o));
   const cars = await carsReady; cars.beam.material.uniforms.uMap.value = T('asphalt').map; cars.group.forEach((o) => scene.add(o));
   const head = [1.9, 1.75, 1.4], tail = [.75, .05, .03]; const carGlow = glowPoints(pixels, cars.lampPos, cars.moving.flatMap(() => [...head, ...head, ...tail, ...tail]), cars.moving.flatMap(() => [1.1, 1.1, .6, .6]), true); scene.add(carGlow);
   await step(.86, 'Inviting a few people…');

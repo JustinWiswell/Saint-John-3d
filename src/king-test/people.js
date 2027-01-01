@@ -61,7 +61,7 @@ export async function loadPeople(base, loader) {
     people.forEach((p, i) => {
       let u = p.u, n = p.n;
       if (p.dir) { const [lo, hi] = reach(p.u, n), span = hi - lo; u = lo + (((p.u - lo + p.dir * p.v * t) % span) + span) % span; }
-      const y = surface(u, n); pos.set([u, y, n], i * 3); p.holder.visible = !eye || (Math.abs(eye.x - u) < 110 && Math.hypot(eye.x - u, eye.y - y - 1.6, eye.z - n) > 1); if (!p.holder.visible) return; // far off: nothing to draw or bend
+      const y = surface(u, n); pos.set([u, y, n], i * 3); p.holder.visible = !eye || Math.abs(Math.hypot(eye.x - u, eye.y - y - 1.6, eye.z - n) - 55.5) < 54.5; if (!p.holder.visible) return; // far off: nothing to draw or bend
       if (p.dir) {
         const w = p.v * t / (.76) * Math.PI + p.ph, sn = Math.sin(w), cs = Math.cos(w);
         for (const [L, k] of [['L', 1], ['R', -1]]) { const a = sn * k, lift = Math.max(0, cs * k); swing(p, `${L}_Thigh`, -(a * .42 + .06)); swing(p, `${L}_Calf`, .12 + lift * .95 * (1 - Math.max(0, a) * .35)); swing(p, `${L}_Foot`, -a * .14 + lift * .12); swing(p, `${L}_UpperArm`, a * .34); swing(p, `${L}_Forearm`, -.22 - Math.max(0, -a) * .22); }

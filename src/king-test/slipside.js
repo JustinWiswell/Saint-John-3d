@@ -6,7 +6,7 @@ import { Wall, lin } from './mesher.js';
 import { height, WALK } from './layout.js';
 
 const sand = [1.0, .93, .82], pale = [1.18, 1.14, 1.06], brown = [.74, .60, .47], red = [1, .92, .9], dark = [.62, .55, .55], buff = [1.35, 1.35, 1.2], rose = [1.12, .82, .72], white = [1.75, 1.7, 1.6];
-const iron = lin(0x23262a), green = lin(0x1f3b31), cream = lin(0xd9ccb0), wine = lin(0x4a1a1c), navy = lin(0x1c2a3f), black = lin(0x141414), slate = lin(0x3d3e44);
+const iron = lin(0x23262a), green = lin(0x1f3b31), cream = lin(0xd9ccb0), wine = lin(0x4a1a1c), navy = lin(0x1c2a3f), black = lin(0x141414), slate = lin(0x4a4338);
 
 export function buildMerchants(k) {
   const { m, upper, shop, cornice, shell, floors, south } = k;
@@ -35,9 +35,9 @@ export function buildSlip(k) {
 
   // ---- the Market Square corner opposite Prince William: a low wing, a brick middle, and the arched stone corner
   {
-    const w = new Wall(m, [147.6, 45], [1, 0], [0, -1], 8.6), y = height(152) + 7.3; shop(w, 0, 8.6, height(152) + 4.8, { col: iron, trim: lin(0x9a8f7c), frame: black }); w.panel('brick', 0, 8.6, height(152) + 4.8, y, 0, rose); w.moulding('stone', 0, 8.6, y - .3, [[0, 0], [.2, .1], [.25, .3], [0, .4]], pale); roofOf(147.6, 156.2, 45, 70, y); plain([156.2, 45], [156.2, 60], 'brick', rose, 6, y); plain([147.6, 45], [147.6, 70], 'brick', rose, 6, y);
+    const w = new Wall(m, [147.6, 45], [1, 0], [0, -1], 8.6), y = height(152) + 7.3; shop(w, 0, 8.6, height(152) + 4.8, { col: iron, trim: lin(0x9a8f7c), frame: black }); w.panel('brick', 0, 8.6, height(152) + 4.8, y, 0, rose); w.moulding('stone', 0, 8.6, y - .3, [[0, 0], [.2, .1], [.25, .3], [0, .4]], pale); roofOf(147.6, 156.2, 45, 70, y); plain([156.2, 70], [156.2, 45], 'brick', rose, 6, y); plain([147.6, 70], [156.2, 70], 'brick', rose, 6, y); plain([147.6, 45], [147.6, 70], 'brick', rose, 6, y);
     const c = new Wall(m, [158.8, 42], [1, 0], [0, -1], 16.3), g = height(162) + 4.9, r = 24.1, h = (r - 1.2 - g) / 3; for (let i = 0; i < 3; i++) shop(c, 16.3 * i / 3, 16.3 * (i + 1) / 3, g, { col: [navy, iron, wine][i], sign: [navy, iron, wine][i], trim: cream });
-    upper(c, 0, 16.3, 6, floors(g, [0, 1, 2].map((i) => ({ h, glass: h * .54, sill: h * .2, arch: i === 2 ? 'round' : 'seg', wide: .56, bars: 1 }))), { mat: 'brick', col: red, trim: sand, frame: lin(0x2d2018) }); cornice(c, 0, 16.3, r - 1.25, sand, { h: 1.3, d: .7 }); roofOf(158.8, 175.1, 42, 72, r); for (const u of [158.8, 175.1]) plain([u, 42], [u, 72], 'brick', red, 6, r);
+    upper(c, 0, 16.3, 6, floors(g, [0, 1, 2].map((i) => ({ h, glass: h * .54, sill: h * .2, arch: i === 2 ? 'round' : 'seg', wide: .56, bars: 1 }))), { mat: 'brick', col: red, trim: sand, frame: lin(0x2d2018) }); cornice(c, 0, 16.3, r - 1.25, sand, { h: 1.3, d: .7 }); roofOf(158.8, 175.1, 42, 72, r); plain([158.8, 42], [158.8, 72], 'brick', red, 6, r); plain([175.1, 72], [175.1, 42], 'brick', red, 6, r); plain([158.8, 72], [175.1, 72], 'brick', red, 6, r);
     // three straight stretches turn the stone corner toward St. Patrick Street
     const pts = [[178, 45], [194, 45], [203.6, 49], [211.2, 57.6], [218.6, 68.8]], y2 = 25.2, f0 = height(190) + WALK + .05, a1 = f0 + 5.6;
     for (let i = 0; i < 4; i++) {
@@ -46,7 +46,7 @@ export function buildSlip(k) {
       w.moulding('stone', 0, L, a1 - .1, [[0, 0], [.2, .08], [.3, .24], [.3, .36], [0, .44]], pale);
       upper(w, 0, L, n, floors(a1 + .3, [0, 1, 2].map((t) => ({ h: (y2 - 1.4 - a1) / 3, glass: 1.9, sill: .9, arch: t === 2 ? 'round' : 'flat', wide: .56, bars: 1 }))), { mat: 'stone', col: sand, trim: pale, frame: iron }); cornice(w, 0, L, y2 - 1.45, pale, { h: 1.5, d: .8, mat: 'stone', gap: 1.0 });
     }
-    for (let i = 1; i < 4; i++) m.quad('roof', [178, y2, 45], [pts[i][0], y2, pts[i][1]], [pts[i + 1][0], y2, pts[i + 1][1]], [178, y2, 76], slate, [0, 1, 0]); plain([178, 45], [178, 76], 'stone', sand, 6, y2); const sw = new Wall(m, pts[0], [1, 0], [0, -1], 16); signs.push({ wall: sw, x: 8, y: a1 + .02, h: .5, text: '1 MARKET SQUARE', lit: true, out: .34 });
+    for (let i = 1; i < 4; i++) m.quad('roof', [178, y2, 45], [pts[i][0], y2, pts[i][1]], [pts[i + 1][0], y2, pts[i + 1][1]], [178, y2, 76], slate, [0, 1, 0]); plain([178, 45], [178, 76], 'stone', sand, 6, y2); plain([178, 76], [218.6, 68.8], 'stone', sand, 6, y2); const sw = new Wall(m, pts[0], [1, 0], [0, -1], 16); signs.push({ wall: sw, x: 8, y: a1 + .02, h: .5, text: '1 MARKET SQUARE', lit: true, out: .34 });
   }
 
   // ---- the seven warehouses, 30 m north of the slip's middle
@@ -74,6 +74,6 @@ export function buildSlip(k) {
   {
     const w = new Wall(m, [158.4, -24], [1, 0], [0, 1], 9.2), g = height(163) + WALK, r = g + 5.2; w.panel('brick', 0, 9.2, g - 2, g, 0, brown); for (const [q, len] of [[w, 9.2], [new Wall(m, [167.6, -37], [0, 1], [1, 0], 13), 13], [new Wall(m, [158.4, -37], [0, 1], [-1, 0], 13), 13]]) { const n = Math.round(len / 1.9), s = len / n; for (let i = 0; i < n; i++) { m.glass(q.at(s * i, g + .3), q.at(s * (i + 1), g + .3), q.at(s * (i + 1), r - .9), q.at(s * i, r - .9), q.O, [[s * i, .3, len, 4.3], [s * (i + 1), .3, len, 4.3], [s * (i + 1), 4.2, len, 4.3], [s * i, 4.2, len, 4.3]], [1, 21.3, 6]); q.block('metal', s * i - .05, s * i + .05, g, r - .9, 0, .12, iron); } q.block('cast', 0, len, g - .5, g + .3, -.1, .08, brown); q.block('cast', -.5, len + .5, r - .9, r, -.2, .7, pale); shopLight(q, len / 2, g + 2, .3, 6); } roofOf(157.8, 168.2, -37, -23.4, r);
     const b = new Wall(m, [149, -46], [1, 0], [0, 1], 27.4), f = height(165) + 1.1, t = f + 9.4, n = 7, bw = 27.4 / n; b.block('cast', 0, 27.4, f - 3, f, -.3, .3, brown); for (let i = 0; i < n; i++) { const c = bw * (i + .5); b.opening(bw * i, bw * (i + 1), f, t, { a: c - .95, b: c + .95, s: f + .9, t: t - 1.7, arch: 'flat', mat: 'cast', col: pale, trim: white.map((v) => v * .8), band: .16, sill: true, deep: .45, frame: iron, rails: [f + 3.4, f + 5.6], bars: [c], room: { x: bw * i, y: f, w: bw, h: 9 }, kind: [0, seedOf() + .2, 6] }); }
-    for (let i = 0; i <= n; i++) { const x = Math.min(26.7, Math.max(0, bw * i - .35)); b.block('cast', x, x + .7, f, t - .7, 0, .3, pale); } b.block('cast', -.1, 27.5, t - .7, t + .9, -.3, .5, pale); b.moulding('cast', -.1, 27.5, t + .9, [[.5, 0], [.8, .1], [.85, .4], [0, .5]], pale); roofOf(149, 176.4, -70, -46, t + .9); for (const u of [149, 176.4]) plain([u, -70], [u, -46], 'cast', pale, 4, t + .9);
+    for (let i = 0; i <= n; i++) { const x = Math.min(26.7, Math.max(0, bw * i - .35)); b.block('cast', x, x + .7, f, t - .7, 0, .3, pale); } b.block('cast', -.1, 27.5, t - .7, t + .9, -.3, .5, pale); b.moulding('cast', -.1, 27.5, t + .9, [[.5, 0], [.8, .1], [.85, .4], [0, .5]], pale); roofOf(149, 176.4, -70, -46, t + .9); plain([149, -70], [149, -46], 'cast', pale, 4, t + .9); plain([176.4, -46], [176.4, -70], 'cast', pale, 4, t + .9); plain([176.4, -70], [149, -70], 'cast', pale, 4, t + .9);
   }
 }

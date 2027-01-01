@@ -5,7 +5,7 @@ import { Wall, lin } from './mesher.js';
 import { height, SOUTH, NORTH_UP as NORTH, WALK } from './layout.js';
 
 const sand = [1.0, .93, .82], pale = [1.18, 1.14, 1.06], brown = [.74, .60, .47], red = [1, .92, .9], dark = [.62, .55, .55], buff = [1.35, 1.35, 1.2], rose = [1.12, .82, .72];
-const iron = lin(0x23262a), green = lin(0x1f3b31), cream = lin(0xd9ccb0), wine = lin(0x4a1a1c), navy = lin(0x1c2a3f), black = lin(0x141414), slate = lin(0x3d3e44), white = [1.7, 1.66, 1.56], grey = [.94, .95, .96], ash = [1.2, 1.2, 1.19];
+const iron = lin(0x23262a), green = lin(0x1f3b31), cream = lin(0xd9ccb0), wine = lin(0x4a1a1c), navy = lin(0x1c2a3f), black = lin(0x141414), slate = lin(0x4a4338), white = [1.7, 1.66, 1.56], grey = [.94, .95, .96], ash = [1.2, 1.2, 1.19];
 
 export function buildUphill(k) {
   const { m, signs, upper, shop, cornice, shell, floors, south, shopLight, lights, streetAt, awning, seedOf } = k;

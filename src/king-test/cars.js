@@ -82,6 +82,14 @@ void main(){
 
 const PAINT = [0x0f1216, 0xb9bcbf, 0x3b4046, 0xd6d4cd, 0x5c1216, 0x14294a, 0x20302a, 0x6f7276, 0x7a3a14, 0x101214].map((h) => { const c = new THREE.Color(h); return [c.r, c.g, c.b]; });
 
+/** An index that joins points of one cell (size metres) that face and belong alike, dropping what collapses. */
+function merged(P, skin, index, size) {
+  const first = new Map(), to = (i) => { const k = [0, 1, 2].map((c) => Math.round(P[i * 3 + c] / size)).join() + ',' + skin[i * 4 + 3] + ',' + [0, 1, 2].map((c) => Math.round(skin[i * 4 + c] / 100)).join(); if (!first.has(k)) first.set(k, i); return first.get(k); };
+  const at = (i) => [0, 1, 2].map((c) => Math.round(P[i * 3 + c] / size)).join(), out = [];
+  for (let t = 0; t < index.length; t += 3) { const [a, b, c] = [index[t], index[t + 1], index[t + 2]], A = at(a), B = at(b), C = at(c); if (A !== B && B !== C && A !== C) out.push(to(a), to(b), to(c)); }
+  return out;
+}
+
 export async function loadCars(base) {
   const [list, bin] = await Promise.all([fetch(base + 'cars.json').then((r) => r.json()), fetch(base + 'cars.bin').then((r) => r.arrayBuffer())]);
   const r = rng(21), kinds = Object.keys(list), cars = [];
@@ -91,7 +99,7 @@ export async function loadCars(base) {
   // moving, right-hand traffic: downhill on the north side of the line
   const down = track(DOWN), up = track(UP), each = (t, v, first, gap) => { const n = Math.floor(t.length / gap); for (let i = 0; i < n; i++) add({ at: first + i * t.length / n + r() * 14, track: t, lamps: 1, v }); };
   each(down, 7.2, 14, 74); each(up, 6.4, 40, 74); cars.at(-3).kind = 'suv'; cars.at(-3).paint = PAINT[5];
-  const meshes = [], fleets = [];
+  const meshes = [], fleets = [], FAR = 80;
   for (const k of kinds) {
     const s = list[k], mine = cars.filter((c) => c.kind === k); if (!mine.length) continue;
     const g = new THREE.BufferGeometry(); const pos = new Int16Array(bin, s.pos, s.vertices * 3), P = new Float32Array(pos.length); for (let i = 0; i < pos.length; i++) P[i] = pos[i] / 1000;
@@ -100,6 +108,10 @@ export async function loadCars(base) {
     const v3 = (a) => a.map((q) => new THREE.Vector3(...q)), v2 = (a) => new THREE.Vector2(...a), v4 = (a) => new THREE.Vector4(...a), V = (a) => new THREE.Vector3(...a);
     const mat = new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide, uniforms: { ...shared, uSide: { value: v3(s.side) }, uFront: { value: v3(s.front) }, uRear: { value: v3(s.rear) }, uPillar: { value: v2(s.pillars) }, uWheel: { value: v2(s.wheel) }, uEnds: { value: v2(s.ends) }, uPlates: { value: v2(s.plates) }, uHandles: { value: v2(s.handles) }, uDoors: { value: V(s.doors) }, uBelt: { value: v4(s.belt) }, uHead: { value: v4(s.head) }, uTail: { value: v4(s.tail) }, uGrille: { value: V(s.grille) }, uIntake: { value: V(s.intake) }, uClad: { value: s.cladding } } });
     const mesh = new THREE.InstancedMesh(g, mat, mine.length); mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.frustumCulled = false; mine.forEach((c) => { c.spec = s; }); meshes.push(mesh); fleets.push({ mesh, st, coat, mine });
+    { // the same car for far away: points close together become one. It shares everything else with the near one
+      const f = new THREE.BufferGeometry(); f.setAttribute('position', g.attributes.position); f.setAttribute('skin4', g.attributes.skin4); f.setIndex(merged(P, g.attributes.skin4.array, g.index.array, .2));
+      const c2 = coat.clone(), s2 = st.clone(); f.setAttribute('paint', c2); f.setAttribute('state', s2); const low = new THREE.InstancedMesh(f, mat, mine.length); low.instanceMatrix.setUsage(THREE.DynamicDrawUsage); low.frustumCulled = false; meshes.push(low); fleets.at(-1).low = { mesh: low, st: s2, coat: c2 };
+    }
   }
   // soft shadow under every car, headlight pools ahead of the moving ones
   const quad = new THREE.PlaneGeometry(1, 1, 1, 8).rotateX(-Math.PI / 2);
@@ -121,7 +133,7 @@ export async function loadCars(base) {
   const look = new THREE.Vector3();
   function show(camera) { // only the cars in front of the camera are drawn
     if (camera) camera.getWorldDirection(look); const flat = Math.hypot(look.x, look.z) || 1, edge = camera ? Math.cos(Math.min(1.5, Math.atan(Math.tan(camera.fov * Math.PI / 360) * Math.hypot(1, camera.aspect)) + .15)) : -2;
-    for (const { mesh, st, coat, mine } of fleets) { let k = 0; for (const c of mine) { if (camera && Math.abs(look.y) < .5) { const x = c.u - camera.position.x, z = c.n - camera.position.z, d = Math.hypot(x, z); if (d > 9 && (x * look.x + z * look.z) / flat < edge * d) continue; } mesh.setMatrixAt(k, c.m4); st.setXYZW(k, c.lamps, c.brake, c.turn, c.seed); coat.setXYZ(k++, ...c.paint); } mesh.count = k; mesh.visible = k > 0; mesh.instanceMatrix.needsUpdate = st.needsUpdate = coat.needsUpdate = true; }
+    for (const { mesh, st, coat, mine, low } of fleets) { const sets = [{ mesh, st, coat }, low], k = [0, 0]; for (const c of mine) { const far = camera && Math.hypot(c.u - camera.position.x, c.n - camera.position.z, camera.position.y - c.m4.elements[13]) > FAR ? 1 : 0; if (camera && Math.abs(look.y) < .5) { const x = c.u - camera.position.x, z = c.n - camera.position.z, d = Math.hypot(x, z); if (d > 9 && (x * look.x + z * look.z) / flat < edge * d) continue; } const q = sets[far], i = k[far]++; q.mesh.setMatrixAt(i, c.m4); q.st.setXYZW(i, c.lamps, c.brake, c.turn, c.seed); q.coat.setXYZ(i, ...c.paint); } sets.forEach((q, j) => { q.mesh.count = k[j]; q.mesh.visible = k[j] > 0; q.mesh.instanceMatrix.needsUpdate = q.st.needsUpdate = q.coat.needsUpdate = true; }); }
   }
   function update(t, camera) {
     moving.forEach((c, i) => {

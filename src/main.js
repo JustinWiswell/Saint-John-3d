@@ -1346,7 +1346,6 @@ async function startKing() {
   try {
     const [{ KingStreet }, { Walk }] = await Promise.all([import('./king-test/in-map.js'), import('./king-test/walk.js')]);
     king = new KingStreet({ renderer, scene, camera, world, ground, sky, base: `${import.meta.env.BASE_URL}king/`, onState: showWalkButton });
-    king.restore = () => { nightLayer.lastKey = ''; }; // the haze goes back to the map's own colour
     kingLift = (u, n) => king.liftAt(u, n);
     kingWalk = Object.assign(new Walk(new THREE.PerspectiveCamera(), canvas, $('walk-pad')), { on: false, lift: kingLift });
   } catch (err) { console.warn('No detailed King Street', err); }
