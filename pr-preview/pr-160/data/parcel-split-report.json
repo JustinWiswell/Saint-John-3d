@@ -3,7 +3,7 @@
   "combined": {
     "jsonBytes": 4712468,
     "gzipBytes": 1361691,
-    "brotliBytes": 1274606
+    "brotliBytes": 1274610
   },
   "geometry": {
     "jsonBytes": 2257509,
@@ -13,7 +13,7 @@
   "records": {
     "jsonBytes": 2508673,
     "gzipBytes": 471595,
-    "brotliBytes": 418846
+    "brotliBytes": 418847
   },
   "exactRoundTrip": true,
   "parcels": 25917,
