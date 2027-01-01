@@ -514,7 +514,7 @@ function triangulate(outer, holes = []) {
  * base: lowest ground under it; bottom/top: wall foot and roof height (metres).
  * Returns the height of the eaves (the top of the walls).
  */
-export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: shape, rise, roofColour, wallColour, wallTexture, replaceWall, houses, houseRoofs, lift = 0, roofBase = base }) {
+export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, style, hash, roof: shape, rise, roofColour, wallColour, wallTexture, replaceWall, flushRoof=false, houses, houseRoofs, lift = 0, roofBase = base }) {
   let st = STYLES[style] || STYLES.c;
   if (st.variants) {
     // pick a wall covering (brick veneer only on one-storey houses)
@@ -693,7 +693,7 @@ export function addKitBuilding(b, outer, holes, { facade, bottom, top, base, sty
       }
     }
   } else if (ridge) addPitchedRoof(b, outer, ridge, roof, roofTile);
-  else if (cornice) addRoofBlock(b, outer, holes, { top, cornice, st, th: hash, roof, style, plan, recessed: !!replaceWall });
+  else if (cornice) addRoofBlock(b, outer, holes, { top, cornice, st, th: hash, roof, style, plan, flushRoof, recessed: !!replaceWall });
   else addFlatRoof(b, outer, holes, { top, roof, st, style });
 
   return { eave, floorH, wall, wallHex };
@@ -759,8 +759,9 @@ export function addPartyWall(b, p, q, own, other, rgb, tile) {
 // a flat roof with a cornice (or a commercial parapet) is one block: the roof slab sits on the
 // walls, a little wider than them, its sides painted as the fascia. Nothing to line up between a
 // border and the roof, so no seams.
-function addRoofBlock(b, outer, holes, { top, cornice, st, th, roof, style, plan, recessed }) {
-  const [out, h] = cornice;
+function addRoofBlock(b, outer, holes, { top, cornice, st, th, roof, style, plan, flushRoof, recessed }) {
+  const [projection, h] = cornice;
+  const out = flushRoof ? 0 : projection;
   const trim = toRGB(pick(st.trim, th >>> 4));
   const trimDark = toRGB(pick(st.trim, th >>> 4), 0.55);
   const sgn = signedArea(outer) > 0 ? 1 : -1;
@@ -777,7 +778,7 @@ function addRoofBlock(b, outer, holes, { top, cornice, st, th, roof, style, plan
     off.push([p[0] + mx * out, p[1] + mz * out]);
   }
   // Keep the surveyed high point. Set the roof membrane below the parapet.
-  const seat = plan && !holes.length && roofSeat(outer);
+  const seat = plan && !flushRoof && !holes.length && roofSeat(outer);
   const deck = seat ? top - h - (plan.family === 'tower' ? 0.85 : 0.2) : top;
   const lip = seat ? top - (plan.family==='tower'?0.35:0.69) * h : top;
   const y0 = top - h;
@@ -802,6 +803,7 @@ function addRoofBlock(b, outer, holes, { top, cornice, st, th, roof, style, plan
     b.vert(P[0], y0, P[1], trim, 0, 0, T.plain); b.vert(Q[0], y0, Q[1], trim, u, 0, T.plain);
     b.vert(Q[0], lip, Q[1], trim, u, 1, T.plain); b.vert(P[0], lip, P[1], trim, 0, 1, T.plain);
     b.tri(s, s + 1, s + 2); b.tri(s, s + 2, s + 3);
+    if (flushRoof) continue;
     s = b.nv; // underside of the overhang
     b.vert(p[0], y0, p[1], trimDark, 0, 0, T.plain); b.vert(q[0], y0, q[1], trimDark, u, 0, T.plain);
     b.vert(Q[0], y0, Q[1], trimDark, u, 1, T.plain); b.vert(P[0], y0, P[1], trimDark, 0, 1, T.plain);

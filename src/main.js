@@ -262,6 +262,9 @@ async function load() {
     const y = ground.heightAt(x, z);
     controls.target.set(x, y + (street ? 9 : 4), z);
     camera.position.set(x + (street ? -63 : 115), y + (street ? 19 : 115), z + (street ? 16 : 64));
+  } else if (view === 'prince-william') {
+    controls.target.set(-145, 16, -215);
+    camera.position.set(-160, 23, -177);
   } else if (view === 'harbour') {
     controls.target.set(-345, 12, -280);
     camera.position.set(-780, 120, 245);

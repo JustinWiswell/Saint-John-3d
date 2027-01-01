@@ -29,11 +29,11 @@ export const prince={
   111:profile(111,null,'954437','273e50','WDW','panel',paired(3,3),{displays:['gallery','gallery']}),
   127:profile(127,null,'914c3b','33473c','WDW','dentil',arches(3,2)),
   115:profile(115,9300,'9e8979','324941','WDW','metal',[...flats(4,2),row('round',4),row('flat',3)],{...stone,portal:true}),
-  120:profile(120,null,'a4664f','3a4539','DWWW','dentil',arches(4,3),{streetHeight:21}),
-  122:profile(122,8387,'b69d80','36514d','DWWD','metal',[...paired([18,41,60,81,90,110,119,140,159,182],2),row('flat',three)],{...stone,dormers:true,streetHeight:21}),
-  154:profile(154,7563,'a85441','47342a','DWDWD','dentil',[row('round',bays(5,.7)),row('paired',5)],{trim:'caac87',streetHeight:16}),
-  160:profile(160,7520,'954635','e0cfac','WWDWW','corbel',[...arches(6,2),row('flat',6)],{trim:'cfac89',streetHeight:21}),
-  162:profile(162,null,'834534','3d4a50','DWWWD','panel',[...flats(5,2),row('round',5)],{streetHeight:21}),
+  120:profile(120,null,'a4664f','3a4539','DWWW','dentil',arches(4,3)),
+  122:profile(122,8387,'b69d80','36514d','DWWD','metal',[...paired([18,41,60,81,90,110,119,140,159,182],2),row('flat',three)],{...stone,dormers:true}),
+  154:profile(154,7563,'a85441','47342a','DWDWD','dentil',[row('round',bays(5,.7)),row('paired',5)],{trim:'caac87'}),
+  160:profile(160,7520,'954635','e0cfac','WWDWW','corbel',[...arches(6,2),row('flat',6)],{trim:'cfac89'}),
+  162:profile(162,null,'834534','3d4a50','DWWWD','panel',[...flats(5,2),row('round',5)]),
   177:profile(177,null,'97593f','623833','WWDW','dentil',arches(5,2))
 };
 

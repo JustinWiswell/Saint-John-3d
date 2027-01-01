@@ -64,7 +64,7 @@ The links below are to Canadian Register of Historic Places image sets. The imag
 | Prince William | [102–108](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=12203) | Five entrances and a bracketed upper band |
 | Prince William | [115](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=9300) | Stone palette and upper arch treatment, simplified roof |
 | Prince William | [122–124](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=8387) | Paired entrances, light stone and three dormers |
-| Prince William | [126–140](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=7377) | Postal Station A, sandstone piers, arched lower lights and lower annex cornice |
+| Prince William | [126–140](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=7377) | Postal Station A, sandstone piers, arched lower lights and continuous cornice |
 | Prince William | [154–158](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=7563) | Five arched bays, alternating doors |
 | Prince William | [160](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=7520) | Contrasting panels and decorative brick bands |
 | Water | [Smalley's](https://www.historicplaces.ca/en/rep-reg/image-image.aspx?id=9303) | Solid brick service level with side door, three windows under a hood |
@@ -74,6 +74,12 @@ The links below are to Canadian Register of Historic Places image sets. The imag
 
 ### Limits and checks
 
-The designs at 85, 111, 120, 127, 162 and 177 Prince William are estimates. The gap between 96 and 102 uses an unnumbered infill design keyed internally as 98. The split within the combined 80–88 parcel and the setbacks above shorter street walls are visual estimates. The joined lidar outlines determine the overall heights. Shop displays, paint, doors and weathering are illustrative. The work does not establish current occupants or survey-grade dimensions.
+The designs at 85, 111, 120, 127, 162 and 177 Prince William are estimates. The gap between 96 and 102 uses an unnumbered infill design keyed internally as 98. The split within the combined 80–88 parcel and the depths of the roof sections are visual estimates. Shop displays, paint, doors and weathering are illustrative. The work does not establish current occupants or survey-grade dimensions.
 
-The two east-side records match bounds and vertex count, then select west-facing edges. Unmatched walls continue through the normal building renderer. The original roofs, holes, picking and driving outlines remain in use. Recheck the edge indices and parcel widths after a map refresh. Run the full test suite against the published map to exercise the footprint and budget checks. The east-side test counts the new elevations separately from the existing roof and remaining walls.
+### East-side roof elevations
+
+Open `?view=prince-william` for an oblique view looking north. The default camera and driving controls stay unchanged.
+
+Two joined outlines are matched by bounds and vertex count. Their 18 street sections use median surface elevations from Natural Resources Canada's 2 m HRDEM surface model, sampled 3–10 m behind the facade and capped at the original building top. Heights are in metres above the elevation datum. The rear wings keep the existing building renderer, with an estimated 29 m cap south of the post office. The original picking and driving outlines remain intact.
+
+After a map refresh, check the edge indices and parcel widths in `src/prince-roofs.js`. With the published map in `public/data`, run `node scripts/prince-roofs.mjs > /tmp/prince-roofs.json` and compare it with `src/prince-roofs.json` before updating. Run `npm test` with the published map and terrain present to check roof coverage, elevations, footprint containment and the triangle budget.
