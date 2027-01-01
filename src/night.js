@@ -1,3 +1,4 @@
+import { cut } from './king-test/cut.js';
 import { curbDistance } from './sidewalks.js';
 import { VehicleLights, YardMasts } from './night-extras.js';
 import { plazaLampHeads } from './waterfront.js';
@@ -56,7 +57,7 @@ export function installNightToneMapping(renderer) {
 /** Soft round glows: a bright core and a wide faint halo, added onto the scene (never dimmed). */
 function glowMaterial({ near = 0, far = 6000, maxPx = 90 } = {}) {
   return new THREE.ShaderMaterial({
-    uniforms: { on: { value: 0 }, scale: { value: 500 }, near: { value: near }, far: { value: far }, maxPx: { value: maxPx } },
+    uniforms: { ...cut, on: { value: 0 }, scale: { value: 500 }, near: { value: near }, far: { value: far }, maxPx: { value: maxPx } },
     vertexShader: /* glsl */ `
       #include <common>
       #include <logdepthbuf_pars_vertex>
@@ -157,7 +158,7 @@ const STREET_ON_GROUND = [0.3, 0.21, 0.11];
 const FLOOD_ON_GROUND = [0.34, 0.32, 0.27];
 function poolMaterial(rgb, strength = 1) {
   return new THREE.ShaderMaterial({
-    uniforms: { on: { value: 0 }, colour: { value: new THREE.Vector3(...rgb).multiplyScalar(strength) }, far: { value: 2600 } },
+    uniforms: { ...cut, on: { value: 0 }, colour: { value: new THREE.Vector3(...rgb).multiplyScalar(strength) }, far: { value: 2600 } },
     vertexShader: /* glsl */ `
       #include <common>
       #include <logdepthbuf_pars_vertex>

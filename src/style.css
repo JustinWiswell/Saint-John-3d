@@ -307,3 +307,13 @@ button.toggle.on { background: #ffc400; color: #1c2430; }
 .pickup p b { display:block; }
 .pickup small { display:block; color:#506779; font-size:12px; line-height:1.4; }
 #prop-card.property-focus[data-state="standard"]:has(.pickup-strip) { max-height:min(45dvh,340px); }
+
+/* the detailed King Street */
+#btn-walk { position: fixed; top: calc(env(safe-area-inset-top) + 132px); left: 12px; padding: 10px 14px; min-height: 44px; font-size: 15px; font-weight: 600; }
+#btn-walk:disabled { opacity: .85; }
+#walk-ui .walk-top { position: fixed; top: calc(env(safe-area-inset-top) + 12px); left: 12px; display: flex; gap: 6px; }
+#walk-ui .walk-top button { min-height: 44px; padding: 0 13px; font-size: 14px; font-weight: 600; border-radius: 999px; background: rgba(16,22,32,.55); color: #fff; }
+#btn-walk-exit { position: fixed; top: calc(env(safe-area-inset-top) + 12px); right: 12px; }
+#walk-pad { position: fixed; left: max(18px, env(safe-area-inset-left)); bottom: calc(env(safe-area-inset-bottom) + 34px); width: 104px; height: 104px; border-radius: 50%; background: rgba(16,22,32,.4); border: 1px solid rgba(255,255,255,.3); touch-action: none; display: grid; place-items: center; }
+#walk-pad i { width: 46px; height: 46px; border-radius: 50%; background: rgba(255,255,255,.7); display: block; }
+body.walking .gull-bubble { display: none !important; }

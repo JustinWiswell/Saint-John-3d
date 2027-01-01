@@ -11,7 +11,8 @@ function point(u,v,h){
 function level(ground,u,v){return ground.heightAt(...plazaXZ(u,v));}
 function crest(ground){return level(ground,-10,30)+.47;}
 
-export function shore(b,ground){
+// deep: how far the outer faces run down (the close-up cuts the map's shore away under its own steps).
+export function shore(b,ground,{deep=2}={}){
   const old=b.footDm;
   b.footDm=0;
   const top=crest(ground);
@@ -26,9 +27,9 @@ export function shore(b,ground){
     const a=point(x,30-w,y),c=point(x,30+w,y);
     const d=point(end,30+w,y),e=point(end,30-w,y);
     face(b,[a,e,d,c],i%8?stone:0xd4c7ac);
-    const sill=y-(i===31||i%8===0?2:.18);
+    const sill=y-(i===31||i%8===0?deep:.18);
     face(b,[e,point(end,30-w,sill),point(end,30+w,sill),d],edge);
-    for(const [p,q] of [[a,e],[d,c]]) face(b,[q,[q[0],y-2,q[2]],[p[0],y-2,p[2]],p],edge);
+    for(const [p,q] of [[a,e],[d,c]]) face(b,[q,[q[0],y-deep,q[2]],[p[0],y-deep,p[2]],p],edge);
     x=end;
   }
   // Arc-shaped sandstone seating, a landing and contrasting coping.
@@ -43,7 +44,7 @@ export function shore(b,ground){
       for(let i=0;i<18;i++){
         const row=(p,col)=>face(b,s<0?p:p.reverse(),col);
         row([arc(k?r:0,i,h),arc(r+1.32,i,h),arc(r+1.32,i+1,h),...(k?[arc(r,i+1,h)]:[])],k%2?0xcfae8a:0xdcbf9d);
-        row([arc(r+1.32,i,h),arc(r+1.32,i,h-(k===5?2:.15)),arc(r+1.32,i+1,h-(k===5?2:.15)),arc(r+1.32,i+1,h)],0x907961);
+        row([arc(r+1.32,i,h),arc(r+1.32,i,h-(k===5?deep:.15)),arc(r+1.32,i+1,h-(k===5?deep:.15)),arc(r+1.32,i+1,h)],0x907961);
       }
     }
   }

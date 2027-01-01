@@ -1750,7 +1750,7 @@ export class World {
 
   /**
    * The building whose roof or wall is at the point a tap hit (x, y, z), or null.
-   * Returns { ring: [[x, z], ...], top } for drawing its outline.
+   * Returns { ring: [[x, z], ...], top, peak } for drawing its outline (peak: the very top, top: the eaves).
    */
   buildingAt(x, y, z) {
     const g = this.gridSize;
@@ -1771,7 +1771,7 @@ export class World {
     const ring = [];
     for (let i = 0; i < best.pts.length; i += 2) ring.push([best.pts[i], best.pts[i + 1]]);
     // a pitched roof's outline goes round the eaves (the tops of the walls)
-    return { ring, top: this.look === 'basic' ? best.top : best.eave ?? best.top };
+    return { ring, top: this.look === 'basic' ? best.top : best.eave ?? best.top, peak: best.top };
   }
 
   /**

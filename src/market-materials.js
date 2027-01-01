@@ -18,7 +18,7 @@ function canvas(w,h){
 
 // Four 256px cells. The rim keeps mip filtering away from neighbouring cells.
 let planting;
-function gardenMap(){
+export function gardenMap(){
   const c=canvas(512,512),rand=sequence(97);
   const grey=n=>'rgb('+n+','+n+','+n+')';
   function leaf(x,y,r,col){

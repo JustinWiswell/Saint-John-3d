@@ -1,5 +1,6 @@
 import { bounds, flowPixels } from './harbour-flow.js';
 import { daylight, fundy, sterns, wakes, maxWakes, count } from './fundy.js';
+import { cut } from './king-test/cut.js';
 import { night, lightsOn, litHome, glowGain, glowSat, glowGLSL } from './night-state.js';
 // The natural look: a soft architectural model in real daylight.
 //
@@ -28,6 +29,7 @@ export function createSky() {
       zenith: { value: new THREE.Color(ZENITH) },
       haze: { value: new THREE.Color(HAZE) },
       sunDir: { value: SUN },
+      kingOn: cut.kingOn, kingDepth: cut.kingDepth,
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -38,8 +40,10 @@ export function createSky() {
       }`,
     fragmentShader: /* glsl */ `
       uniform float fundy, lookT, daylight, night; uniform sampler2D cloudTex; uniform vec3 zenith; uniform vec3 haze; uniform vec3 sunDir;
+      uniform vec4 kingOn; uniform sampler2D kingDepth[1];
       varying vec3 vDir;
       void main() {
+        if (kingOn.x > 0.0 && texture2D(kingDepth[0], gl_FragCoord.xy * kingOn.yz).r < 1.0) discard; // the detailed King Street stands here
         vec3 d = normalize(vDir);
         float up = clamp(d.y, 0.0, 1.0);
         vec3 c = mix(haze, zenith, pow(up, mix(0.55, 0.38, daylight)));
@@ -71,9 +75,10 @@ export function createSky() {
             c += vec3(0.85, 0.9, 1.0) * b * smoothstep(0.3, 0.9, night) * clear * smoothstep(0.06, 0.3, up);
           }
         }
-        gl_FragColor = vec4(c, 1.0);
+        gl_FragColor = vec4(c, kingOn.x > 0.0 ? kingOn.w : 1.0);
         #include <colorspace_fragment>
       }`,
+    blending: THREE.CustomBlending, // over the street's own sky (the usual blending would move it after the map)
     side: THREE.BackSide,
     depthWrite: false,
     depthTest: false,

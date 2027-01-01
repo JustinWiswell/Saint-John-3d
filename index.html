@@ -55,6 +55,13 @@
       </div>
     </div>
 
+    <button id="btn-walk" class="secondary hidden">🚶 Walk King Street</button>
+    <div id="walk-ui" class="hidden">
+      <div class="walk-top"><button data-light="day">Day</button><button data-light="dusk">Dusk</button><button data-light="night">Night</button><button data-light="now">Now</button></div>
+      <button id="btn-walk-exit" class="round" aria-label="Back to map">✕</button>
+      <div id="walk-pad" role="application" aria-label="Walk: drag in the direction you want to go"><i></i></div>
+    </div>
+
     <div id="place-ui" class="hidden">
       <div class="hint">Tap a street to put your car there</div>
       <div class="bottombar">
@@ -195,6 +202,7 @@
             <li>Ships: <a href="https://www.sjport.com/daily-vessel-report" target="_blank" rel="noopener">Port Saint John daily report</a> and <a href="https://www.sjport.com/cruise-schedule" target="_blank" rel="noopener">cruise schedule</a>, <a href="https://www.dpworld.com/en/ports-terminals/canada/saint-john/tools-resources/vessel-berth-schedule" target="_blank" rel="noopener">DP World berth schedule</a>, <a href="https://www.atlanticpilotage.com/operations/current-assignments/" target="_blank" rel="noopener">Atlantic Pilotage</a>, <a href="https://openwaters.io" target="_blank" rel="noopener">Open Waters AIS</a></li>
             <li>Boats heard in the harbour (live and the last week): contains information from the <a href="https://openwaters.io/ais/" target="_blank" rel="noopener">Open Waters AIS volunteer database</a>, available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener">Open Database License (ODbL)</a>. Uptown Saint John receiver.</li>
           </ul>
+          <p class="credit">Detailed King Street: cars from <a href="https://github.com/johnfewell/slop-toronto" target="_blank" rel="noopener">Slop Toronto</a> (MIT, © Mr.doob, John Fewell), people from <a href="https://github.com/microsoft/Microsoft-Rocketbox" target="_blank" rel="noopener">Microsoft Rocketbox</a> (MIT, © Microsoft), trees made with <a href="https://github.com/dgreenheck/ez-tree" target="_blank" rel="noopener">EZ-Tree</a> (MIT, © Daniel Greenheck). Its shop displays, cars and people are illustrative.</p>
           <p class="credit">Contains information licensed under the <a href="https://www.gnb.ca/en/campaign/geonb/open-government-license.html" target="_blank" rel="noopener">Open Government Licence – New Brunswick</a>. <span id="data-date"></span></p>
         </div>
       </div>
